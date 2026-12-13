@@ -1,0 +1,120 @@
+# Tool and message reference
+
+How Claude and the pane talk to each other: the `tasks` tool Claude calls, and the messages the pane
+sends Claude when you act in it.
+
+## The `tasks` tool
+
+Registered as `mcp__vscode-llm-manager__tasks`. One call takes a list of ops, applies them in order, and
+answers with a line per op, then the whole pane as text (the outline). A call with no ops just reads
+the pane.
+
+```json
+{ "ops": [
+  { "op": "add", "title": "Fix the login redirect", "status": "active" },
+  { "op": "add", "parent": "t1", "title": "Reproduce it", "status": "active" },
+  { "op": "update", "id": "t1.1", "status": "done", "note": "1a2b3c4" },
+  { "op": "note", "text": "The redirect drops the query string" }
+] }
+```
+
+### Ops
+
+| op | Fields | What it does |
+|---|---|---|
+| `add` | `title` (required), `parent`, `position`, `kind`, `description`, `status`, `note`, `options`, `explanation` | Adds an item. No `parent` makes it a top-level task. `kind` is `task` or `decision`; giving `options` makes it a decision. A decision starts `waiting`, a task `open`. `position` places it among its siblings (1 is first); absent, last. |
+| `update` | `id` (required), any of `title`, `description`, `status`, `note`, `options`, `explanation`, `comment`, `by`, `parent`, `position` | Changes an item. `comment` appends to its thread, as Claude's; with `by: "person"` it records words you said in the chat as yours. `parent` moves it (`''` for the top level); `position` reorders it. On a note id, rewrites the note's text from `note`. |
+| `note` | `text` (required), `kind` | Adds a note: `note` (•) or `decision` (◆). |
+| `remove` | `id` | Removes a note. |
+| `delete` | `ids` | Asks you to delete items with everything under them. Nothing is removed until you confirm in the pane; the outcome arrives as a message. |
+
+Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
+
+### Ids
+
+An item's id is its place: `t1` is the first top-level item, `t3.6.5` the fifth child of the sixth
+child of `t3`. Notes are `n1`, `n2`, .... A move, an add with `position`, or a confirmed delete
+renumbers what follows. The answer lists every rename:
+
+```
+moved t3 → t1.1
+renumbered t3 → t1.1, t1.1 → t1.2 (with what is under them)
+```
+
+Ids that texts in the pane mention (titles, descriptions, notes, explanations, comments) are
+rewritten to match. Panes saved with the earlier letter ids (`a`, `a1`, `b6`) are converted when they
+load.
+
+### The outline
+
+```
+t1 [active] Fix the login redirect
+  t1.1 [done] Reproduce it (1a2b3c4)
+  t1.2 [decision, waiting] Keep the old URL format?
+    > person: only for a release
+t2 [open] Update the docs
+
+Notes:
+n1 [note] The redirect drops the query string
+
+Awaiting the person's confirmation to delete: t2
+```
+
+Each line is `id [kind, status] title (note)`. A comment thread follows its item, one level in, oldest
+first, as `> author: text` (`person`, `claude` or `agent`); a multi-line comment's later lines are
+indented under its text.
+
+### Text in items and notes
+
+Descriptions, explanations, notes and comments are markdown. The pane also draws:
+
+- `![alt](path or https URL)` and plain paths to picture files as pictures;
+- ` ```mermaid ` and ` ```svg ` blocks as diagrams;
+- file paths (absolute, `~/`, or a markdown link to a path relative to the working directory, with
+  `#L12` for a line) as links that open the file in the editor.
+
+The tool's description asks Claude to show decisions visually where it helps: before/after
+screenshots, a Mermaid diagram of the architecture as it is and as proposed, a small comparison table.
+
+## Messages the pane sends Claude
+
+Some arrive as a new prompt (they start a turn); others are added to the conversation as a note
+Claude reads on its next turn.
+
+| You... | Claude receives |
+|---|---|
+| pick an option or answer a decision | prompt: `t1.2 (Keep the old URL format?): only for a release` |
+| comment on a task | prompt: `t1 (Fix the login redirect): <your comment>` |
+| press ▶ on a task | prompt: `t1 (title): start working on this task now.` |
+| press ✓ or ✕ on a task | note: `The person marked t1 (title) done in the conversation pane.` |
+| add a task | prompt: `t3 (title): new task added in the conversation pane.` |
+| add or remove a note | note: `The person added note n2 in the conversation pane: ...` / `removed note n2` |
+| confirm or decline a delete | note: `The person confirmed deleting t2, t2.1 ...` / `declined deleting ...` |
+| press Sync tasks | prompt: update the tree to match the conversation, changing no code |
+| press Summarize | prompt: print About, Done, Open and a one-line Next, changing nothing |
+| press Proceed | prompt: carry out the step last recommended, without asking again |
+| press Finalize | note with the close-out rules, then prompt: `Finalize this conversation now.` |
+
+The pane also tells Claude, on its own:
+
+- when a conversation resumes: the restored pane (outline and notes);
+- when a tracked pull request changes: `t1.3 (PR #42 ...) is now done: merged.`;
+- when a usage limit passes its threshold, and when a decision about it was answered in another
+  conversation;
+- when a halted conversation's usage limit resets: a prompt to resume the work.
+
+## Subagents
+
+Every subagent Claude starts is told about the tree: it records its steps with the `tasks` tool under
+the deepest task being worked on, adds findings as notes, and leaves that task for the main
+conversation to close. Read-only agents (Explore, Plan, research and similar) are told they may read
+the tree but not change it. Forks and resumed agents are left as they are.
+
+## Tracked git and GitHub work
+
+From Claude's `git` and `gh` commands, the pane adds under the item being worked on:
+
+- a worktree it creates (closed when the worktree is removed);
+- each commit, with its short hash;
+- each pull request it opens, polled every minute with `gh pr view`: CI and review state appear in
+  its note, and a merge or close finishes it.

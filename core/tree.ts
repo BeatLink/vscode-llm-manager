@@ -1,0 +1,399 @@
+import type { CommentAuthor, Item, ItemStatus, Node, Op, Tasks } from './types.ts'
+
+export const ICON: Record<ItemStatus, string> = {
+  active: '●',
+  open: '○',
+  waiting: '◐',
+  done: '✓',
+  dropped: '✕',
+}
+
+export const DECISION_ICON = '?'
+
+export const TITLE_MAX = 64
+
+export function short(title: string, max = TITLE_MAX): string {
+  return title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
+}
+
+// Ids follow position: t1 for the first top-level task, t3.6.5 for the fifth child of the sixth child of
+// the third. Siblings are ordered as the items array holds them; renumber() gives every item the id of
+// its place, and rewrites the ids that pane texts mention to match
+export const PATH_ID = /^t\d+(?:\.\d+)*$/
+const MENTION = /(?<![\w.])(t\d+(?:\.\d+)*|[a-z]{1,2}\d+)(?![\w]|\.\d)/g
+
+export function rewrite_refs(text: string, renames: ReadonlyMap<string, string>): string {
+  return renames.size === 0 ? text : text.replace(MENTION, m => renames.get(m) ?? m)
+}
+
+export function renumber(state: Tasks): { state: Tasks; renames: Map<string, string> } {
+  let uid = state.counters.uid ?? 0
+  const items = state.items.map(i => (i.uid === undefined ? { ...i, uid: ++uid } : i))
+  const known = new Set(items.map(i => i.id))
+  const renames = new Map<string, string>()
+
+  const walk = (parent: string | null, prefix: string): void => {
+    let k = 0
+    for (const i of items) {
+      const top = i.parent === null || !known.has(i.parent)
+      if (parent === null ? !top : i.parent !== parent) continue
+      k += 1
+      const id = prefix === '' ? `t${k}` : `${prefix}.${k}`
+      if (id !== i.id) renames.set(i.id, id)
+      walk(i.id, id)
+    }
+  }
+  walk(null, '')
+
+  const to = (id: string) => renames.get(id) ?? id
+  const roots = items.filter(i => i.parent === null || !known.has(i.parent)).length
+  const counters = { ...state.counters, uid }
+  if (renames.size === 0) return { state: { ...state, items, roots, counters }, renames }
+
+  const text = (t: string) => rewrite_refs(t, renames)
+  return {
+    state: {
+      ...state,
+      roots,
+      counters,
+      items: items.map(i => ({
+        ...i,
+        id: to(i.id),
+        parent: i.parent === null || !known.has(i.parent) ? null : to(i.parent),
+        title: text(i.title),
+        description: text(i.description),
+        note: text(i.note),
+        ...(i.explanation === undefined ? {} : { explanation: text(i.explanation) }),
+        ...(i.comments === undefined ? {} : { comments: i.comments.map(c => ({ ...c, text: text(c.text) })) }),
+      })),
+      ...(state.notes === undefined ? {} : { notes: state.notes.map(n => ({ ...n, text: text(n.text) })) }),
+      ...(state.pendingDelete === undefined ? {} : { pendingDelete: state.pendingDelete.map(to) }),
+    },
+    renames,
+  }
+}
+
+// The renames worth telling: an item whose new id its parent's rename does not already explain
+export function rename_line(renames: ReadonlyMap<string, string>, skip: ReadonlySet<string> = new Set()): string | undefined {
+  const shown = [...renames].filter(([from, to]) => {
+    if (skip.has(from)) return false
+    const cut = from.lastIndexOf('.')
+    if (cut < 0) return true
+    const parent = renames.get(from.slice(0, cut))
+    return parent === undefined || to !== `${parent}${from.slice(cut)}`
+  })
+  return shown.length === 0 ? undefined : `renumbered ${shown.map(([f, t]) => `${f} → ${t}`).join(', ')} (with what is under them)`
+}
+
+// Moves an item to its place among its new siblings: position 1 is first; absent or past the end, last
+function place(items: Item[], item: Item, position?: number): Item[] {
+  const rest = items.filter(i => i !== item && i.uid !== item.uid)
+  const siblings = rest.filter(i => i.parent === item.parent)
+  const before = position === undefined || position < 1 ? undefined : siblings[Math.floor(position) - 1]
+  if (before === undefined) return [...rest, item]
+  const at = rest.indexOf(before)
+  return [...rest.slice(0, at), item, ...rest.slice(at)]
+}
+
+function is_under(items: Item[], id: string, ancestor: string): boolean {
+  for (let at: string | null | undefined = id; at != null; at = items.find(i => i.id === at)?.parent) {
+    if (at === ancestor) return true
+  }
+  return false
+}
+
+export function is_closed(status: ItemStatus): boolean {
+  return status === 'done' || status === 'dropped'
+}
+
+// Applies ops in order; answers the new state and a line per op
+export function apply(
+  state: Tasks,
+  ops: Op[],
+  defaultAuthor: CommentAuthor = 'claude',
+): { state: Tasks; lines: string[] } {
+  const first = renumber(state)
+  let { items, roots, counters } = first.state
+  let notes = first.state.notes ?? []
+  let noteCount = first.state.noteCount ?? 0
+  let staged = first.state.pendingDelete ?? []
+  const lines: string[] = []
+  const migrated = rename_line(first.renames)
+  if (migrated !== undefined) lines.push(migrated)
+
+  // after an op that may have moved items, gives every item the id of its place
+  const settle = (skip: ReadonlySet<string> = new Set()): Map<string, string> => {
+    const done = renumber({ items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}) })
+    ;({ items, roots, counters } = done.state)
+    notes = done.state.notes ?? notes
+    staged = done.state.pendingDelete ?? []
+    const line = rename_line(done.renames, skip)
+    if (line !== undefined) lines.push(line)
+    return done.renames
+  }
+
+  for (const op of ops) {
+    if (op.op === 'delete') {
+      const asked = [...(op.ids ?? []), ...(op.id === undefined ? [] : [op.id])]
+      if (asked.length === 0) {
+        lines.push('skipped: delete needs ids')
+        continue
+      }
+      const missing = asked.filter(id => !items.some(i => i.id === id))
+      const found = asked.filter(id => items.some(i => i.id === id))
+      const fresh = with_subtrees(items, found).filter(id => !staged.includes(id))
+
+      if (missing.length > 0) lines.push(`skipped: no item ${missing.join(', ')}`)
+      if (fresh.length === 0) {
+        if (found.length > 0) lines.push(`already awaiting deletion: ${found.join(', ')}`)
+        continue
+      }
+
+      staged = [...staged, ...fresh]
+      lines.push(
+        `asked the person to confirm deleting ${fresh.join(', ')}; nothing is removed until they press Delete in the pane, and their answer arrives as a message`,
+      )
+    } else if (op.op === 'note') {
+      noteCount += 1
+      notes = [...notes, { id: `n${noteCount}`, kind: op.kind ?? 'note', text: op.text }]
+      lines.push(`added n${noteCount}`)
+    } else if (op.op === 'remove') {
+      if (!notes.some(n => n.id === op.id)) {
+        lines.push(`skipped: no note ${op.id}; op delete removes tasks, once the person confirms`)
+        continue
+      }
+
+      notes = notes.filter(n => n.id !== op.id)
+      lines.push(`removed ${op.id}`)
+    } else if (op.op === 'update' && notes.some(n => n.id === op.id)) {
+      const text = op.note ?? op.title ?? op.description
+      notes = notes.map(n => (n.id !== op.id ? n : { ...n, text: text ?? n.text }))
+      lines.push(`updated ${op.id}`)
+    } else if (op.op === 'add') {
+      if (typeof op.title !== 'string' || op.title.trim() === '') {
+        lines.push(`skipped: an add needs a title${op.parent === undefined ? '' : ` (under ${op.parent})`}`)
+        continue
+      }
+
+      if (op.parent !== undefined && !items.some(i => i.id === op.parent)) {
+        lines.push(`skipped "${op.title}": no item ${op.parent}`)
+        continue
+      }
+
+      const uid = (counters.uid ?? 0) + 1
+      counters = { ...counters, uid }
+      const temp = `new:${uid}`
+      const kind = op.kind ?? (op.options !== undefined ? 'decision' : 'task')
+      const item: Item = {
+        id: temp,
+        parent: op.parent === undefined || op.parent === '' ? null : op.parent,
+        kind,
+        title: op.title,
+        description: op.description ?? '',
+        status: op.status ?? (kind === 'decision' ? 'waiting' : 'open'),
+        note: op.note ?? '',
+        options: op.options ?? [],
+        ...(op.explanation === undefined || op.explanation === '' ? {} : { explanation: op.explanation }),
+        ...(op.ref === undefined ? {} : { ref: op.ref }),
+        uid,
+      }
+      items = place([...items, item], item, op.position)
+      const at = lines.length
+      const id = settle(new Set([temp])).get(temp) ?? temp
+      lines.splice(at, 0, `added ${id}`)
+      continue
+    } else {
+      const target = items.find(i => i.id === op.id)
+      if (target === undefined) {
+        lines.push(`skipped: no item ${op.id}`)
+        continue
+      }
+
+      const parent = op.parent === undefined ? target.parent : op.parent === '' ? null : op.parent
+      if (parent !== null && !items.some(i => i.id === parent)) {
+        lines.push(`skipped: no item ${parent} to move ${op.id} under`)
+        continue
+      }
+      if (parent !== null && is_under(items, parent, target.id)) {
+        lines.push(`skipped: ${op.id} cannot move under itself`)
+        continue
+      }
+
+      const changed: Item = {
+        ...target,
+        title: op.title ?? target.title,
+        description: op.description ?? target.description,
+        status: op.status ?? target.status,
+        note: op.note ?? target.note,
+        options: op.options ?? target.options,
+        ...(op.explanation === undefined ? {} : { explanation: op.explanation }),
+        ...(op.comment === undefined
+          ? {}
+          : { comments: [...(target.comments ?? []), { by: op.by ?? defaultAuthor, text: op.comment }] }),
+        parent,
+      }
+      const moves = parent !== target.parent || op.position !== undefined
+      items = moves ? place(items, changed, op.position) : items.map(i => (i === target ? changed : i))
+      const at = lines.length
+      const now = moves ? (settle().get(op.id) ?? op.id) : op.id
+      lines.splice(at, 0, now === op.id ? `updated ${op.id}` : `moved ${op.id} → ${now}`)
+    }
+  }
+
+  return {
+    state: { items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}) },
+    lines,
+  }
+}
+
+// The ids given and every item under them, in tree order
+export function with_subtrees(items: Item[], ids: string[]): string[] {
+  const keep = new Set<string>()
+  const add = (id: string): void => {
+    keep.add(id)
+    for (const c of items.filter(i => i.parent === id)) add(c.id)
+  }
+  for (const id of ids) if (items.some(i => i.id === id)) add(id)
+  return items.filter(i => keep.has(i.id)).map(i => i.id)
+}
+
+// The person confirmed: removes the staged items and anything added under them since
+export function confirm_delete(state: Tasks): { state: Tasks; deleted: Item[] } {
+  const gone = new Set(with_subtrees(state.items, state.pendingDelete ?? []))
+  const { pendingDelete: _staged, ...rest } = state
+  return {
+    state: renumber({ ...rest, items: state.items.filter(i => !gone.has(i.id)) }).state,
+    deleted: state.items.filter(i => gone.has(i.id)),
+  }
+}
+
+// The person kept them: clears the request
+export function cancel_delete(state: Tasks): { state: Tasks; kept: string[] } {
+  const { pendingDelete, ...rest } = state
+  return { state: rest, kept: (pendingDelete ?? []).filter(id => state.items.some(i => i.id === id)) }
+}
+
+// A parent that is not closed shows its busiest child's status, so a branch
+// reads active while anything under it is
+const RANK: Record<ItemStatus, number> = { active: 4, waiting: 3, open: 2, done: 1, dropped: 0 }
+
+export function tree_of(items: Item[]): Node[] {
+  const of = (parent: string | null): Node[] =>
+    items
+      .filter(i => i.parent === parent)
+      .map(i => {
+        const children = of(i.id)
+        const busiest = children
+          .map(c => c.status)
+          .filter(st => !is_closed(st))
+          .sort((a, b) => RANK[b] - RANK[a])[0]
+        const status = is_closed(i.status) || busiest === undefined ? i.status : busiest
+
+        return { ...i, status, children }
+      })
+
+  return of(null)
+}
+
+// The branches (items with children) that hold nothing open
+export function finished_branches(items: Item[]): Set<string> {
+  const closed = (id: string): boolean => {
+    const item = items.find(i => i.id === id)
+    return item !== undefined && is_closed(item.status) && items.filter(c => c.parent === id).every(c => closed(c.id))
+  }
+
+  return new Set(items.filter(i => items.some(c => c.parent === i.id) && closed(i.id)).map(i => i.id))
+}
+
+// Returns newly folded ids when auto-close is on
+export function auto_fold_ids(beforeItems: Item[], afterItems: Item[], currentFolded: string[], enabled: boolean): string[] {
+  if (!enabled) return currentFolded
+  const before = finished_branches(beforeItems)
+  const after = finished_branches(afterItems)
+  const fresh = [...after].filter(id => !before.has(id))
+  return fresh.length > 0 ? [...new Set([...currentFolded, ...fresh])] : currentFolded
+}
+
+// 1 for a top-level item, 2 for its child, and so on
+export function depth_of(items: Item[], item: Item): number {
+  let depth = 1
+  for (let at: string | null | undefined = item.parent; at != null; at = items.find(i => i.id === at)?.parent) depth++
+  return depth
+}
+
+// The tasks closed by a change at the depth auto-compact watches
+export function closed_at(before: Item[], after: Item[], depth: number): Item[] {
+  const was = new Set(before.filter(i => is_closed(i.status)).map(i => i.id))
+  return after.filter(
+    i => i.kind === 'task' && is_closed(i.status) && !was.has(i.id) && (depth === 0 || depth_of(after, i) === depth),
+  )
+}
+
+// The deepest task being worked on now, which a subagent's work belongs under
+export function working_item(items: Item[]): Item | undefined {
+  const depth = (item: Item): number => {
+    const parent = items.find(i => i.id === item.parent)
+    return parent === undefined ? 0 : 1 + depth(parent)
+  }
+  return items.filter(i => i.kind === 'task' && i.status === 'active').sort((a, b) => depth(b) - depth(a))[0]
+}
+
+export function by_ref(items: Item[], ref: string): Item | undefined {
+  return [...items].reverse().find(i => i.ref === ref)
+}
+
+// A branch with nothing left open
+export function is_finished(n: Node): boolean {
+  return is_closed(n.status) && n.children.every(is_finished)
+}
+
+// Counts leaves only: a parent's status is its children's, counted once there
+export function count(nodes: Node[], status: ItemStatus): number {
+  return nodes.reduce(
+    (n, t) => n + (t.children.length === 0 ? (t.status === status ? 1 : 0) : count(t.children, status)),
+    0,
+  )
+}
+
+export function branches(nodes: Node[]): Node[] {
+  return nodes.flatMap(n => (n.children.length > 0 ? [n, ...branches(n.children)] : []))
+}
+
+export function descendants(n: Node): number {
+  return n.children.reduce((k, c) => k + 1 + descendants(c), 0)
+}
+
+export function awaits_decision(n: Node): boolean {
+  return (n.kind === 'decision' && n.status === 'waiting') || n.children.some(awaits_decision)
+}
+
+// An item's comment thread as the outline shows it: each comment's author and text, oldest first,
+// one level under the item, a multi-line comment's later lines indented to line up with its text
+export function thread(n: Item, depth: number): string[] {
+  const indent = '  '.repeat(depth + 1)
+  return (n.comments ?? []).map(c => {
+    const head = `${indent}> ${c.by}: `
+    const pad = `${indent}  ${' '.repeat(c.by.length + 2)}`
+    return head + c.text.trim().split(/\r?\n/).join(`\n${pad}`)
+  })
+}
+
+export function outline(nodes: Node[], depth = 0): string[] {
+  return nodes.flatMap(n => [
+    `${'  '.repeat(depth)}${n.id} [${n.kind === 'decision' ? 'decision, ' : ''}${n.status}] ${n.title}${n.note === '' ? '' : ` (${n.note})`}`,
+    ...thread(n, depth),
+    ...outline(n.children, depth + 1),
+  ])
+}
+
+// The pane as the model reads it: the outline, the notes, then any deletion awaiting the person
+export function pane_text(state: Tasks): string[] {
+  const notes = (state.notes ?? []).map(n => `${n.id} [${n.kind}] ${n.text}`)
+  const staged = state.pendingDelete ?? []
+
+  return [
+    ...outline(tree_of(state.items)),
+    ...(notes.length > 0 ? ['', 'Notes:', ...notes] : []),
+    ...(staged.length > 0 ? ['', `Awaiting the person's confirmation to delete: ${staged.join(', ')}`] : []),
+  ]
+}

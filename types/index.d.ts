@@ -1,0 +1,68 @@
+export type ItemStatus = 'active' | 'open' | 'waiting' | 'done' | 'dropped'
+export type ItemKind = 'task' | 'decision'
+export type CommentAuthor = 'person' | 'claude' | 'agent'
+export type Comment = { by: CommentAuthor; text: string }
+
+export type Item = {
+  id: string
+  parent: string | null
+  kind: ItemKind
+  title: string
+  description: string
+  status: ItemStatus
+  note: string
+  options: string[]
+  // a decision's full prose for the person: context, what each option means,
+  // trade-offs, a recommendation; absent when none was written
+  explanation?: string
+  // what the plugin tracks it by: worktree:<name>, pr:<repo>#<n>
+  ref?: string
+  // the thread on the item, oldest first; absent before any comment
+  comments?: Comment[]
+  // what the item is known by while its id follows its place; absent in panes saved before ids did
+  uid?: number
+}
+
+export type NoteKind = 'note' | 'decision'
+export type Note = { id: string; kind: NoteKind; text: string }
+
+// one rate-limit window as the session reports it
+export type UsageWindow = { kind: string; percentUsed: number; resetsAt?: string }
+
+// the live context window: its size, and its fill once a response reported one
+export type ContextFill = { window: number; tokens?: number; percent?: number }
+
+// notes and noteCount are absent in trees saved before notes existed
+export type Tasks = {
+  items: Item[]
+  roots: number
+  counters: Record<string, number>
+  notes?: Note[]
+  noteCount?: number
+  // items the agent asked to delete, awaiting the person's confirmation in the pane
+  pendingDelete?: string[]
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'vscode-llm-manager': {
+      tasks: Tasks
+      expanded: string[]
+      folded: string[]
+      showDone: boolean
+      autoClose: boolean
+      noteKind: NoteKind
+      usage: UsageWindow[]
+      threshold: number
+      weeklyThreshold: number
+      context: ContextFill
+      asked: string[]
+      resumeAt: number
+      autoCompact: boolean
+      compactDepth: number
+      compactDue: boolean
+      shutSections: string[]
+      askDelete: boolean
+    }
+  }
+}

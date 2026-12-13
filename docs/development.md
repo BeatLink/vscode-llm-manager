@@ -1,0 +1,55 @@
+# Development
+
+## Layout
+
+See [How it works](architecture.md) for what each file holds. Logic that does not need the engine
+goes in `core/` as plain, tested functions; `hooks/register.tsx` wires it to the engine and draws the
+pane.
+
+## Checks
+
+From the plugin folder:
+
+```sh
+claude plugin test .       # the test suite (tests/conversation.test.tsx)
+claude plugin validate .   # the manifest, the hooks module and the state contract
+```
+
+The tests mount the pane on each surface with sample data, press its buttons and read what Claude is
+sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.session`,
+`mock.clock`, or `on('<event>', ...)`).
+
+## Trying a change
+
+Install from a local marketplace that points at your working copy:
+
+```
+/plugin marketplace add /path/to/the/marketplace/folder
+/plugin install vscode-llm-manager@<marketplace>
+```
+
+After an edit, bump the version in `.claude-plugin/plugin.json`, then:
+
+```
+claude plugin marketplace update <marketplace>
+claude plugin update vscode-llm-manager@<marketplace>
+```
+
+and run `/reload-plugins` in a session to load it. A reload keeps the pane's state; the module's own
+variables start over.
+
+## Conventions
+
+- A change that alters the state's shape keeps loading what earlier versions saved (see the letter-id
+  conversion in `migrate_ids`, and the `?? default` reads in `restore`).
+- Every text Claude is given lives in `core/rules.ts`, so it can be read and tested in one place.
+- The version follows semver: a feature bumps the minor version, a fix the patch.
+- Add or update a test with every behaviour change, and keep the README's feature list in step.
+
+## Releasing
+
+1. Bump the version in `.claude-plugin/plugin.json`.
+2. Run the checks above.
+3. Tag the release: `claude plugin tag .` creates a `vscode-llm-manager--v<version>` tag after checking the
+   manifest and the marketplace entry agree.
+4. Push the commit and the tag; users get it with `/plugin update vscode-llm-manager@<marketplace>`.

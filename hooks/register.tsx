@@ -1,0 +1,1497 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+
+import {
+  ANSWERS,
+  CLAUDE_CODE_HOST,
+  DECISION_ICON,
+  FOLLOW_MS,
+  ICON,
+  LEAN_MODE_INSTRUCTION,
+  POLL_MS,
+  RESET_OPTIONS,
+  RESUME_PROMPT,
+  PROCEED_PROMPT,
+  SUMMARIZE_PROMPT,
+  SYNC_PROMPT,
+  TOOL_DESCRIPTION,
+  TOOL_SCHEMA,
+  USAGE_OPTIONS,
+  apply,
+  auto_fold_ids,
+  awaits_decision,
+  branches,
+  by_ref,
+  cancel_delete,
+  closed_at,
+  confirm_delete,
+  commit_message,
+  count,
+  descendants,
+  file_refs,
+  open_href,
+  opened,
+  is_picture,
+  open_target,
+  media_label,
+  parts,
+  finalize_rules,
+  is_closed,
+  is_finished,
+  load_session,
+  PATH_ID,
+  pane_text,
+  renumber,
+  pr_status,
+  restored_pane_message,
+  save_session,
+  short,
+  TITLE_MAX,
+  steps_of,
+  subagent_brief as core_subagent_brief,
+  track,
+  tree_of,
+  until,
+  threshold_kind,
+  usage_label,
+  usage_order,
+  worktree_path,
+} from '../core/index.ts'
+import { drawn, home_now } from './media.ts'
+import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
+
+const HOST = CLAUDE_CODE_HOST
+const CAPS = HOST.capabilities
+const FINALIZE_RULES = finalize_rules(HOST)
+
+const tasks = atom({ plugin: 'vscode-llm-manager', key: 'tasks' } as const, { items: [], roots: 0, counters: {} } as Tasks)
+const expanded = atom({ plugin: 'vscode-llm-manager', key: 'expanded' } as const, [] as string[])
+const folded = atom({ plugin: 'vscode-llm-manager', key: 'folded' } as const, [] as string[])
+// Halon's light-scheme surfaces (X-Themes/halon/tokens.json): a recessed
+// frame with raised cards. The pane cannot tell the editor's scheme, so a dark
+// theme gets these too
+const HALON = { frame: '#f1f5f9', card: '#ffffff', border: '#e2e8f0' } as const
+
+const askDelete = atom({ plugin: 'vscode-llm-manager', key: 'askDelete' } as const, false)
+const showDone = atom({ plugin: 'vscode-llm-manager', key: 'showDone' } as const, true)
+const shutSections = atom({ plugin: 'vscode-llm-manager', key: 'shutSections' } as const, [] as string[])
+const autoClose = atom({ plugin: 'vscode-llm-manager', key: 'autoClose' } as const, true)
+const autoCompact = atom({ plugin: 'vscode-llm-manager', key: 'autoCompact' } as const, true)
+const compactDepth = atom({ plugin: 'vscode-llm-manager', key: 'compactDepth' } as const, 1)
+const compactDue = atom({ plugin: 'vscode-llm-manager', key: 'compactDue' } as const, false)
+const usage = atom({ plugin: 'vscode-llm-manager', key: 'usage' } as const, [] as UsageWindow[])
+const threshold = atom({ plugin: 'vscode-llm-manager', key: 'threshold' } as const, 80)
+const weeklyThreshold = atom({ plugin: 'vscode-llm-manager', key: 'weeklyThreshold' } as const, 80)
+const context = atom({ plugin: 'vscode-llm-manager', key: 'context' } as const, { window: 0 } as ContextFill)
+const asked = atom({ plugin: 'vscode-llm-manager', key: 'asked' } as const, [] as string[])
+const resumeAt = atom({ plugin: 'vscode-llm-manager', key: 'resumeAt' } as const, 0)
+const noteKind = atom({ plugin: 'vscode-llm-manager', key: 'noteKind' } as const, 'note' as NoteKind)
+
+const PANE = 'conversation-pane'
+const TOOL = 'tasks'
+
+const COLOR: Record<ItemStatus, string> = {
+  active: 'claude',
+  open: 'text',
+  waiting: 'warning',
+  done: 'success',
+  dropped: 'inactive',
+}
+
+const COMPACT_DEPTHS = [
+  { value: '0', label: 'every task' },
+  { value: '1', label: 'top level' },
+  { value: '2', label: 'level 2' },
+  { value: '3', label: 'level 3' },
+]
+
+export function subagent_brief(items: Item[], agent_type: string): string {
+  return core_subagent_brief(items, agent_type, HOST)
+}
+
+// ---------------------------------------------------------------- store
+
+function store_of($: EngineInterface): Store {
+  return {
+    get: async <T = unknown>(key: string) => (await $.store.get(key)) as T | undefined,
+    set: async (key: string, value: unknown) => {
+      await $.store.set(key, value)
+    },
+    delete: async (key: string) => {
+      await $.store.delete(key)
+    },
+  }
+}
+
+async function save($: EngineInterface): Promise<void> {
+  const id = await $.session.id()
+  const saved: Saved = {
+    tasks: await read($, tasks),
+    expanded: await read($, expanded),
+    folded: await read($, folded),
+    showDone: await read($, showDone),
+    autoClose: await read($, autoClose),
+    shutSections: await read($, shutSections),
+    autoCompact: await read($, autoCompact),
+    compactDepth: await read($, compactDepth),
+    threshold: await read($, threshold),
+    weeklyThreshold: await read($, weeklyThreshold),
+    asked: await read($, asked),
+    resumeAt: await read($, resumeAt),
+  }
+  await save_session(store_of($), id, saved)
+}
+
+const restoring = new Map<string, Promise<boolean>>()
+
+async function restore_once($: EngineInterface): Promise<boolean> {
+  const id = await $.session.id()
+  const pending = restoring.get(id) ?? restore($)
+  restoring.set(id, pending)
+  return pending
+}
+
+// The plugin was called conversation before 0.34: its store (saved panes, usage answers) is a file
+// of its own, ~/.claude/plugins/store/conversation_<marketplace>-<hash>.json. Copied in once, the first
+// time this plugin's store has nothing saved
+const OLD_STORE = /^conversation_.*\.json$/
+
+async function import_old_store($: EngineInterface): Promise<void> {
+  if ((await $.store.get('saved')) !== undefined || (await $.store.get('imported-conversation')) !== undefined) return
+  await $.store.set('imported-conversation', true)
+  const home = await home_of($)
+  if (home === '') return
+  const dir = `${home}/.claude/plugins/store`
+  const files = await $.fs.list(dir).catch(() => [])
+  for (const f of files) {
+    if (!OLD_STORE.test(f.name)) continue
+    try {
+      const old = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) as Record<string, unknown>
+      for (const [key, value] of Object.entries(old)) await $.store.set(key, value)
+    } catch {
+      // unreadable: start fresh
+    }
+  }
+}
+
+async function restore($: EngineInterface): Promise<boolean> {
+  await import_old_store($).catch(() => undefined)
+  if ((await read($, tasks)).items.length > 0) {
+    return false
+  }
+
+  const saved = await load_session(store_of($), await $.session.id())
+
+  if (saved === undefined) {
+    return false
+  }
+
+  await update($, tasks, () => saved.tasks)
+  await update($, expanded, () => saved.expanded)
+  await update($, folded, () => saved.folded ?? [])
+  await update($, showDone, () => saved.showDone)
+  await update($, autoClose, () => saved.autoClose ?? true)
+  await update($, shutSections, () => saved.shutSections ?? [])
+  await update($, autoCompact, () => saved.autoCompact ?? true)
+  await update($, compactDepth, () => saved.compactDepth ?? 1)
+  await update($, threshold, () => saved.threshold ?? 80)
+  await update($, weeklyThreshold, () => saved.weeklyThreshold ?? saved.threshold ?? 80)
+  await update($, asked, () => saved.asked ?? [])
+  await update($, resumeAt, () => saved.resumeAt ?? 0)
+
+  await migrate_ids($)
+  await tell($, restored_pane_message(await read($, tasks)))
+
+  return true
+}
+
+// ---------------------------------------------------------------- task writes & compact
+
+async function compact_if_due($: EngineInterface): Promise<void> {
+  if (!CAPS.autoCompact || !(await read($, autoCompact)) || !(await read($, compactDue))) return
+
+  await update($, compactDue, () => false)
+  try {
+    await $.session.compact({
+      instructions:
+        'A task just finished. The conversation pane holds the task tree and notes; keep only what the open work needs.',
+    })
+  } catch {
+    await update($, compactDue, () => true)
+  }
+}
+
+// The person's Compact button: compact now, whatever auto-compact is set to
+async function compact_now($: EngineInterface): Promise<void> {
+  $.ui.toast('Compacting the conversation…')
+  try {
+    await $.session.compact({
+      instructions: 'The person asked to compact. The conversation pane holds the task tree and notes; keep only what the open work needs.',
+    })
+  } catch (e) {
+    $.ui.toast(`Could not compact: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+// Ids follow position, so a change can renumber items: what the pane keeps by id (open rows, folds)
+// follows each item by its uid
+function renames_between(before: Item[], after: Item[]): Map<string, string> {
+  const now = new Map(after.flatMap(i => (i.uid === undefined ? [] : [[i.uid, i.id] as const])))
+  return new Map(
+    before.flatMap(i => {
+      const to = i.uid === undefined ? undefined : now.get(i.uid)
+      return to === undefined || to === i.id ? [] : [[i.id, to] as const]
+    }),
+  )
+}
+
+async function follow_renames($: EngineInterface, renames: ReadonlyMap<string, string>): Promise<void> {
+  if (renames.size === 0) return
+  const to = (list: string[]) => list.map(id => renames.get(id) ?? id)
+  await update($, expanded, to)
+  await update($, folded, to)
+}
+
+// Gives a pane from before path ids (a, a1, b6) its t ids, once
+async function migrate_ids($: EngineInterface): Promise<void> {
+  const state = await read($, tasks)
+  if (state.items.every(i => i.uid !== undefined && PATH_ID.test(i.id))) return
+  const done = renumber(state)
+  await update($, tasks, () => done.state)
+  await follow_renames($, done.renames)
+}
+
+async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks): Promise<void> {
+  const isAuto = await read($, autoClose)
+  const before = (await read($, tasks)).items
+
+  await update($, tasks, change)
+
+  const afterItems = (await read($, tasks)).items
+  const renames = renames_between(before, afterItems)
+  await follow_renames($, renames)
+  const start = before.map(i => ({ ...i, id: renames.get(i.id) ?? i.id, parent: i.parent === null ? null : (renames.get(i.parent) ?? i.parent) }))
+
+  if (CAPS.autoCompact && (await read($, autoCompact)) && closed_at(start, afterItems, await read($, compactDepth)).length > 0) {
+    await update($, compactDue, () => true)
+  }
+
+  if (isAuto) {
+    await update($, folded, current => auto_fold_ids(start, afterItems, current, true))
+  }
+}
+
+// ---------------------------------------------------------------- git & PR host lookups
+
+let home_dir: string | undefined
+
+async function home_of($: EngineInterface): Promise<string> {
+  if (home_dir === undefined) {
+    try {
+      home_dir = (await $.process.run(['sh', '-c', 'printf %s "$HOME"'])).stdout
+    } catch {
+      home_dir = ''
+    }
+  }
+
+  return home_dir
+}
+
+type PeerInfo = { name: string; address: string; at: number }
+const peer_cache = new Map<string, PeerInfo>()
+const PEER_TTL_MS = 15_000
+
+async function peer_of($: EngineInterface, sessionId: string, now: number): Promise<{ name: string; address: string }> {
+  const cached = peer_cache.get(sessionId)
+  if (cached !== undefined && now - cached.at < PEER_TTL_MS) {
+    return { name: cached.name, address: cached.address }
+  }
+
+  const home = await home_of($)
+  if (home === '' || sessionId === '') {
+    return { name: '', address: '' }
+  }
+
+  let info = { name: '', address: '' }
+  try {
+    const safeId = sessionId.replace(/[^a-zA-Z0-9._-]/g, '')
+    const ran = await $.process.run([
+      'sh',
+      '-c',
+      'for f in "$1"/.claude/sessions/*.json; do [ -f "$f" ] && grep -Fq "\\"sessionId\\":\\"$2\\"" "$f" && kill -0 "$(basename "$f" .json)" 2>/dev/null && cat "$f" && break; done',
+      '--',
+      home,
+      safeId,
+    ])
+    if (ran.exitCode === 0 && ran.stdout.trim() !== '') {
+      const meta = JSON.parse(ran.stdout) as {
+        sessionId?: string
+        name?: string
+        pid?: number
+        messagingSocketPath?: string
+      }
+      if (meta.sessionId === sessionId) {
+        const name = typeof meta.name === 'string' ? meta.name : ''
+        const address =
+          typeof meta.messagingSocketPath === 'string' && meta.messagingSocketPath !== ''
+            ? `uds:${meta.messagingSocketPath}`
+            : typeof meta.pid === 'number'
+              ? String(meta.pid)
+              : ''
+        info = { name, address }
+      }
+    }
+  } catch {
+    // peer registry unreadable or absent
+  }
+
+  peer_cache.set(sessionId, { ...info, at: now })
+  return info
+}
+
+async function copy_text($: EngineInterface, text: string, label: string): Promise<void> {
+  if (text === '') return
+  const escaped = text.replace(/'/g, "'\\''")
+  const cmd =
+    `printf '%s' '${escaped}' | ` +
+    `if command -v wl-copy >/dev/null 2>&1; then wl-copy` +
+    `; elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard` +
+    `; elif command -v xsel >/dev/null 2>&1; then xsel --clipboard --input` +
+    `; elif command -v pbcopy >/dev/null 2>&1; then pbcopy` +
+    `; elif command -v clip.exe >/dev/null 2>&1; then clip.exe` +
+    `; else exit 1; fi`
+  try {
+    const ran = await $.process.run(['sh', '-c', cmd])
+    if (ran.exitCode === 0) {
+      await $.ui.toast(`Copied ${label}`)
+      return
+    }
+  } catch {
+    // fall through to prompt fill
+  }
+  await $.prompt.fill({ text, mode: 'insert' })
+  await $.ui.toast(`Inserted ${label} into prompt`)
+}
+
+async function facts_of($: EngineInterface, steps: Step[], home: string): Promise<Fact[]> {
+  return Promise.all(
+    steps.map(async (step): Promise<Fact> => {
+      try {
+        if (step.git >= 0 && step.w.includes('worktree') && (step.w.includes('add') || step.w.includes('remove'))) {
+          const path = worktree_path(step, home, step.w.includes('add') ? 'add' : 'remove')
+          return path === '' ? {} : { exists: await $.fs.exists(`${path}/.git`) }
+        }
+
+        const message = commit_message(step)
+        if (step.git >= 0 && step.w.includes('commit') && message !== '') {
+          const log = await $.process.run(['git', '-C', step.cwd, 'log', '-20', '--format=%h%x09%s'])
+          const line = log.stdout.split('\n').find(l => l.slice(l.indexOf('\t') + 1) === message.split('\n')[0])
+          return line === undefined ? {} : { hash: line.slice(0, line.indexOf('\t')) }
+        }
+      } catch {
+        // a lookup that cannot run leaves the step on the output alone
+      }
+
+      return {}
+    }),
+  )
+}
+
+async function poll_prs($: EngineInterface): Promise<void> {
+  if (!CAPS.prPolling) return
+  const items = (await read($, tasks)).items.filter(i => i.ref?.startsWith('pr:') === true && !is_closed(i.status))
+
+  for (const item of items) {
+    const [, repo, n] = item.ref?.match(/^pr:(.+)#(\d+)$/) ?? []
+
+    if (repo === undefined || n === undefined) {
+      continue
+    }
+
+    let found: PrView
+
+    try {
+      const ran = await $.process.run(['gh', 'pr', 'view', n, '--repo', repo, '--json', 'state,reviewDecision,statusCheckRollup'])
+      if (ran.exitCode !== 0) continue
+      found = JSON.parse(ran.stdout) as PrView
+    } catch {
+      continue
+    }
+
+    const next = pr_status(found)
+
+    if (next.status !== item.status || next.note !== item.note) {
+      await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, ...next }], HOST.defaultAuthor).state)
+      await tell($, `${item.id} (${item.title}) is now ${next.status}: ${next.note}.`)
+    }
+  }
+}
+
+// ---------------------------------------------------------------- usage (Claude Code only)
+
+const watching = new Set<string>()
+
+async function stored_answer($: EngineInterface, ref: string): Promise<string | undefined> {
+  const all = ((await $.store.get(ANSWERS)) ?? {}) as Record<string, string>
+  return all[ref]
+}
+
+async function store_answer($: EngineInterface, ref: string, reply: string): Promise<void> {
+  const all = ((await $.store.get(ANSWERS)) ?? {}) as Record<string, string>
+  const kept = Object.entries({ ...all, [ref]: reply }).filter(([k]) => k !== ref).slice(-49)
+  await $.store.set(ANSWERS, Object.fromEntries([...kept, [ref, reply]]))
+}
+
+function arm_resume($: EngineInterface, at: number, now: number): void {
+  $.clock.after(Math.max(0, at - now), () => {
+    void update($, resumeAt, () => 0)
+    void $.prompt.submit({ text: RESUME_PROMPT })
+  })
+}
+
+async function usage_reply($: EngineInterface, item: Item, reply: string): Promise<string> {
+  if (reply === USAGE_OPTIONS[0]) {
+    return `${reply}. ${LEAN_MODE_INSTRUCTION}`
+  }
+
+  if (reply === USAGE_OPTIONS[1]) {
+    const reset = item.ref?.match(/@(.+)$/)?.[1]
+    const at = reset === undefined ? NaN : Date.parse(reset)
+
+    if (!Number.isNaN(at)) {
+      await update($, resumeAt, () => at)
+      arm_resume($, at, await $.clock.now())
+    }
+
+    return `${reply}. Finish only the step in progress, leave its state committed or noted in the pane, and stop; the plugin resumes this conversation${Number.isNaN(at) ? ' when the limit resets' : ` at ${reset}`}.`
+  }
+
+  if (reply === USAGE_OPTIONS[2]) {
+    return `${reply}. Stop after the step in progress, make sure the pane shows where everything stands, and wait for my updated instructions.`
+  }
+
+  return reply
+}
+
+async function adopt($: EngineInterface, id: string, reply: string): Promise<void> {
+  const item = (await read($, tasks)).items.find(i => i.id === id)
+
+  if (item === undefined || item.status !== 'waiting') {
+    return
+  }
+
+  await write_tasks($, s => apply(s, [{ op: 'update', id, status: 'done', note: `${reply} (answered earlier)` }], HOST.defaultAuthor).state)
+
+  if (item.ref?.startsWith('reset:') === true && reply === RESET_OPTIONS[0]) {
+    await $.prompt.submit({ text: RESUME_PROMPT })
+    return
+  }
+
+  const said = item.ref?.startsWith('usage:') === true ? await usage_reply($, item, reply) : reply
+  await tell($, `${id} (${item.title}) was answered in another session: ${said}`)
+}
+
+function follow($: EngineInterface, id: string, ref: string): void {
+  $.clock.after(FOLLOW_MS, () => {
+    void (async () => {
+      // by ref, since a move may have renumbered it since
+      const item = by_ref((await read($, tasks)).items, ref) ?? (await read($, tasks)).items.find(i => i.id === id)
+
+      if (item === undefined || item.status !== 'waiting') {
+        return
+      }
+
+      const given = await stored_answer($, ref)
+
+      if (given === undefined) {
+        follow($, item.id, ref)
+      } else {
+        await adopt($, item.id, given)
+      }
+    })()
+  })
+}
+
+function watch_reset($: EngineInterface, key: string, w: UsageWindow, now: number): void {
+  const at = w.resetsAt === undefined ? NaN : Date.parse(w.resetsAt)
+
+  if (Number.isNaN(at) || at <= now || watching.has(key)) {
+    return
+  }
+
+  watching.add(key)
+  $.clock.after(at - now, () => {
+    void (async () => {
+      const state = await read($, tasks)
+      const asked_item = by_ref(state.items, `usage:${key}`)
+      const halted =
+        asked_item?.note.startsWith(USAGE_OPTIONS[1]) === true || (await stored_answer($, `usage:${key}`)) === USAGE_OPTIONS[1]
+
+      if (halted || by_ref(state.items, `reset:${key}`) !== undefined) {
+        return
+      }
+
+      const ref = `reset:${key}`
+      const given = await stored_answer($, ref)
+      let id = ''
+      await write_tasks($, s => {
+        const applied = apply(
+          s,
+          [
+            {
+              op: 'add',
+              kind: 'decision',
+              title: `${usage_label(w.kind)} limit has reset: go on?`,
+              description: `The ${usage_label(w.kind).toLowerCase()} limit reset at ${w.resetsAt}. Resume picks the work up where it stopped; Wait leaves Claude idle until you say what to do.`,
+              options: RESET_OPTIONS,
+              ref,
+            },
+          ],
+          HOST.defaultAuthor,
+        )
+        id = applied.lines[0]?.replace('added ', '') ?? ''
+        return applied.state
+      })
+
+      if (given !== undefined) {
+        await adopt($, id, given)
+        return
+      }
+
+      follow($, id, ref)
+      $.ui.toast(`${usage_label(w.kind)} limit has reset; answer in the conversation pane to go on`)
+    })()
+  })
+}
+
+function fill_of(c: { window: number; tokens?: number; percent?: number }): ContextFill {
+  return { window: c.window, ...(c.tokens === undefined ? {} : { tokens: c.tokens }), ...(c.percent === undefined ? {} : { percent: c.percent }) }
+}
+
+const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+
+async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): Promise<void> {
+  if (!CAPS.usageBars) return
+  const list = windows
+    .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, ...(w.resetsAt === undefined ? {} : { resetsAt: w.resetsAt }) }))
+    .sort((a, b) => usage_order(a.kind) - usage_order(b.kind))
+  await update($, usage, () => list)
+
+  const limits = { session: await read($, threshold), weekly: await read($, weeklyThreshold) }
+  const done = await read($, asked)
+  const now = await $.clock.now()
+
+  for (const w of list) {
+    const key = `${w.kind}@${w.resetsAt ?? ''}`
+    const limit = limits[threshold_kind(w.kind)]
+
+    if (w.percentUsed >= limit) {
+      watch_reset($, key, w, now)
+    }
+
+    if (w.percentUsed < limit || done.includes(key)) {
+      continue
+    }
+
+    await update($, asked, a => [...a, key])
+
+    const ref = `usage:${key}`
+    const given = await stored_answer($, ref)
+    let id = ''
+    await write_tasks($, s => {
+      const applied = apply(
+        s,
+        [
+          {
+            op: 'add',
+            kind: 'decision',
+            title: `${usage_label(w.kind)} usage at ${w.percentUsed}%: how should Claude go on?`,
+            description: `The ${usage_label(w.kind).toLowerCase()} limit passed the ${limit}% threshold${w.resetsAt === undefined ? '' : `; it resets at ${w.resetsAt}`}. Reduce keeps working leaner, Halt stops now and resumes at the reset, Stop waits for new instructions.`,
+            options: USAGE_OPTIONS,
+            ref,
+          },
+        ],
+        HOST.defaultAuthor,
+      )
+      id = applied.lines[0]?.replace('added ', '') ?? ''
+      return applied.state
+    })
+
+    if (given !== undefined) {
+      await adopt($, id, given)
+      continue
+    }
+
+    follow($, id, ref)
+    await tell(
+      $,
+      `Usage: the ${usage_label(w.kind).toLowerCase()} limit is at ${w.percentUsed}%, past the ${limit}% threshold. Decision ${id} asks the person how to go on; keep token use low until it is answered.`,
+    )
+  }
+}
+
+// ---------------------------------------------------------------- person's actions
+
+async function mark($: EngineInterface, id: string, status: ItemStatus): Promise<void> {
+  const state = await read($, tasks)
+  const item = state.items.find(i => i.id === id)
+
+  await write_tasks($, s => apply(s, [{ op: 'update', id, status }], HOST.defaultAuthor).state)
+  await tell($, `The person marked ${id} (${item?.title ?? ''}) ${status} in the conversation pane.`)
+}
+
+async function run_task($: EngineInterface, item: Item): Promise<void> {
+  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, status: 'active' }], HOST.defaultAuthor).state)
+  await $.prompt.submit({ text: `${item.id} (${item.title}): start working on this task now.` })
+}
+
+async function answer($: EngineInterface, item: Item, text: string): Promise<void> {
+  const reply = text.trim()
+
+  if (reply === '') {
+    return
+  }
+
+  if (item.kind === 'decision') {
+    await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, status: 'done', note: reply }], HOST.defaultAuthor).state)
+  }
+
+  if (CAPS.usageBars && (item.ref?.startsWith('usage:') === true || item.ref?.startsWith('reset:') === true)) {
+    await store_answer($, item.ref, reply)
+  }
+
+  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, comment: reply, by: 'person' }], HOST.defaultAuthor).state)
+
+  const said = CAPS.usageBars && item.ref?.startsWith('usage:') === true ? await usage_reply($, item, reply) : reply
+  await $.prompt.submit({ text: `${item.id} (${item.title}): ${said}` })
+}
+
+async function add_note($: EngineInterface, text: string): Promise<void> {
+  const body = text.trim()
+
+  if (body === '') {
+    return
+  }
+
+  const kind = await read($, noteKind)
+  let id = ''
+  await write_tasks($, s => {
+    const applied = apply(s, [{ op: 'note', text: body, kind }], HOST.defaultAuthor)
+    id = applied.lines[0]?.replace('added ', '') ?? ''
+    return applied.state
+  })
+  await tell($, `The person added ${kind} ${id} in the conversation pane: ${body}`)
+}
+
+async function add_task($: EngineInterface, text: string): Promise<void> {
+  const title = text.trim()
+
+  if (title === '') {
+    return
+  }
+
+  let id = ''
+  await write_tasks($, s => {
+    const applied = apply(s, [{ op: 'add', title }], HOST.defaultAuthor)
+    id = applied.lines[0]?.replace('added ', '') ?? ''
+    return applied.state
+  })
+  await $.prompt.submit({ text: `${id} (${title}): new task added in the conversation pane.` })
+}
+
+async function remove_note($: EngineInterface, id: string): Promise<void> {
+  await write_tasks($, s => apply(s, [{ op: 'remove', id }], HOST.defaultAuthor).state)
+  await tell($, `The person removed note ${id} from the conversation pane.`)
+}
+
+async function delete_tasks($: EngineInterface): Promise<void> {
+  let deleted: Item[] = []
+  await write_tasks($, s => {
+    const done = confirm_delete(s)
+    deleted = done.deleted
+    return done.state
+  })
+  const gone = new Set(deleted.map(i => i.id))
+  await update($, expanded, list => list.filter(id => !gone.has(id)))
+  await update($, folded, list => list.filter(id => !gone.has(id)))
+  if (deleted.length > 0) {
+    await tell($, `The person confirmed deleting ${deleted.map(i => i.id).join(', ')} from the conversation pane; they are gone.`)
+  }
+}
+
+async function keep_tasks($: EngineInterface): Promise<void> {
+  let kept: string[] = []
+  await write_tasks($, s => {
+    const done = cancel_delete(s)
+    kept = done.kept
+    return done.state
+  })
+  if (kept.length > 0) {
+    await tell($, `The person declined deleting ${kept.join(', ')}; they stay in the conversation pane.`)
+  }
+}
+
+// Deletes a conversation with the bundled script (scripts/delete-conversation.py): closes its editor tab,
+// stops its session and moves its transcript to the trash. The script detaches before it stops the
+// session, so it outlives this one; what it prints first is what it set out to do
+async function delete_session($: EngineInterface, target: string): Promise<string> {
+  const id = target.trim() !== '' ? target.trim() : await $.session.id().catch(() => '')
+  const ran = await $.process
+    .run(['python3', `${$.plugin.root}/scripts/delete-conversation.py`, ...(id === '' ? [] : [id])], { timeoutMs: 20_000 })
+    .catch((e: unknown) => ({ exitCode: 1, stdout: '', stderr: e instanceof Error ? e.message : String(e) }))
+  return (ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'deleting' : 'not deleted')
+}
+
+async function delete_conversation($: EngineInterface): Promise<void> {
+  await update($, askDelete, () => false)
+  $.ui.toast(await delete_session($, ''))
+}
+
+async function sync_tasks($: EngineInterface): Promise<void> {
+  await $.prompt.submit({ text: SYNC_PROMPT })
+}
+
+async function summarize($: EngineInterface): Promise<void> {
+  await $.prompt.submit({ text: SUMMARIZE_PROMPT })
+}
+
+async function proceed($: EngineInterface): Promise<void> {
+  await $.prompt.submit({ text: PROCEED_PROMPT })
+}
+
+// Opens a file in the editor (VSCodium or VS Code, in the current window, at its line), else with
+// the desktop's opener
+async function open_file($: EngineInterface, target: string): Promise<void> {
+  const ran = await $.process
+    .run([
+      'sh',
+      '-c',
+      'for c in codium code; do command -v "$c" >/dev/null && exec "$c" -r -g "$1"; done; exec xdg-open "${1%:[0-9]*}"',
+      'sh',
+      target,
+    ])
+    .catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) $.ui.toast(`Could not open ${target}`)
+}
+
+async function finalize($: EngineInterface): Promise<void> {
+  await tell($, FINALIZE_RULES)
+  await $.prompt.submit({ text: 'Finalize this conversation now.' })
+}
+
+async function tell($: EngineInterface, text: string): Promise<void> {
+  await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+}
+
+// ---------------------------------------------------------------- hooks
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA, isDeferred: false })
+    if (CAPS.deleteConversation) {
+      await $.command.register({
+        name: 'delete',
+        description: 'Delete a conversation and close its editor tab (this one, or the one a session id or prefix names)',
+        argumentHint: '[session id or prefix]',
+      })
+    }
+    await restore_once($)
+    await migrate_ids($)
+    void $.ui.open({ id: PANE, title: 'Conversation' })
+    if (CAPS.prPolling) {
+      $.clock.every(POLL_MS, () => void poll_prs($))
+    }
+
+    if (CAPS.usageBars) {
+      try {
+        const now_usage = await $.session.usage()
+        await update($, context, () => fill_of(now_usage.context))
+        await take_usage($, now_usage.rateLimits)
+      } catch {
+        // no reading yet; session.measure brings the first
+      }
+
+      const at = await read($, resumeAt)
+      if (at > 0) arm_resume($, at, await $.clock.now())
+    }
+
+    return next(e)
+  })
+
+  if (CAPS.deleteConversation) {
+    on('command.run', { command: 'delete' }, async ($, e) => ({ text: await delete_session($, e.args) }))
+  }
+
+  if (CAPS.autoCompact) {
+    on('turn.complete', async ($, e, next) => {
+      const done = await next(e)
+      if (e.agentId === undefined && e.reason === 'answer') $.clock.after(0, () => void compact_if_due($))
+      return done
+    })
+  }
+
+  if (CAPS.usageBars) {
+    on('session.measure', async ($, e, next) => {
+      await restore_once($)
+      await update($, context, () => fill_of(e.context))
+      await take_usage($, e.rateLimits)
+      return next(e)
+    })
+  }
+
+  on('state.set', { plugin: 'vscode-llm-manager' }, async ($, e, next) => {
+    const done = await next(e)
+    await save($)
+    return done
+  })
+
+  on('tool.run', { tool: `mcp__vscode-llm-manager__${TOOL}` }, async ($, e) => {
+    const ops = ((e as unknown as { ops?: Op[] }).ops ?? []) as Op[]
+    let lines: string[] = []
+
+    await write_tasks($, s => {
+      const applied = apply(s, ops, HOST.defaultAuthor)
+      lines = applied.lines
+      return applied.state
+    })
+
+    const text = [...lines, '', ...pane_text(await read($, tasks))].join('\n')
+
+    return { result: text, text } as never
+  })
+
+  if (CAPS.subagentBriefing) {
+    on('agent.spawn', async ($, e, next) => {
+      if (e.fork || e.resume !== undefined) return next(e)
+      return next({ ...e, prompt: `${subagent_brief((await read($, tasks)).items, e.subagentType)}\n\n${e.prompt}` })
+    })
+  }
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const surface = $.ui.resolve(e)
+    const { Box, Text, Button, Select, Input, Progress } = surface
+    const { Markdown } = surface
+    const Svg = 'Svg' in surface ? surface.Svg : undefined
+    const Image = 'Image' in surface ? surface.Image : undefined
+    const cwd = await $.session.cwd().catch(() => '/')
+    const home = home_now($)
+    const width = e.viewport?.columns ?? 60
+
+    // A picture or diagram, drawn once rendered
+    const picture = (p: Part, at: string) => {
+      const label = media_label(p)
+      const got = drawn($, p, cwd, home, Svg === undefined)
+      if (got.state === 'pending') return <Text key={`media-${at}`} dimColor>{`◌ drawing ${label}…`}</Text>
+      if (got.state === 'failed') return <Text key={`media-${at}`} color="error">{`${label}: ${got.why}`}</Text>
+      if ('svg' in got) return Svg === undefined ? <Text key={`media-${at}`} dimColor>{label}</Text> : <Svg key={`media-${at}`} source={got.svg} alt={label} />
+      if (Image === undefined) return <Text key={`media-${at}`} dimColor>{label}</Text>
+      const columns = Math.max(8, Math.min(width - 8, Math.ceil(got.width / 10), 120))
+      const rows = Math.max(2, Math.min(60, Math.round((columns * got.height) / got.width / 2)))
+      return <Image key={`media-${at}`} source={{ file: got.png, format: 'png' }} columns={columns} rows={rows} alt={label} />
+    }
+
+    // A pane text as markdown, its pictures and diagrams drawn apart (see core/media.ts); a path to a
+    // picture is drawn as the picture, any other file gets a button that opens it
+    const rich = (key: string, text: string, dim = false) =>
+      parts(text).map((p, k) => {
+        const at = `${key}-${k}`
+        if (p.kind !== 'md') return picture(p, at)
+        // inline links where the surface hands the plugin a link's press; the terminal, which does only
+        // in fullscreen, keeps a button per file under the text
+        const inline = e.surface !== 'terminal'
+        const { text: md, files } = file_refs(p.text, cwd, home, f =>
+          !inline || is_picture(f.path) ? undefined : `[${f.label}](${open_href(f)})`,
+        )
+        const pictures = files.filter(f => is_picture(f.path))
+        const others = inline ? [] : files.filter(f => !is_picture(f.path))
+        const hrefs = inline ? files.filter(f => !is_picture(f.path)).map(open_href) : []
+        return (
+          <Box key={`mdbox-${at}`} flexDirection="column" gap={1}>
+            {hrefs.length > 0 ? (
+              <Markdown
+                key={`md-${at}`}
+                text={md}
+                dimColor={dim}
+                pressableLinks={hrefs}
+                onLinkPress={link => {
+                  const target = opened(link.href)
+                  return target === undefined ? undefined : open_file($, target)
+                }}
+              />
+            ) : (
+              <Markdown text={md} dimColor={dim} />
+            )}
+            {pictures.map((f, i) => picture({ kind: 'image', alt: f.label === f.path ? (f.path.split('/').pop() ?? f.path) : f.label, src: f.path }, `${at}-pic-${i}`))}
+            {others.length > 0 && (
+              <Box flexDirection="row" gap={1} flexWrap="wrap">
+                {others.map((f, i) => (
+                  <Button
+                    key={`file-${at}-${i}`}
+                    plain
+                    label={`↗ ${f.label === f.path ? f.path.split('/').pop() : f.label}${f.line === undefined ? '' : `:${f.line}`}`}
+                    onPress={() => open_file($, open_target(f))}
+                  />
+                ))}
+              </Box>
+            )}
+          </Box>
+        )
+      })
+    const shut_sections = await read($, shutSections)
+    const heading = (id: string, title: string) => (
+      <Button
+        key={`section-${id}`}
+        plain
+        dimColor
+        label={`${shut_sections.includes(id) ? '▸' : '▾'} ${title}`}
+        onPress={() => update($, shutSections, list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))}
+      />
+    )
+    const windows = await read($, usage)
+    const limits = { session: await read($, threshold), weekly: await read($, weeklyThreshold) }
+    const fill = await read($, context)
+    // the right-hand column, as wide as the Compact button: a label beside a Select stacks above it
+    // on the remote surfaces, so the words go in each option instead
+    const RIGHT = 13
+    const ask_at = (which: 'session' | 'weekly') => (
+      <Box width={RIGHT} flexShrink={0}>
+        <Select
+          key={`usage-threshold-${which}`}
+          value={String(limits[which])}
+          options={[50, 70, 80, 90, 95].map(p => ({ value: String(p), label: `Ask ${p}%` }))}
+          onSelect={value => (which === 'weekly' ? update($, weeklyThreshold, () => Number(value)) : update($, threshold, () => Number(value)))}
+        />
+      </Box>
+    )
+    const now = await $.clock.now().catch(() => Date.now())
+    const state = await read($, tasks)
+    const open = new Set(await read($, expanded))
+    const shut = new Set(await read($, folded))
+    const all = await read($, showDone)
+    const tree = tree_of(state.items)
+
+    const flip = (list: string[], id: string) => (list.includes(id) ? list.filter(x => x !== id) : [...list, id])
+    const toggle = (id: string) => update($, expanded, list => flip(list, id))
+    const fold = (id: string) => update($, folded, list => flip(list, id))
+
+    const parents = tree.filter(n => n.children.length > 0).map(n => n.id)
+    const isAllFolded = parents.length > 0 && parents.every(id => shut.has(id))
+    const fold_all = () => update($, folded, () => (isAllFolded ? [] : parents))
+    const expand_open = () => update($, folded, () => branches(tree).filter(is_finished).map(n => n.id))
+
+    const staged = state.pendingDelete ?? []
+    const title_color = (n: Node): string | undefined =>
+      staged.includes(n.id) ? 'error' : is_closed(n.status) ? undefined : awaits_decision(n) ? 'warning' : 'suggestion'
+
+    const prose = (item: Item, where: 'tree' | 'list' | 'settled') =>
+      item.explanation === undefined || item.explanation.trim() === '' ? [] : rich(`explain-${where}-${item.id}`, item.explanation)
+
+    const reply_box = (item: Item, where: 'tree' | 'list') => (
+      <Box key={`reply-${where}-${item.id}`} flexDirection="column" gap={1}>
+        {item.options.length > 0 && (
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            {item.options.map((o, i) => (
+              <Button
+                key={`pick-${where}-${item.id}-${i}`}
+                variant={i === 0 ? 'primary' : 'secondary'}
+                label={o}
+                onPress={() => answer($, item, o)}
+              />
+            ))}
+          </Box>
+        )}
+        <Input
+          key={`input-${where}-${item.id}`}
+          placeholder={item.kind === 'decision' ? 'Or answer in your own words' : `Comment on ${item.id}`}
+          submitLabel="send"
+          onSubmit={text => answer($, item, text)}
+        />
+      </Box>
+    )
+
+    // The tree's guides: one column per level, as wide as the chevron's slot, so a branch's line
+    // starts under its parent's chevron. Fixed boxes, never shrunk, so a narrow pane cannot wrap them
+    const STEP = 3
+    const rail = (key: string, glyphs: string[]) => (
+      <Box key={key} flexDirection="row" flexShrink={0}>
+        {glyphs.map((g, k) => (
+          <Box key={`${key}-${k}`} width={STEP} flexShrink={0} overflow="hidden">
+            <Text dimColor mono wrap="clip">
+              {g}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+    )
+    const cols = e.viewport?.columns ?? 60
+
+    const rows = (nodes: Node[], lasts: boolean[]): RenderChildren[] => {
+      const shown = all ? nodes : nodes.filter(n => !is_finished(n))
+      const hidden = nodes.length - shown.length
+      const lead = lasts.map(l => (l ? ' ' : ' │'))
+
+      return shown.flatMap((n, i) => {
+        const isLast = i === shown.length - 1 && hidden === 0
+        const guide = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' └─' : ' ├─'])]
+        const isOpen = open.has(n.id)
+        const isDecision = n.kind === 'decision' && n.status === 'waiting'
+        const body = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' ' : ' │'])]
+        const controls = n.kind === 'task' && !is_closed(n.status)
+        // the title gets what the row leaves it, so it never runs under the controls
+        const room = Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 3 - (controls ? 12 : 0) - 4)
+        const label = short(n.title, Math.min(TITLE_MAX, room))
+
+        return [
+          <Box key={`row-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
+            {rail(`guide-${n.id}`, guide)}
+            <Box key={`slot-${n.id}`} width={STEP} flexShrink={0}>
+              {n.children.length > 0 && (
+                <Button key={`fold-${n.id}`} plain dimColor label={shut.has(n.id) ? '▸' : '▾'} onPress={() => fold(n.id)} />
+              )}
+            </Box>
+            <Box width={3} flexShrink={0} justifyContent="center">
+              <Text color={COLOR[n.status]}>{isDecision ? DECISION_ICON : ICON[n.status]}</Text>
+            </Box>
+            <Button
+              key={`ref-${n.id}`}
+              plain
+              dimColor
+              label={n.id}
+              onPress={() => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' })}
+            />
+            <Text> </Text>
+            <Box flexShrink={1} minWidth={0} overflow="hidden">
+              <Button key={`details-${n.id}`} plain dimColor={is_closed(n.status)} label={label} onPress={() => toggle(n.id)}>
+                <Text
+                  bold={lasts.length === 0}
+                  color={title_color(n)}
+                  dimColor={is_closed(n.status)}
+                  strikethrough={n.status === 'dropped'}
+                  wrap="truncate-end"
+                >
+                  {label}
+                </Text>
+              </Button>
+            </Box>
+            {shut.has(n.id) && <Text dimColor>{`  +${descendants(n)}`}</Text>}
+            {controls && (
+              <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1} marginLeft={2}>
+                <Button key={`run-${n.id}`} plain dimColor label="▶" onPress={() => run_task($, n)} />
+                <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n.id, 'done')} />
+                <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n.id, 'dropped')} />
+              </Box>
+            )}
+          </Box>,
+          ...(isOpen
+            ? [
+                // indented to the row's title column; the border, not a guide line, marks it as the row's
+                <Box key={`detail-${n.id}`} flexDirection="row" flexWrap="nowrap" paddingLeft={STEP * (body.length + 1)}>
+                  <Box
+                    flexDirection="column"
+                    gap={1}
+                    paddingX={1}
+                    paddingY={1}
+                    marginY={1}
+                    flexShrink={1}
+                    flexGrow={1}
+                    minWidth={0}
+                    borderStyle="round"
+                    borderColor={n.kind === 'decision' && !is_closed(n.status) ? 'warning' : HALON.border}
+                  >
+                    <Text bold>{n.title}</Text>
+                    {(n.description !== '' || n.explanation === undefined) && (
+                      n.description === '' ? <Text dimColor>No description yet.</Text> : <Box flexDirection="column" gap={1}>{rich(`desc-tree-${n.id}`, n.description)}</Box>
+                    )}
+                    {n.note !== '' && <Text color={n.status === 'waiting' ? 'warning' : 'subtle'}>{n.note}</Text>}
+                    {prose(n, 'tree')}
+                    {(n.comments ?? []).map((c, k) => (
+                      <Box key={`comment-${n.id}-${k}`} flexDirection="row">
+                        <Text bold color={c.by === 'person' ? 'suggestion' : 'claude'}>{c.by === 'person' ? 'You' : HOST.agentName}: </Text>
+                        <Box flexShrink={1} flexDirection="column">
+                          {rich(`comment-text-${n.id}-${k}`, c.text)}
+                        </Box>
+                      </Box>
+                    ))}
+                    {!is_closed(n.status) && reply_box(n, 'tree')}
+                  </Box>
+                </Box>,
+              ]
+            : []),
+          ...(shut.has(n.id) ? [] : rows(n.children, [...lasts, isLast])),
+          ...(hidden > 0 && i === shown.length - 1
+            ? [
+                <Box key={`hidden-${n.id}`} flexDirection="row">
+                  <Text dimColor mono>{lead + (lasts.length === 0 ? '' : '└─ ')}</Text>
+                  <Text dimColor>✓ {hidden} done</Text>
+                </Box>,
+              ]
+            : []),
+        ]
+      })
+    }
+
+    // every decision, in tree order: the open ones to answer, the settled ones with their answer
+    const in_order = (nodes: Node[]): Node[] => nodes.flatMap(n => [n, ...in_order(n.children)])
+    const all_decisions = in_order(tree).filter(i => i.kind === 'decision')
+    const decisions = all_decisions.filter(i => !is_closed(i.status))
+    const settled = all_decisions.filter(i => is_closed(i.status))
+    const thread = (d: Item, where: string, skip = '') =>
+      (d.comments ?? [])
+        .filter(c => c.text.trim() !== skip.trim())
+        .map((c, k) => (
+          <Box key={`dcomment-${where}-${d.id}-${k}`} flexDirection="row">
+            <Text bold color={c.by === 'person' ? 'suggestion' : 'claude'}>{c.by === 'person' ? 'You' : HOST.agentName}: </Text>
+            <Box flexShrink={1} flexDirection="column">
+              {rich(`dcomment-text-${where}-${d.id}-${k}`, c.text)}
+            </Box>
+          </Box>
+        ))
+    const notes = state.notes ?? []
+    const sessionId = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
+    const peer = CAPS.sessionIds && sessionId !== '' ? await peer_of($, sessionId, now) : { name: '', address: '' }
+
+    return (
+      <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
+        <Box flexDirection="row" gap={2} flexWrap="wrap">
+          <Button key="sync-tasks" variant="secondary" label="Sync tasks" onPress={() => sync_tasks($)} />
+          <Button key="summarize" variant="secondary" label="Summarize" onPress={() => summarize($)} />
+          <Button key="proceed" variant="secondary" label="Proceed" onPress={() => proceed($)} />
+          <Button key="finalize" variant="primary" label="Finalize" onPress={() => finalize($)} />
+          {CAPS.deleteConversation &&
+            ((await read($, askDelete)) ? (
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <Text color="error">Delete this conversation?</Text>
+                <Button key="delete-yes" variant="secondary" label="Delete" onPress={() => delete_conversation($)} />
+                <Button key="delete-no" plain dimColor label="Cancel" onPress={() => update($, askDelete, () => false)} />
+              </Box>
+            ) : (
+              <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
+            ))}
+        </Box>
+        {staged.length > 0 && (
+          <Box key="card-delete" flexDirection="column" gap={1} borderStyle="round" borderColor="error" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+            <Text bold color="error">
+              {`${HOST.agentName} asks to delete ${staged.length} item${staged.length === 1 ? '' : 's'}`}
+            </Text>
+            {state.items
+              .filter(i => staged.includes(i.id))
+              .map(i => (
+                <Text key={`staged-${i.id}`} wrap="truncate-end">
+                  <Text dimColor>{i.id}</Text> {short(i.title)}
+                </Text>
+              ))}
+            <Box flexDirection="row" gap={1}>
+              <Button key="delete-tasks-yes" variant="primary" label="Delete" onPress={() => delete_tasks($)} />
+              <Button key="delete-tasks-no" variant="secondary" label="Keep" onPress={() => keep_tasks($)} />
+            </Box>
+          </Box>
+        )}
+        <Box key="card-tasks" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
+            <Box flexDirection="row" gap={2} flexWrap="wrap">
+              <Text color="claude">● {count(tree, 'active')} active</Text>
+              <Text color="warning">◐ {count(tree, 'waiting')} waiting</Text>
+              <Text>○ {count(tree, 'open')} open</Text>
+              <Text color="success">✓ {count(tree, 'done')} done</Text>
+            </Box>
+            <Box key="tree-controls" flexDirection="row" columnGap={2} flexWrap="wrap">
+              {CAPS.autoCompact && (
+                <Button
+                  key="auto-compact"
+                  plain
+                  dimColor
+                  label={(await read($, autoCompact)) ? 'Auto-compact: on' : 'Auto-compact: off'}
+                  onPress={() => update($, autoCompact, v => !v)}
+                />
+              )}
+              {CAPS.autoCompact && (await read($, autoCompact)) && (
+                <Select
+                  key="compact-depth"
+                  label="after "
+                  value={String(await read($, compactDepth))}
+                  options={COMPACT_DEPTHS}
+                  onSelect={value => update($, compactDepth, () => Number(value))}
+                />
+              )}
+              <Button
+                key="auto-close"
+                plain
+                dimColor
+                label={(await read($, autoClose)) ? 'Auto-close: on' : 'Auto-close: off'}
+                onPress={() => update($, autoClose, v => !v)}
+              />
+              <Button
+                key="fold-all"
+                plain
+                dimColor
+                label={isAllFolded ? 'Expand all' : 'Collapse all'}
+                onPress={() => fold_all()}
+              />
+              <Button key="expand-open" plain dimColor label="Expand open" onPress={() => expand_open()} />
+              <Button
+                key="toggle-done"
+                plain
+                dimColor
+                label={all ? 'Hide done' : 'Show done'}
+                onPress={() => update($, showDone, v => !v)}
+              />
+            </Box>
+          </Box>
+          {tree.length === 0 ? (
+            <Text dimColor>No tasks yet; {HOST.agentName} adds them as the conversation goes.</Text>
+          ) : (
+            <Box flexDirection="column">{rows(tree, [])}</Box>
+          )}
+          <Input key="new-task" placeholder="New task" submitLabel="add" onSubmit={text => add_task($, text)} />
+        </Box>
+        <Box
+          key="card-decisions"
+          flexDirection="column"
+          gap={1}
+          borderStyle="round"
+          borderColor={decisions.length > 0 ? 'warning' : HALON.border}
+          backgroundColor={HALON.card}
+          paddingX={2}
+          paddingY={1}
+        >
+          {heading(
+            'decisions',
+            `Decisions${all_decisions.length === 0 ? '' : ` (${decisions.length} open · ${settled.length} settled)`}`,
+          )}
+          {!shut_sections.includes('decisions') && all_decisions.length === 0 && <Text dimColor>No decisions yet.</Text>}
+          {!shut_sections.includes('decisions') &&
+            decisions.map(d => (
+              <Box key={`decision-${d.id}`} flexDirection="column" marginTop={1} gap={1}>
+                <Text>
+                  <Text color="warning">? </Text>
+                  <Text dimColor>{d.id}</Text> <Text color="warning">{d.title}</Text>
+                </Text>
+                {d.description !== '' && <Box flexDirection="column" gap={1}>{rich(`desc-list-${d.id}`, d.description, true)}</Box>}
+                {prose(d, 'list')}
+                {thread(d, 'list')}
+                {reply_box(d, 'list')}
+              </Box>
+            ))}
+          {!shut_sections.includes('decisions') &&
+            settled.map(d => (
+              <Box key={`settled-${d.id}`} flexDirection="column" gap={1}>
+                <Box flexDirection="row" gap={1} flexWrap="nowrap" alignItems="flex-start">
+                  <Text color={d.status === 'done' ? 'success' : undefined} dimColor={d.status === 'dropped'}>
+                    {d.status === 'done' ? '✓' : '✕'}
+                  </Text>
+                  <Button
+                    key={`settled-ref-${d.id}`}
+                    plain
+                    dimColor
+                    label={d.id}
+                    onPress={() => $.prompt.fill({ text: `${d.id} (${d.title}) `, mode: 'insert' })}
+                  />
+                  <Box flexDirection="column" flexShrink={1}>
+                    <Button key={`settled-details-${d.id}`} plain dimColor label={d.title} onPress={() => toggle(d.id)} />
+                    <Text bold>{d.note !== '' ? `→ ${d.note}` : d.status === 'dropped' ? '→ dropped' : '→ settled, no answer recorded'}</Text>
+                  </Box>
+                </Box>
+                {thread(d, 'settled', d.note)}
+                {open.has(d.id) && (
+                  <Box
+                    key={`settled-detail-${d.id}`}
+                    flexDirection="column"
+                    gap={1}
+                    marginLeft={4}
+                    paddingX={1}
+                    paddingY={1}
+                    borderStyle="round"
+                    borderColor={HALON.border}
+                  >
+                    {d.options.length > 0 && (
+                      // the options as they were offered, no longer pressable: the one picked marked, the rest
+                      // greyed out; an answer in other words marks none
+                      <Box key={`settled-options-${d.id}`} flexDirection="row" gap={1} flexWrap="wrap">
+                        {d.options.map((o, i) => {
+                          const picked = d.note.trim() === o.trim()
+                          return (
+                            <Box
+                              key={`settled-option-${d.id}-${i}`}
+                              borderStyle="round"
+                              borderColor={picked ? 'success' : HALON.border}
+                              paddingX={1}
+                            >
+                              <Text bold={picked} color={picked ? 'success' : undefined} dimColor={!picked}>
+                                {picked ? `✓ ${o}` : o}
+                              </Text>
+                            </Box>
+                          )
+                        })}
+                      </Box>
+                    )}
+                    {d.options.length > 0 && d.note !== '' && !d.options.some(o => o.trim() === d.note.trim()) && (
+                      <Text dimColor>{`Answered in other words: ${d.note}`}</Text>
+                    )}
+                    {d.description !== '' && rich(`desc-settled-${d.id}`, d.description, true)}
+                    {prose(d, 'settled')}
+                  </Box>
+                )}
+              </Box>
+            ))}
+        </Box>
+        <Box key="card-notes" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+          {heading('notes', `Notes${notes.length > 0 ? ` (${notes.length})` : ''}`)}
+          {!shut_sections.includes('notes') && notes.length === 0 && <Text dimColor>No notes yet.</Text>}
+          {!shut_sections.includes('notes') &&
+            notes.map(n => (
+              <Box key={`note-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="flex-start" gap={1}>
+                <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1}>
+                  <Text color={n.kind === 'decision' ? 'claude' : 'subtle'}>{n.kind === 'decision' ? '◆' : '•'}</Text>
+                  <Button
+                    key={`ref-${n.id}`}
+                    plain
+                    dimColor
+                    label={n.id}
+                    onPress={() => $.prompt.fill({ text: `${n.id} (${n.text.slice(0, 40)}) `, mode: 'insert' })}
+                  />
+                </Box>
+                <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap={1}>
+                  {rich(`note-text-${n.id}`, n.text)}
+                </Box>
+                <Box flexShrink={0}>
+                  <Button key={`unnote-${n.id}`} plain dimColor label="✕" onPress={() => remove_note($, n.id)} />
+                </Box>
+              </Box>
+            ))}
+          {!shut_sections.includes('notes') && (
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Box width={14} flexShrink={0}>
+                <Select
+                  key="note-kind"
+                  value={await read($, noteKind)}
+                  options={[
+                    { value: 'note', label: 'Note' },
+                    { value: 'decision', label: 'Decision' },
+                  ]}
+                  onSelect={value => update($, noteKind, () => value as NoteKind)}
+                />
+              </Box>
+              <Box flexGrow={1} minWidth={0}>
+                <Input key="note-input" placeholder="Add a note" submitLabel="add" onSubmit={text => add_note($, text)} />
+              </Box>
+            </Box>
+          )}
+        </Box>
+        {CAPS.usageBars && (
+          <Box key="card-usage" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+            {heading('usage', 'Usage')}
+            {!shut_sections.includes('usage') && (
+              <Box key="usage-context" flexDirection="row" gap={2} alignItems="flex-end">
+                <Box flexGrow={1} minWidth={0}>
+                  <Progress
+                    label="Context"
+                    value={Math.min(fill.percent ?? 0, 100)}
+                    max={100}
+                    valueText={fill.percent === undefined ? '—' : `${fill.percent}%`}
+                    color={(fill.percent ?? 0) >= 80 ? 'error' : (fill.percent ?? 0) >= 60 ? 'warning' : 'success'}
+                  />
+                </Box>
+                <Box width={16} flexShrink={0}>
+                  <Text dimColor>{fill.tokens === undefined || fill.window === 0 ? '' : `${kilo(fill.tokens)} / ${kilo(fill.window)} tokens`}</Text>
+                </Box>
+                <Box width={RIGHT} flexShrink={0}>
+                  {/* a Button takes no width: no-break spaces widen it to the dropdowns below */}
+                  <Button key="compact-now" variant="secondary" label={'\u00a0\u00a0Compact\u00a0\u00a0'} onPress={() => compact_now($)} />
+                </Box>
+              </Box>
+            )}
+            {!shut_sections.includes('usage') && windows.length === 0 && (
+              <Text dimColor>No usage reading yet; it arrives with the next response.</Text>
+            )}
+            {!shut_sections.includes('usage') &&
+              windows.map(w => {
+                const limit = limits[threshold_kind(w.kind)]
+                return (
+                  <Box key={`usage-${w.kind}`} flexDirection="row" gap={2} alignItems="flex-end">
+                    <Box flexGrow={1} minWidth={0}>
+                      <Progress
+                        label={usage_label(w.kind)}
+                        value={Math.min(w.percentUsed, 100)}
+                        max={100}
+                        valueText={`${w.percentUsed}%`}
+                        color={w.percentUsed >= limit ? 'error' : w.percentUsed >= limit - 20 ? 'warning' : 'success'}
+                      />
+                    </Box>
+                    <Box width={16} flexShrink={0}>
+                      <Text dimColor>{until(w.resetsAt, now)}</Text>
+                    </Box>
+                    {w.kind === 'five_hour' ? ask_at('session') : w.kind === 'seven_day' ? ask_at('weekly') : <Box width={RIGHT} flexShrink={0} />}
+                  </Box>
+                )
+              })}
+          </Box>
+        )}
+        {CAPS.sessionIds && sessionId !== '' && (
+          <Box key="card-session" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+            {heading('session', 'Session')}
+            {!shut_sections.includes('session') && (
+              <Box flexDirection="column" gap={1}>
+                <Box key="session-id-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
+                  <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+                    <Text dimColor>Session ID</Text>
+                    <Text mono wrap="truncate-end">{sessionId}</Text>
+                  </Box>
+                  <Box flexShrink={0}>
+                    <Button key="copy-session-id" variant="secondary" label="Copy" onPress={() => copy_text($, sessionId, 'session ID')} />
+                  </Box>
+                </Box>
+                {peer.name !== '' && (
+                  <Box key="peer-name-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
+                    <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+                      <Text dimColor>Peer name</Text>
+                      <Text mono wrap="truncate-end">{peer.name}</Text>
+                    </Box>
+                    <Box flexShrink={0}>
+                      <Button key="copy-peer-name" variant="secondary" label="Copy" onPress={() => copy_text($, peer.name, 'peer name')} />
+                    </Box>
+                  </Box>
+                )}
+                {peer.address !== '' && (
+                  <Box key="peer-address-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
+                    <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+                      <Text dimColor>Peer address</Text>
+                      <Text mono wrap="truncate-end">{peer.address}</Text>
+                    </Box>
+                    <Box flexShrink={0}>
+                      <Button key="copy-peer-address" variant="secondary" label="Copy" onPress={() => copy_text($, peer.address, 'peer address')} />
+                    </Box>
+                  </Box>
+                )}
+              </Box>
+            )}
+          </Box>
+        )}
+        <Text dimColor size="caption">Click an id to reference it, a title for its details, ▾ to fold its children.</Text>
+      </Box>
+    )
+  })
+
+  if (CAPS.gitToolHooks) {
+    on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+      const ran = await next(e)
+
+      if (ran.deny === undefined && /\b(git|gh)\b/.test(e.command)) {
+        const out = ran.result as { stdout?: string; stderr?: string } | undefined
+        const output = `${out?.stdout ?? ''}\n${out?.stderr ?? ''}\n${ran.text ?? ''}`
+        const home = await home_of($)
+        const cwd = await $.session.cwd().catch(() => '/')
+        const steps = steps_of(e.command, cwd, home)
+        const facts = await facts_of($, steps, home)
+        const hasFailed = ran.isError === true
+        const before = await read($, tasks)
+        const after = track(before, steps, output, facts, hasFailed)
+
+        if (JSON.stringify(after) !== JSON.stringify(before)) {
+          await write_tasks($, s => track(s, steps, output, facts, hasFailed))
+        }
+      }
+
+      return ran
+    })
+  }
+}

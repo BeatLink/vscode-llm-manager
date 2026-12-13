@@ -1,0 +1,22 @@
+{
+  "name": "vscode-llm-manager",
+  "version": "0.35.0",
+  "description": "A pane beside your Claude Code conversation: a live task tree, decisions you answer with one click, notes, rich text with pictures and diagrams, and usage bars",
+  "license": "GPL-3.0-or-later",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "tasks",
+    "task tree",
+    "decisions",
+    "notes",
+    "pane",
+    "usage",
+    "workflow"
+  ],
+  "author": {
+    "name": "BeatLink",
+    "url": "https://github.com/BeatLink"
+  },
+  "homepage": "https://github.com/BeatLink/vscode-llm-manager",
+  "repository": "https://github.com/BeatLink/vscode-llm-manager"
+}

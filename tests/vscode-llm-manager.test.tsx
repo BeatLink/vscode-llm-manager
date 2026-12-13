@@ -1,0 +1,1242 @@
+import { expect, mock, test } from 'claude-code/testing'
+import { file_refs, locate, open_target, parts } from '../core/media.ts'
+
+const PANE = {
+  plugin: 'vscode-llm-manager',
+  component: 'Pane',
+  requestId: 'conversation-pane',
+  props: {},
+} as const
+
+const TOOL = 'mcp__vscode-llm-manager__tasks'
+
+function quiet(on: any, session = 'test') {
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: session }))
+}
+
+async function run($: any, ops: unknown[]): Promise<string> {
+  const ran = await $.tool.call({ tool: TOOL, ops })
+  return String(ran.text ?? ran.result ?? ran.deny)
+}
+
+test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, and no work-mode command is registered', async ($, on) => {
+  quiet(on)
+  const commands: string[] = []
+  on('command.register', (_: unknown, e: { name: string }) => (commands.push(e.name), { value: undefined }) as never)
+  on('tool.register', () => ({ value: undefined }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  expect(commands).toEqual(['delete'])
+
+  for (const surface of ['vscode', 'terminal', 'desktop', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'phase' })).toBeUndefined()
+    expect(await ui.find({ key: 'mode' })).toBeUndefined()
+    expect(await ui.find({ key: 'sync-tasks' })).toBeDefined()
+    expect(await ui.find({ key: 'summarize' })).toBeDefined()
+    expect(await ui.find({ key: 'proceed' })).toBeDefined()
+    expect(await ui.find({ key: 'finalize' })).toBeDefined()
+    expect(await ui.find({ key: 'delete' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('ids follow creation order per top-level branch and nest without limit', async ($, on) => {
+  quiet(on)
+
+  const first = await run($, [
+    { op: 'add', title: 'First request' },
+    { op: 'add', title: 'Second request' },
+    { op: 'add', parent: 't1', title: 'Step one' },
+    { op: 'add', parent: 't2', title: 'Other step' },
+    { op: 'add', parent: 't1.1', title: 'Deeper' },
+    { op: 'add', parent: 't1.1.1', title: 'Deeper still' },
+  ])
+  expect(first).toMatch(/added t1\nadded t2\nadded t1\.1\nadded t2\.1\nadded t1\.1\.1\nadded t1\.1\.1\.1/)
+  expect(first).toMatch(/\n      t1.1.1.1 \[open\] Deeper still/)
+
+  const missing = await run($, [{ op: 'add', parent: 'zz', title: 'Lost' }])
+  expect(missing).toMatch(/skipped "Lost": no item zz/)
+})
+
+test('ids follow position: a move renumbers, the renames are listed, and texts that name an id follow it', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'One' },
+    { op: 'add', title: 'Two' },
+    { op: 'add', title: 'Three' },
+    { op: 'add', parent: 't3', title: 'Child' },
+    { op: 'add', parent: 't1', title: 'First step' },
+  ])
+  await run($, [{ op: 'note', text: 'See t3.1 and t3; t2 stays' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-t3.1' })
+  await ui.unmount()
+
+  const moved = await run($, [{ op: 'update', id: 't3', parent: 't1', position: 1 }])
+  expect(moved).toMatch(/^moved t3 → t1\.1\nrenumbered t3 → t1\.1, t1\.1 → t1\.2 \(with what is under them\)/)
+  expect(moved).toContain('t1 [open] One\n  t1.1 [open] Three\n    t1.1.1 [open] Child\n  t1.2 [open] First step\nt2 [open] Two')
+  expect(moved).toContain('n1 [note] See t1.1.1 and t1.1; t2 stays')
+
+  const ui2 = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui2.find({ key: 'details-t1.1.1' })).toBeDefined()
+  expect(await ui2.find({ type: 'Text', text: 'No description yet.' })).toBeDefined()
+  await ui2.unmount()
+
+  expect(await run($, [{ op: 'update', id: 't1', parent: 't1.1.1' }])).toMatch(/skipped: t1 cannot move under itself/)
+  expect(await run($, [{ op: 'update', id: 't1.2', parent: '' }])).toMatch(/moved t1\.2 → t3/)
+  expect(await run($, [{ op: 'add', title: 'Zero', position: 1 }])).toMatch(/^added t1\nrenumbered t1 → t2, t2 → t3, t3 → t4/)
+})
+
+test('a confirmed delete renumbers the siblings after it', async ($, on) => {
+  quiet(on)
+  mock.session(on)
+  await run($, [
+    { op: 'add', title: 'One' },
+    { op: 'add', title: 'Two' },
+    { op: 'add', title: 'Three' },
+    { op: 'add', parent: 't3', title: 'Child' },
+  ])
+  await run($, [{ op: 'delete', ids: ['t2'] }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'delete-tasks-yes' })
+  await ui.unmount()
+
+  expect(await run($, [])).toContain('t1 [open] One\nt2 [open] Three\n  t2.1 [open] Child')
+})
+
+test('a parent shows its busiest child and the summary counts it once', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Pane', status: 'active' },
+    { op: 'add', parent: 't1', title: 'Cleanup', status: 'active' },
+    { op: 'add', parent: 't1', title: 'Later' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /active$/ }))?.text).toBe('● 1 active')
+  await ui.unmount()
+})
+
+test('a decision is answered from the pane, by option or in free text', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  await run($, [
+    { op: 'add', title: 'Pane' },
+    { op: 'add', parent: 't1', title: 'Ship it?', options: ['Yes', 'No'] },
+    { op: 'add', parent: 't1', title: 'Name it?', kind: 'decision' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'pick-list-t1.1-0' })
+  await ui.input({ key: 'input-list-t1.2', text: 'call it hub' })
+  await ui.unmount()
+
+  expect(sent).toEqual(['t1.1 (Ship it?): Yes', 't1.2 (Name it?): call it hub'])
+  expect(await run($, [])).toMatch(/t1.1 \[decision, done\] Ship it\? \(Yes\)/)
+})
+
+test('the Decisions card keeps every decision: open ones to answer, settled ones with the answer given', async ($, on) => {
+  quiet(on)
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+  await run($, [
+    { op: 'add', title: 'Pane' },
+    { op: 'add', parent: 't1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.' },
+    { op: 'add', parent: 't1', title: 'Name it?', kind: 'decision' },
+    { op: 'add', parent: 't1', title: 'Colour?', options: ['Blue', 'Red'] },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (3 open · 0 settled)')
+  await ui.press({ key: 'pick-list-t1.1-0' })
+  await ui.input({ key: 'input-list-t1.2', text: 'call it hub' })
+  await run($, [{ op: 'update', id: 't1.3', status: 'dropped' }])
+
+  expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (0 open · 3 settled)')
+  expect(await ui.find({ key: 'settled-t1.1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '→ Yes' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '→ call it hub' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '→ dropped' })).toBeDefined()
+  expect(await ui.find({ key: 'settled-options-t1.1' })).toBeUndefined()
+  await ui.press({ key: 'settled-details-t1.1' })
+  expect((await ui.find({ key: 'settled-option-t1.1-0' }))?.text).toBe('✓ Yes')
+  expect((await ui.find({ key: 'settled-option-t1.1-1' }))?.text).toBe('No')
+  expect(await ui.find({ key: 'pick-list-t1.1-0' })).toBeUndefined()
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.' })).not.toHaveLength(0)
+  await ui.unmount()
+})
+
+test("a decision's explanation shows in full, as one markdown block", async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Pane' },
+    { op: 'add', parent: 't1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.\n\nShipping now skips the soak.' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
+  await ui.press({ key: 'details-t1.1' })
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
+  await ui.unmount()
+})
+
+test("a task's run button marks it active and asks Claude to start on it", async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'Pane' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'run-t1' })
+  await ui.unmount()
+
+  expect(sent).toEqual(['t1 (Pane): start working on this task now.'])
+  expect(await run($, [])).toMatch(/t1 \[active\] Pane/)
+})
+
+test('an id inserts its reference into the prompt and a row expands', async ($, on) => {
+  quiet(on)
+  const filled: string[] = []
+  on('prompt.fill', (_: unknown, e: { text: string }) => (filled.push(e.text), { isFilled: true, text: e.text, cursor: 0 }) as never)
+
+  await run($, [{ op: 'add', title: 'Pane', description: 'The always-open pane' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'ref-t1' })
+  expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeUndefined()
+  await ui.press({ key: 'details-t1' })
+  expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeDefined()
+  await ui.unmount()
+
+  expect(filled).toEqual(['t1 (Pane) '])
+})
+
+test('an expanded decision draws in the tree and the decision list together', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Pane' },
+    { op: 'add', parent: 't1', title: 'Ship it?', options: ['Yes', 'No'] },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-t1.1' })
+  expect(await ui.find({ key: 'pick-tree-t1.1-0' })).toBeDefined()
+  expect(await ui.find({ key: 'pick-list-t1.1-0' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the pane is saved to the store and restored into an empty pane', async ($, on) => {
+  quiet(on, 's1')
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  const saved = {
+    tasks: {
+      items: [
+        {
+          id: 't1',
+          parent: null,
+          kind: 'task',
+          title: 'Kept',
+          description: '',
+          status: 'open',
+          note: '',
+          options: [],
+          comments: [{ by: 'person', text: 'Keep it short' }],
+        },
+      ],
+      roots: 1,
+      counters: {},
+    },
+    expanded: [],
+    showDone: true,
+  }
+  mock.store(on, { 'session:s1': saved, saved: ['s1'] })
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  const rows = mock.session(on)
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  expect(await run($, [])).toMatch(/t1 \[open\] Kept/)
+  expect(JSON.stringify(rows.appended())).toMatch(/Conversation pane, restored after a restart/)
+  expect(JSON.stringify(rows.appended())).toMatch(/t1 \[open\] Kept/)
+  expect(JSON.stringify(rows.appended())).toMatch(/t1 \[open\] Kept\\n  > person: Keep it short/)
+
+  await run($, [{ op: 'add', title: 'New' }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'ref-t2' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the store the plugin kept as conversation is carried over once, and its pane restored', async ($, on) => {
+  quiet(on, 'old1')
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/home/u', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  const old = {
+    saved: ['old1'],
+    'session:old1': {
+      tasks: { items: [{ id: 'a', parent: null, kind: 'task', title: 'From before', description: '', status: 'open', note: '', options: [] }], roots: 1, counters: {} },
+      expanded: [],
+      showDone: true,
+    },
+  }
+  on('fs.list', () => ({ value: [{ name: 'conversation_local-abc.json', isDirectory: false }, { name: 'other_local-x.json', isDirectory: false }] }) as never)
+  on('fs.read', (_: unknown, e: { path: string }) => ({ value: /conversation_local-abc\.json$/.test(e.path) ? JSON.stringify(old) : '{}' }) as never)
+  mock.store(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  expect(await run($, [])).toMatch(/t1 \[open\] From before/)
+})
+
+test('a usage reading before session.start keeps the saved pane and adds its decision', async ($, on) => {
+  quiet(on, 's3')
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  const saved = {
+    tasks: {
+      items: [
+        {
+          id: 'a',
+          parent: null,
+          kind: 'task',
+          title: 'Kept',
+          description: '',
+          status: 'open',
+          note: '',
+          options: [],
+          comments: [{ by: 'person', text: 'Keep it short' }],
+        },
+      ],
+      roots: 1,
+      counters: {},
+    },
+    expanded: [],
+    showDone: true,
+  }
+  const kv: Record<string, unknown> = { 'session:s3': saved, saved: ['s3'] }
+  shared_store(on, kv)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('session.measure', () => ({ changed: ['rateLimits'] }) as never)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  mock.session(on)
+  const windows = [{ kind: 'seven_day', percentUsed: 92, resetsAt: '2026-12-05T00:00:00Z' }]
+  on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: windows } }))
+
+  await $.session.measure({ context: {}, rateLimits: windows, changed: ['rateLimits'] } as never)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  const pane = await run($, [])
+  expect(pane).toMatch(/t1 \[open\] Kept/)
+  expect(pane).toMatch(/t2 \[decision, waiting\] Weekly usage at 92%/)
+  expect(JSON.stringify(kv['session:s3'])).toMatch(/Kept/)
+})
+
+test('every change is saved under the session id', async ($, on) => {
+  quiet(on, 's2')
+  const store: Record<string, unknown> = {}
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => ((store[e.key] = e.value), { value: undefined }))
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: store[e.key] }))
+  on('store.delete', (_: unknown, e: { key: string }) => (delete store[e.key], { value: undefined }))
+
+  await run($, [{ op: 'add', title: 'Remember me' }])
+
+  expect(JSON.stringify(store['session:s2'])).toMatch(/Remember me/)
+  expect(store['saved']).toEqual(['s2'])
+})
+
+test('worktrees, commits and PRs are tracked under the active item and closed when they land', async ($, on) => {
+  quiet(on)
+  const outputs: Record<string, string> = {
+    'git worktree add -b worktree-fix .claude/worktrees/fix main': "Preparing worktree (new branch 'worktree-fix')",
+    'cd /r/.claude/worktrees/fix && git commit -m "fix: the thing"': '[worktree-fix 1a2b3c4] fix: the thing\n 1 file changed',
+    'cd /r/.claude/worktrees/fix && gh pr create --title "Fix the thing" --body x': 'https://github.com/o/r/pull/42',
+    'gh pr merge 42 --squash': '',
+    'git worktree remove .claude/worktrees/fix': '',
+  }
+  on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
+    e.tool === 'Bash'
+      ? ({ result: { stdout: outputs[e.command ?? ''] ?? '', stderr: '' }, text: '', isError: false }) as never
+      : ({ result: 'ok', text: 'ok', isError: false }) as never,
+  )
+
+  await run($, [
+    { op: 'add', title: 'Fix the thing', status: 'active' },
+    { op: 'add', parent: 't1', title: 'Patch it', status: 'active' },
+  ])
+
+  for (const command of Object.keys(outputs)) {
+    await $.tool.call({ tool: 'Bash', command })
+    if (command.startsWith('cd') && command.includes('pr create')) {
+      expect(await run($, [])).toMatch(/t1\.1\.1\.2 \[waiting\] PR #42 Fix the thing \(CI and merge\)/)
+    }
+  }
+
+  const tree = await run($, [])
+  expect(tree).toMatch(/    t1\.1\.1 \[done\] Worktree fix \(landed\)/)
+  expect(tree).toMatch(/      t1\.1\.1\.1 \[done\] Commit fix: the thing \(1a2b3c4\)/)
+  expect(tree).toMatch(/      t1\.1\.1\.2 \[done\] PR #42 Fix the thing \(merged\)/)
+})
+
+test('a commit outside a worktree is done at once and a failed call tracks nothing', async ($, on) => {
+  quiet(on)
+  on('tool.call', (_: unknown, e: { command?: string }) =>
+    e.command?.includes('fail') === true
+      ? ({ result: { stdout: '', stderr: 'fatal' }, text: 'fatal', isError: true }) as never
+      : ({ result: { stdout: '[main 9f9f9f9] chore: x', stderr: '' }, text: '', isError: false }) as never,
+  )
+
+  await run($, [{ op: 'add', title: 'Tidy', status: 'active' }])
+  await $.tool.call({ tool: 'Bash', command: 'git commit -qm "chore: x"' })
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "fail"' })
+
+  const tree = await run($, [])
+  expect(tree).toMatch(/  t1.1 \[done\] Commit .*\(9f9f9f9\)/)
+  expect(tree).not.toMatch(/t1\.2/)
+})
+
+test('notes are added, rewritten and removed by the tool and listed after the outline', async ($, on) => {
+  quiet(on)
+
+  const added = await run($, [
+    { op: 'add', title: 'Task' },
+    { op: 'note', text: 'The store is per plugin' },
+    { op: 'note', text: 'Keep /delete', kind: 'decision' },
+  ])
+  expect(added).toMatch(/added n1\nadded n2/)
+  expect(added).toMatch(/Notes:\nn1 \[note\] The store is per plugin\nn2 \[decision\] Keep \/delete/)
+
+  const changed = await run($, [
+    { op: 'update', id: 'n1', note: 'The store is per plugin name' },
+    { op: 'remove', id: 'n2' },
+    { op: 'remove', id: 't1' },
+  ])
+  expect(changed).toMatch(/n1 \[note\] The store is per plugin name/)
+  expect(changed).not.toMatch(/n2 \[/)
+  expect(changed).toMatch(/skipped: no note t1/)
+})
+
+test('the person adds and removes notes from the pane and Claude is told', async ($, on) => {
+  quiet(on)
+  const rows = mock.session(on)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.select({ key: 'note-kind', value: 'decision' })
+  await ui.input({ key: 'note-input', text: 'Ship on Friday' })
+  expect(await ui.find({ key: 'ref-n1' })).toBeDefined()
+  await ui.press({ key: 'unnote-n1' })
+  expect(await ui.find({ key: 'ref-n1' })).toBeUndefined()
+  await ui.unmount()
+
+  const told = JSON.stringify(rows.appended())
+  expect(told).toMatch(/added decision n1 in the conversation pane: Ship on Friday/)
+  expect(told).toMatch(/removed note n1/)
+})
+
+test('op delete stages several items with their subtrees and removes them only once the person confirms', async ($, on) => {
+  quiet(on)
+  const rows = mock.session(on)
+
+  await run($, [
+    { op: 'add', title: 'Keep me' },
+    { op: 'add', title: 'Clutter' },
+    { op: 'add', title: 'Mistake' },
+    { op: 'add', parent: 't2', title: 'Clutter step' },
+    { op: 'add', parent: 't2.1', title: 'Clutter sub-step' },
+  ])
+
+  const asked = await run($, [{ op: 'delete', ids: ['t2', 't3', 'zz'] }])
+  expect(asked).toMatch(/skipped: no item zz/)
+  expect(asked).toMatch(/asked the person to confirm deleting t2, t3, t2.1, t2.1.1/)
+  expect(asked).toMatch(/t2 \[open\] Clutter/)
+  expect(asked).toMatch(/Awaiting the person's confirmation to delete: t2, t3, t2.1, t2.1.1/)
+
+  const again = await run($, [{ op: 'delete', id: 't2.1' }])
+  expect(again).toMatch(/already awaiting deletion: t2\.1/)
+
+  expect(await run($, [{ op: 'delete' }])).toMatch(/skipped: delete needs ids/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'card-delete' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Claude asks to delete 4 items' })).toBeDefined()
+  await ui.press({ key: 'delete-tasks-yes' })
+  expect(await ui.find({ key: 'card-delete' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t2' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t1' })).toBeDefined()
+  await ui.unmount()
+
+  expect(JSON.stringify(rows.appended())).toMatch(/confirmed deleting t2, t3, t2.1, t2.1.1/)
+
+  const after = await run($, [{ op: 'add', title: 'Next' }])
+  expect(after).toMatch(/added t2/)
+  expect(after).not.toMatch(/Clutter|Mistake|Awaiting/)
+})
+
+test('the person keeps items Claude asked to delete, and Claude is told', async ($, on) => {
+  quiet(on)
+  const rows = mock.session(on)
+
+  await run($, [{ op: 'add', title: 'Task' }, { op: 'delete', ids: ['t1'] }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'delete-tasks-no' })
+  expect(await ui.find({ key: 'card-delete' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t1' })).toBeDefined()
+  await ui.unmount()
+
+  expect(JSON.stringify(rows.appended())).toMatch(/declined deleting t1/)
+  expect(await run($, [])).not.toMatch(/Awaiting/)
+})
+
+test('the Finalize button gives Claude the close-out rules and asks it to finalize', async ($, on) => {
+  quiet(on)
+  const rows = mock.session(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'finalize' })
+  await ui.unmount()
+
+  expect(JSON.stringify(rows.appended())).toMatch(/The person pressed Finalize/)
+  expect(JSON.stringify(rows.appended())).toMatch(/ALL WORK COMPLETED/)
+  expect(sent).toEqual(['Finalize this conversation now.'])
+})
+
+test('the Summarize button asks Claude for the session, what was done, what is open and the next step', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'summarize' })
+  await ui.unmount()
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^The person pressed Summarize/)
+  expect(sent[0]).toMatch(/\*\*About\*\*.*\*\*Done\*\*.*\*\*Open\*\*.*\*\*Next\*\*: one line/)
+})
+
+test('the Proceed button asks Claude to carry out the next step it recommended', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'proceed' })
+  await ui.unmount()
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^The person pressed Proceed.*next step you most recently recommended/)
+})
+
+test('the Sync tasks button asks Claude to update the task tree', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'sync-tasks' })
+  await ui.unmount()
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^Update the task tree in the conversation pane/)
+})
+
+test('one chained command commits with a quoted ; and removes its worktree, closing both', async ($, on) => {
+  quiet(on)
+  const chain =
+    'cd /r/.claude/worktrees/notes && git commit -q -m "feat: notes; and a button" && cd /r && git merge --ff-only -q worktree-notes && git worktree remove .claude/worktrees/notes'
+  on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
+    e.tool === 'Bash'
+      ? ({ result: { stdout: '', stderr: '' }, text: '', isError: false }) as never
+      : ({ result: 'ok', text: 'ok', isError: false }) as never,
+  )
+
+  await run($, [{ op: 'add', title: 'Notes', status: 'active' }])
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b worktree-notes .claude/worktrees/notes main' })
+  await $.tool.call({ tool: 'Bash', command: chain })
+
+  const tree = await run($, [])
+  expect(tree).toMatch(/  t1.1 \[done\] Worktree notes \(landed\)/)
+  expect(tree).toMatch(/    t1\.1\.1 \[done\] Commit feat: notes; and a button/)
+})
+
+test('a command that only mentions git, in a heredoc or as an argument, tracks nothing', async ($, on) => {
+  quiet(on)
+  on('tool.call', () => ({ result: { stdout: '[main 1111111] x', stderr: '' }, text: '', isError: false }) as never)
+
+  await run($, [{ op: 'add', title: 'Docs', status: 'active' }])
+  const heredoc = ['cat >> notes.md <<\'EOF\' && echo done', 'run git commit -m "x" here', 'EOF'].join('\n')
+  await $.tool.call({ tool: 'Bash', command: heredoc })
+  await $.tool.call({ tool: 'Bash', command: 'grep -n "git commit" register.tsx' })
+  await $.tool.call({ tool: 'Bash', command: 'GIT_AUTHOR_NAME=x /usr/bin/git commit -m "real one"' })
+
+  const tree = await run($, [])
+  expect(tree).toMatch(/  t1.1 \[done\] Commit real one \(1111111\)/)
+  expect(tree).not.toMatch(/t1\.2/)
+})
+
+test('a subtree folds under its row, which stays, and Collapse all folds every top-level item', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 't1', title: 'Child' },
+    { op: 'add', parent: 't1.1', title: 'Grandchild' },
+    { op: 'add', title: 'Other' },
+    { op: 'add', parent: 't2', title: 'Other child' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'fold-t1.1' })
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-t1.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'fold-t1.1.1' })).toBeUndefined()
+
+  await ui.press({ key: 'fold-all' })
+  expect(await ui.find({ key: 'ref-t1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-t2' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t2.1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '  +2' })).toBeDefined()
+
+  await ui.press({ key: 'fold-all' })
+  expect(await ui.find({ key: 'ref-t2.1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the tree controls wrap onto more lines in a narrow pane', async ($, on) => {
+  quiet(on)
+  for (const surface of ['terminal', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const controls = await ui.find({ key: 'tree-controls' })
+    expect(controls?.props.flexWrap).toBe('wrap')
+    expect(controls?.props.columnGap).toBe(2)
+    expect(await ui.find({ key: 'toggle-done' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('Expand open folds finished branches and opens the ones with work left', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Shipped', status: 'done' },
+    { op: 'add', parent: 't1', title: 'Old step', status: 'done' },
+    { op: 'add', title: 'Live' },
+    { op: 'add', parent: 't2', title: 'Done step', status: 'done' },
+    { op: 'add', parent: 't2.1', title: 'Done detail', status: 'done' },
+    { op: 'add', parent: 't2', title: 'Open step' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'fold-all' })
+  await ui.press({ key: 'expand-open' })
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t2.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-t2.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-t2.2' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('open PRs are polled: CI and review in the note, a merge closes the item and Claude hears', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  const clock = mock.clock(on)
+  const rows = mock.session(on)
+  mock.store(on)
+  let view = { state: 'OPEN', reviewDecision: 'REVIEW_REQUIRED', statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: null }] }
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(view), stderr: '' } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  await run($, [
+    { op: 'add', title: 'Ship' },
+    { op: 'add', parent: 't1', title: 'PR #7 Ship it', status: 'waiting', note: 'CI and merge' },
+  ])
+  // t1.1 has no ref, so it is never polled; t1.2 carries the ref the tracker gives a PR
+  await run($, [{ op: 'add', parent: 't1', title: 'PR #8 Real', status: 'waiting', note: 'CI and merge', ref: 'pr:o/r#8' } as never])
+
+  await clock.advance(60_000)
+  expect(await run($, [])).toMatch(/t1.2 \[waiting\] PR #8 Real \(CI running, review required\)/)
+
+  view = { state: 'OPEN', reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] }
+  await clock.advance(60_000)
+  expect(await run($, [])).toMatch(/t1.2 \[open\] PR #8 Real \(CI failing, approved\)/)
+
+  view = { state: 'MERGED', reviewDecision: 'APPROVED', statusCheckRollup: [] }
+  await clock.advance(60_000)
+  expect(await run($, [])).toMatch(/t1.2 \[done\] PR #8 Real \(merged\)/)
+  expect(await run($, [])).toMatch(/t1.1 \[waiting\] PR #7 Ship it \(CI and merge\)/)
+  expect(JSON.stringify(rows.appended())).toMatch(/t1.2 \(PR #8 Real\) is now done: merged/)
+})
+
+test('comments on a task show under it when expanded, the person first and Claude replying', async ($, on) => {
+  quiet(on)
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'Pane', description: 'The pane' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-t1' })
+  await ui.input({ key: 'input-tree-t1', text: 'Make it blue' })
+  await run($, [{ op: 'update', id: 't1', comment: 'Blue it is' }])
+
+  expect((await ui.find({ key: 'comment-t1-0' }))?.text).toBe('You: Make it blue')
+  expect((await ui.find({ key: 'comment-t1-1' }))?.text).toBe('Claude: Blue it is')
+  await ui.unmount()
+
+  const pane = await run($, [])
+  expect(pane).toContain('t1 [open] Pane\n  > person: Make it blue\n  > claude: Blue it is')
+  expect(pane).not.toMatch(/comments?\}/)
+})
+
+test("a comment can record the person's words from the chat as theirs", async ($, on) => {
+  quiet(on)
+  await run($, [{ op: 'add', title: 'Where?', options: ['Here', 'There'] }])
+  await run($, [{ op: 'update', id: 't1', status: 'done', note: 'Here', comment: 'put it here', by: 'person' }])
+  expect(await run($, [])).toContain('t1 [decision, done] Where? (Here)\n  > person: put it here')
+})
+
+test('the outline gives each comment its author and text, nested and oldest first, multi-line kept readable', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Plan' },
+    { op: 'add', parent: 't1', title: 'Clients?', kind: 'decision', options: ['Plugins', 'Core'] },
+  ])
+  await run($, [{ op: 'update', id: 't1.1', comment: 'clients should be plugins, per app\nand each one ships alone', by: 'person' }])
+  await run($, [{ op: 'update', id: 't1.1', comment: 'Noted', by: 'agent' }])
+
+  expect(await run($, [])).toContain(
+    [
+      't1 [waiting] Plan',
+      '  t1.1 [decision, waiting] Clients?',
+      '    > person: clients should be plugins, per app',
+      '              and each one ships alone',
+      '    > agent: Noted',
+    ].join('\n'),
+  )
+})
+
+test('after a failed chain, steps with evidence are tracked and the rest are not', async ($, on) => {
+  quiet(on)
+  on('session.cwd', () => ({ value: '/r' }))
+  on('tool.call', () => ({ result: { stdout: '', stderr: 'grep: no match' }, text: 'grep: no match', isError: true }) as never)
+  on('fs.exists', (_: unknown, e: { path: string }) => ({ value: e.path === '/r/.claude/worktrees/x/.git' }))
+  on('process.run', (_: unknown, e: { argv: string[] }) => ({
+    value: {
+      exitCode: 0,
+      stdout: e.argv[0] === 'sh' ? '/home/u' : e.argv.includes('/r/.claude/worktrees/x') ? 'abc1234\tfeat: real\n0000000\told' : '',
+      stderr: '',
+    },
+  }))
+
+  await run($, [{ op: 'add', title: 'Work', status: 'active' }])
+  await $.tool.call({
+    tool: 'Bash',
+    command:
+      'git worktree add -q -b worktree-x .claude/worktrees/x main && cd .claude/worktrees/x && git commit -qm "feat: real" && git commit -qm "feat: never ran" && grep nothing file',
+  })
+
+  const tree = await run($, [])
+  expect(tree).toMatch(/  t1.1 \[open\] Worktree x \(worktree-x\)/)
+  expect(tree).toMatch(/    t1\.1\.1 \[open\] Commit feat: real \(abc1234\)/)
+  expect(tree).not.toMatch(/never ran/)
+})
+
+test('open titles are blue, ones waiting on a decision yellow, closed ones uncoloured', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Open' },
+    { op: 'add', title: 'Asks' },
+    { op: 'add', parent: 't2', title: 'Which?', options: ['x', 'y'] },
+    { op: 'add', title: 'Shut', status: 'done' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: 'Open' }))?.props.color).toBe('suggestion')
+  expect((await ui.find({ type: 'Text', text: 'Asks' }))?.props.color).toBe('warning')
+  expect((await ui.find({ type: 'Text', text: 'Which?' }))?.props.color).toBe('warning')
+  expect((await ui.find({ type: 'Text', text: 'Shut' }))?.props.color).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the new-task field adds a top-level task, prompts Claude, and the title opens details', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'First', description: 'Has a body' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.input({ key: 'new-task', text: 'Write the docs' })
+  expect(await ui.find({ key: 'ref-t2' })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: 'Write the docs' }))?.props.color).toBe('suggestion')
+  await ui.press({ key: 'details-t1' })
+  expect(await ui.find({ type: 'Markdown', text: 'Has a body' })).toBeDefined()
+  await ui.unmount()
+
+  expect(sent).toEqual(['t2 (Write the docs): new task added in the conversation pane.'])
+})
+
+test('a row without children keeps an empty chevron slot', async ($, on) => {
+  quiet(on)
+  await run($, [{ op: 'add', title: 'Leaf' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'fold-t1' })).toBeUndefined()
+  expect(await ui.find({ key: 'slot-t1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('auto-close leaves a parent its own status when its children close, and folds the branch once it closes too', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 't1', title: 'Mid' },
+    { op: 'add', parent: 't1.1', title: 'Leaf one' },
+    { op: 'add', parent: 't1.1', title: 'Leaf two' },
+  ])
+
+  await run($, [{ op: 'update', id: 't1.1.1', status: 'done' }, { op: 'update', id: 't1.1.2', status: 'dropped' }])
+  expect(await run($, [])).toMatch(/t1 \[open\] Root\n  t1.1 \[open\] Mid/)
+
+  await run($, [{ op: 'update', id: 't1.1', status: 'waiting' }])
+  expect(await run($, [])).toMatch(/t1.1 \[waiting\] Mid/)
+
+  const tree = await run($, [{ op: 'update', id: 't1.1', status: 'done' }, { op: 'update', id: 't1', status: 'done' }])
+  expect(tree).toMatch(/t1 \[done\] Root\n  t1.1 \[done\] Mid/)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeUndefined()
+  await ui.press({ key: 'fold-t1' })
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('with auto-close off, parents stay open and nothing folds', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 't1', title: 'Leaf' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'auto-close' })
+  expect((await ui.find({ key: 'auto-close' }))?.props.label).toBe('Auto-close: off')
+  await run($, [{ op: 'update', id: 't1.1', status: 'done' }])
+  expect(await ui.find({ key: 'ref-t1.1' })).toBeDefined()
+  await ui.unmount()
+
+  expect(await run($, [])).toMatch(/t1 \[open\] Root/)
+})
+
+test('the usage section shows the context fill with Compact beside it, and holds session and weekly to their own Ask-at', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  mock.store(on)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  mock.session(on)
+  const reading = {
+    startedAt: 0,
+    context: { window: 200000, tokens: 68000, percent: 34 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 60, resetsAt: '2026-12-01T12:00:00Z' },
+      { kind: 'seven_day', percentUsed: 45, resetsAt: '2026-12-05T00:00:00Z' },
+    ],
+  }
+  on('session.usage', () => ({ value: reading }))
+  on('session.measure', () => ({ changed: ['context'] }) as never)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ key: 'usage-context' }))?.text).toMatch(/Context.*34%.*68k \/ 200k tokens/)
+  expect(await ui.find({ key: 'compact-now' })).toBeDefined()
+  expect((await ui.find({ key: 'usage-threshold-session' }))?.props.value).toBe('80')
+  expect((await ui.find({ key: 'usage-threshold-weekly' }))?.props.value).toBe('80')
+  expect(await run($, [])).not.toMatch(/usage at/)
+
+  await ui.select({ key: 'usage-threshold-weekly', value: '50' })
+  reading.rateLimits[1]!.percentUsed = 55
+  await ui.select({ key: 'usage-threshold-session', value: '95' })
+  await ui.unmount()
+  await $.session.measure({ context: { window: 200000, tokens: 90000, percent: 45 }, rateLimits: reading.rateLimits, changed: ['context'] } as never)
+
+  const pane = await run($, [])
+  expect(pane).toMatch(/\[decision, waiting\] Weekly usage at 55%/)
+  expect(pane).not.toMatch(/Session usage at/)
+})
+
+test('usage bars show each window and crossing the threshold asks once, with halt resuming at reset', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  mock.store(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  const rows = mock.session(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: {},
+      rateLimits: [
+        { kind: 'seven_day', percentUsed: 41, resetsAt: '2026-12-05T00:00:00Z' },
+        { kind: 'five_hour', percentUsed: 85.5, resetsAt: '2026-12-01T12:00:00Z' },
+        { kind: 'seven_day_fable', percentUsed: 12 },
+      ],
+    },
+  }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ key: 'usage-five_hour' }))?.text).toMatch(/Session.*85\.5%.*resets in 2h 0m/)
+  expect((await ui.find({ key: 'usage-seven_day' }))?.text).toMatch(/Weekly.*41%/)
+  expect((await ui.find({ key: 'usage-seven_day_fable' }))?.text).toMatch(/Weekly Fable.*12%/)
+
+  expect(await run($, [])).toMatch(/t1 \[decision, waiting\] Session usage at 85\.5%/)
+  expect(JSON.stringify(rows.appended())).toMatch(/past the 80% threshold/)
+
+  await ui.press({ key: 'pick-list-t1-1' })
+  await ui.unmount()
+  expect(sent[0]).toMatch(/^t1 \(Session usage at 85\.5%: how should Claude go on\?\): Halt and resume at reset\. .*resumes this conversation at 2026-12-01T12:00:00Z/)
+
+  await clock.advance(2 * 60 * 60 * 1000)
+  expect(sent[1]).toMatch(/usage limit has reset/)
+})
+
+test('the Compact button in the usage section compacts at once', async ($, on) => {
+  quiet(on)
+  const compacted: unknown[] = []
+  on('session.compact', (_: unknown, e: unknown) => (compacted.push(e), { skip: 'test' }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'compact-now' })
+  await ui.unmount()
+
+  expect(compacted).toHaveLength(1)
+  expect(JSON.stringify(compacted[0])).toMatch(/The person asked to compact/)
+})
+
+test('auto-compact compacts after a turn in which a task at the chosen depth closed', async ($, on) => {
+  quiet(on)
+  mock.store(on)
+  const clock = mock.clock(on)
+  on('turn.complete', () => ({ text: 'ok' }) as never)
+  const compacted: unknown[] = []
+  on('session.compact', (_: unknown, e: unknown) => (compacted.push(e), { skip: 'test' }) as never)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 't1', title: 'Step' },
+    { op: 'add', title: 'Other' },
+  ])
+
+  // on by default, at top level
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ key: 'auto-compact' }))?.props.label).toBe('Auto-compact: on')
+  expect((await ui.find({ key: 'compact-depth' }))?.props.value).toBe('1')
+  await ui.unmount()
+
+  // closing t1.1 and then its parent a closes a top-level task
+  await run($, [{ op: 'update', id: 't1.1', status: 'dropped' }, { op: 'update', id: 't1', status: 'done' }])
+  await $.turn.complete({ reason: 'answer', answer: 'ok' } as never)
+  await clock.advance(1)
+  expect(compacted).toHaveLength(1)
+
+  await run($, [{ op: 'update', id: 't2', status: 'done' }])
+  await $.turn.complete({ reason: 'answer', answer: 'ok' } as never)
+  await clock.advance(1)
+  expect(compacted).toHaveLength(2)
+
+  await $.turn.complete({ reason: 'answer', answer: 'ok' } as never)
+  await clock.advance(1)
+  expect(compacted).toHaveLength(2)
+})
+
+test('the notes and usage headings fold their sections', async ($, on) => {
+  quiet(on)
+  await run($, [{ op: 'note', text: 'A finding' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'note-input' })).toBeDefined()
+  await ui.press({ key: 'section-notes' })
+  expect(await ui.find({ key: 'note-input' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-n1' })).toBeUndefined()
+  await ui.press({ key: 'section-notes' })
+  expect(await ui.find({ key: 'ref-n1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a limit that resets without a halt asks the person whether to go on, once', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  mock.store(on)
+  mock.session(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'five_hour', percentUsed: 92, resetsAt: '2026-12-01T11:00:00Z' }] },
+  }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  await run($, [{ op: 'update', id: 't1', status: 'done', note: 'Stop and wait for instructions' }])
+  expect(await run($, [])).not.toMatch(/has reset/)
+
+  await clock.advance(60 * 60 * 1000)
+  const tree = await run($, [])
+  expect(tree).toMatch(/t2 \[decision, waiting\] Session limit has reset: go on\?/)
+  expect(tree.match(/has reset/g)).toHaveLength(1)
+})
+
+// a store whose entries a test reads and writes, as another session would
+function shared_store(on: any, kv: Record<string, unknown>) {
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: kv[e.key] }))
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => ((kv[e.key] = e.value), { value: undefined }))
+  on('store.delete', (_: unknown, e: { key: string }) => (delete kv[e.key], { value: undefined }))
+  on('store.keys', () => ({ value: Object.keys(kv) }))
+}
+
+function weekly_at_85(on: any) {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'seven_day', percentUsed: 85, resetsAt: '2026-12-05T00:00:00Z' }] },
+  }))
+}
+
+const WEEKLY = 'usage:seven_day@2026-12-05T00:00:00Z'
+
+test('a usage answer given in an earlier session is adopted instead of asked again', async ($, on) => {
+  weekly_at_85(on)
+  shared_store(on, { 'usage-answers': { [WEEKLY]: 'Reduce token usage' } })
+  const rows = mock.session(on)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  expect(await run($, [])).toMatch(/t1 \[decision, done\] Weekly usage at 85%.*Reduce token usage \(answered earlier\)/)
+  expect(JSON.stringify(rows.appended())).toMatch(/answered in another session: Reduce token usage\. Work leaner/)
+})
+
+test('an open usage decision is settled when another session answers it', async ($, on) => {
+  weekly_at_85(on)
+  const kv: Record<string, unknown> = {}
+  shared_store(on, kv)
+  mock.session(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  expect(await run($, [])).toMatch(/t1 \[decision, waiting\] Weekly usage at 85%/)
+
+  kv['usage-answers'] = { [WEEKLY]: 'Stop and wait for instructions' }
+  await clock.advance(30_000)
+  expect(await run($, [])).toMatch(/t1 \[decision, done\].*Stop and wait for instructions \(answered earlier\)/)
+})
+
+test('answering a usage decision in the pane stores it for other sessions', async ($, on) => {
+  weekly_at_85(on)
+  const kv: Record<string, unknown> = {}
+  shared_store(on, kv)
+  mock.session(on)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'pick-list-t1-0' })
+  await ui.unmount()
+  expect(kv['usage-answers']).toEqual({ [WEEKLY]: 'Reduce token usage' })
+})
+
+test('Delete asks first, then runs the bundled delete script on this conversation; /delete runs it too', async ($, on) => {
+  quiet(on, 's9')
+  const ran: string[][] = []
+  on('process.run', (_: unknown, e: { argv: string[] }) => (ran.push([...e.argv]), { value: { exitCode: 0, stdout: 'deleting x (s9) in the background', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'delete' })
+  expect(ran.filter(a => /delete-conversation/.test(a[1] ?? ''))).toEqual([])
+  await ui.press({ key: 'delete-no' })
+  expect(await ui.find({ key: 'delete-yes' })).toBeUndefined()
+  await ui.press({ key: 'delete' })
+  await ui.press({ key: 'delete-yes' })
+  await ui.unmount()
+
+  const script = ran.filter(a => /scripts\/delete-conversation\.py$/.test(a[1] ?? ''))
+  expect(script.map(a => a.slice(2))).toEqual([['s9']])
+
+  const typed = await $.command.run({ command: 'delete', args: 'abc123' } as never)
+  expect(String((typed as { text?: string }).text)).toMatch(/deleting/)
+  expect(ran.filter(a => /delete-conversation/.test(a[1] ?? '')).at(-1)?.slice(2)).toEqual(['abc123'])
+})
+
+test('a subagent starts briefed on the tree, under the deepest task being worked on, and a reader only to read it', async ($, on) => {
+  quiet(on)
+  const prompts: Record<string, string> = {}
+  on('agent.spawn', (_: unknown, e: { prompt: string; subagentType: string }) => ((prompts[e.subagentType] = e.prompt), { model: 'test' }) as never)
+  await run($, [
+    { op: 'add', title: 'Port the charts', status: 'active' },
+    { op: 'add', parent: 't1', title: 'X-Budget', status: 'active' },
+  ])
+
+  await $.agent.spawn({ prompt: 'Port X-Budget.', subagentType: 'general-purpose' })
+  expect(prompts['general-purpose']).toMatch(/mcp__vscode-llm-manager__tasks/)
+  expect(prompts['general-purpose']).toMatch(/under item t1.1 \("X-Budget"\)/)
+  expect(prompts['general-purpose']).toMatch(/Port X-Budget\.$/)
+
+  await $.agent.spawn({ prompt: 'Find the charts.', subagentType: 'Explore' })
+  expect(prompts.Explore).toMatch(/do not change it/)
+  expect(prompts.Explore).not.toMatch(/Record each step/)
+})
+
+test('the session card shows the storage session ID and peer messaging IDs with copy buttons', async ($, on) => {
+  const sid = 'f570268a-f457-4d11-86f6-eaba2fd440f5'
+  const toasts: string[] = []
+  const copied: string[] = []
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: sid }))
+  on('ui.toast', (_: unknown, e: { text?: string; message?: string }) => (toasts.push(String(e.text ?? e.message ?? JSON.stringify(e))), { value: undefined }) as never)
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    const cmd = e.argv[2] ?? ''
+    if (cmd.includes('$HOME')) {
+      return { value: { exitCode: 0, stdout: '/home/test', stderr: '' } } as never
+    }
+    if (cmd.includes('.claude/sessions/*.json')) {
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            sessionId: sid,
+            pid: 222684,
+            name: 'WPE-Node',
+            messagingSocketPath: '/run/user/1000/cc-socks/222684.sock',
+          }),
+          stderr: '',
+        },
+      } as never
+    }
+    if (cmd.includes('wl-copy')) {
+      copied.push(cmd)
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: sid })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'WPE-Node' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'uds:/run/user/1000/cc-socks/222684.sock' })).toBeDefined()
+
+  await ui.press({ key: 'copy-session-id' })
+  await ui.press({ key: 'copy-peer-name' })
+  await ui.press({ key: 'copy-peer-address' })
+  await ui.unmount()
+
+  expect(copied.some(c => c.includes(sid))).toBe(true)
+  expect(copied.some(c => c.includes('WPE-Node'))).toBe(true)
+  expect(copied.some(c => c.includes('uds:/run/user/1000/cc-socks/222684.sock'))).toBe(true)
+  expect(toasts).toEqual(['Copied session ID', 'Copied peer name', 'Copied peer address'])
+})
+
+test('rich text splits mermaid and svg fences and images out of the markdown, other fences stay', () => {
+  const text = [
+    'Before',
+    '```mermaid',
+    'graph LR; A-->B',
+    '```',
+    '```ts',
+    'const x = "![not](a.png)"',
+    '```',
+    'See ![shot](shots/after.png) here',
+    '```svg',
+    '<svg/>',
+    '```',
+  ].join('\n')
+  expect(parts(text)).toEqual([
+    { kind: 'md', text: 'Before' },
+    { kind: 'mermaid', source: 'graph LR; A-->B' },
+    { kind: 'md', text: '```ts\nconst x = "![not](a.png)"\n```\nSee ' },
+    { kind: 'image', alt: 'shot', src: 'shots/after.png' },
+    { kind: 'md', text: ' here' },
+    { kind: 'svg', source: '<svg/>' },
+  ])
+})
+
+test('the files a text names are collected for buttons; a link keeps its label, URLs and code are left alone', () => {
+  const { text, files } = file_refs(
+    'Edit [tree](core/tree.ts#L10), /etc/hosts and ~/notes/a.md; see https://example.com/x and `/not/this` or [top](#top) and [old](file:///x/y.md).',
+    '/repo/plugin',
+    '/home/me',
+  )
+  expect(text).toBe('Edit tree, /etc/hosts and ~/notes/a.md; see https://example.com/x and `/not/this` or [top](#top) and old.')
+  expect(files).toEqual([
+    { label: 'tree', path: '/repo/plugin/core/tree.ts', line: 10 },
+    { label: '/etc/hosts', path: '/etc/hosts' },
+    { label: '~/notes/a.md', path: '/home/me/notes/a.md' },
+    { label: 'old', path: '/x/y.md' },
+  ])
+  expect(open_target(files[0]!)).toBe('/repo/plugin/core/tree.ts:10')
+  expect(locate('https://x.org/a.png', '/r', '/h')).toEqual({ url: 'https://x.org/a.png' })
+  expect(locate('../b.png', '/r/s', '/h')).toEqual({ file: '/r/b.png' })
+  expect(locate('data:image/png;base64,AA', '/r', '/h')).toBeUndefined()
+})
+
+test('a file a note names is an inline link that opens it in the editor; the terminal gets a button', async ($, on) => {
+  quiet(on)
+  const ran: string[][] = []
+  on('process.run', (_: unknown, e: { argv: string[] }) => (ran.push([...e.argv]), { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  await run($, [{ op: 'note', text: 'See [the README](/p/README.md#L3).' }])
+
+  const href = 'https://open.file.invalid/p/README.md#L3'
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const md = await ui.find({ key: 'md-note-text-n1-0' })
+  expect(md?.props.text).toBe(`See [the README](${href}).`)
+  expect(md?.props.pressableLinks).toEqual([href])
+  expect(await ui.find({ key: 'file-note-text-n1-0-0' })).toBeUndefined()
+  await ui.press({ key: 'md-note-text-n1-0', link: { href } })
+  await ui.unmount()
+  expect(ran.some(a => a.at(-1) === '/p/README.md:3' && /codium code/.test(a[2] ?? ''))).toBe(true)
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await term.find({ type: 'Markdown', text: 'See the README.' })).toBeDefined()
+  expect((await term.find({ key: 'file-note-text-n1-0-0' }))?.props.label).toBe('↗ the README:3')
+  await term.unmount()
+})
+
+test('a path to a picture in pane text is drawn as the picture, not a link', async ($, on) => {
+  quiet(on)
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no magick', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  await run($, [{ op: 'note', text: 'Before: ~/shots/before.png and [the after shot](/p/after.webp); code in /p/a.ts' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  // drawn as pictures: here the render fails, and says so in the picture's place
+  expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?~\/shots\/before\.png/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?the after shot/ })).toBeDefined()
+  expect((await ui.find({ key: 'md-note-text-n1-0' }))?.props.pressableLinks).toEqual(['https://open.file.invalid/p/a.ts'])
+  await ui.unmount()
+})
+
+test('a description draws its svg as a picture, and a diagram that cannot render says why', async ($, on) => {
+  quiet(on)
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'mmdc: not found', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  await run($, [{ op: 'add', title: 'Arch', description: 'Now:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n```mermaid\ngraph LR; A-->B\n```' }])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-t1' })
+  expect(await ui.find({ type: 'Markdown', text: 'Now:' })).toBeDefined()
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('drawing')
+  expect(await ui.find({ type: 'Text', text: /^(◌ drawing diagram…|diagram: .+)$/ })).toBeDefined()
+  await ui.unmount()
+})

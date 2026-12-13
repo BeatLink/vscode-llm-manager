@@ -1,0 +1,105 @@
+# How it works
+
+The plugin is a Claude Code hooks module: one TypeScript module that registers hooks on the engine's
+events, a `tasks` tool, and a pane it draws. Everything that does not need the engine lives in `core/`
+as plain functions, so it is tested without a session.
+
+```mermaid
+graph LR
+  Claude -- tasks tool --> R[hooks/register.tsx]
+  You -- presses, answers --> P[Pane]
+  R -- draws --> P
+  R -- pure logic --> C[core/*]
+  R -- pictures, diagrams --> M[hooks/media.ts]
+  R -- saves, restores --> S[(plugin store)]
+  M -- renders, caches --> K[(~/.cache/vscode-llm-manager/media)]
+  R -- messages, prompts --> Claude
+```
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `hooks/register.tsx` | The module: hooks, the `tasks` tool, the pane drawing, the store, git and PR tracking, usage. |
+| `hooks/media.ts` | Renders pictures and diagrams to files and keeps what is ready in memory. |
+| `core/types.ts` | The data: items, notes, ops, the saved pane. |
+| `core/tree.ts` | Applying ops, ids and renumbering, the tree, the outline Claude reads. |
+| `core/rules.ts` | Every text Claude is given: the tool description and schema, the button prompts, Finalize's rules, the subagent brief. |
+| `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
+| `core/git.ts` | Reading git and gh commands into worktree, commit and PR items; PR status. |
+| `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
+| `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
+| `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
+| `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
+| `types/index.d.ts` | The plugin's state contract, checked by `claude plugin validate`. |
+| `tests/conversation.test.tsx` | The test suite, run with `claude plugin test`. |
+
+## State
+
+The pane's state is a set of `$.state` atoms (the tree, open rows, folds, section folds, settings,
+usage readings). Every change is also written to the plugin store under the conversation's session
+id, and the pane is restored from there when a conversation resumes; Claude is then handed the
+restored outline. The store keeps the 200 most recent conversations.
+
+Usage answers are kept separately in the store (`usage-answers`), keyed by window and reset time, so
+every conversation shares one answer per limit.
+
+## Ids
+
+Items sit in one array; siblings are ordered as the array holds them. After every op, `renumber()`
+walks the tree and gives each item the id of its place (`t3.6.5`). Each item also carries a hidden
+`uid` that never changes, which is how the pane keeps open rows and folds on the right items across a
+renumber, and how a rename map is built. The map rewrites `parent` links, a pending delete, and the
+ids mentioned in pane texts, and the tool answer lists the renames. A pane saved before path ids
+(letter ids such as `a1`) gets uids and t ids on load.
+
+## Rendering text
+
+Every description, explanation, note and comment goes through `parts()`:
+
+1. ` ```mermaid ` and ` ```svg ` fences and `![alt](src)` images are split out of the markdown; other
+   code fences stay as code.
+2. In the markdown that is left, `file_refs()` finds file references (absolute and `~/` paths,
+   markdown links to paths). On remote surfaces (VS Code, desktop, mobile) each becomes an inline link
+   to `https://open.file.invalid/<path>`: those surfaces draw only `https:` links as links, and the
+   pane answers the link's press itself, opening the file with `codium -r -g` or `code -r -g` (else
+   `xdg-open`). The terminal reports link presses only in fullscreen, so there each file gets a ↗
+   button under the block instead. A reference to a picture file is drawn as the picture.
+3. Pictures and diagrams are drawn by `hooks/media.ts`:
+   - an image (local file, or an `https` URL fetched with curl) is resized with ImageMagick until it
+     fits an `Svg` as a data URI (an `Svg` source is limited to 128 KiB); an SVG file under the limit
+     is used as is;
+   - a Mermaid diagram is rendered by mermaid-cli (`mmdc` from `PATH`, else
+     `nix shell nixpkgs#mermaid-cli`) without its embedded font, which would push it past the limit;
+   - the terminal, which has no `Svg`, gets a PNG `Image`.
+
+   Each result is cached under `~/.cache/vscode-llm-manager/media` by a hash of its source. While it
+   renders the pane shows "drawing …" and draws itself again when the result is ready.
+
+## Git and pull request tracking
+
+A hook on Claude's Bash tool calls reads each command (`git worktree add/remove`, `git commit`,
+`gh pr create`, `gh pr merge`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
+adds or closes items under the deepest active task. Open PR items are polled every minute with
+`gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
+
+## Deleting a conversation
+
+Delete and `/delete` run `scripts/delete-conversation.py` with the session id. The script:
+
+1. finds the transcript under `~/.claude/projects/*/<id>.jsonl` (a prefix of the id is enough);
+2. finds the editor tab showing it, from the Claude Code extension's state in VS Code's or VSCodium's
+   workspace storage, and asks that editor window to close it over the extension's local MCP
+   connection (the lock files in `~/.claude/ide`);
+3. stops the session's process if it is still running, since it would write the transcript back;
+4. moves the transcript and its sidecar folder to `~/.local/share/claude-chat-manager/trash`, named so
+   claude-chat-manager can restore it, and removes the empty transcript a dying session may write back.
+
+It detaches from the session before stopping it and logs each step to
+`~/.local/state/claude-delete/delete.log`. It reads `/proc`, so it runs on Linux.
+
+## Hosts
+
+`core/` is written against a host profile (`core/capabilities.ts`): the agent's name, its tool names,
+and which features it has (usage bars, auto-compact, PR polling, ...). Claude Code is the profile this
+plugin runs with; the other profile is for running the same core in a second agent host.

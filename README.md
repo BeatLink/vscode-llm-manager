@@ -1,0 +1,189 @@
+# vscode-llm-manager
+
+The Conversation pane for Claude Code: a pane that sits beside your Claude Code conversation and shows what Claude is working on: a live
+task tree, the decisions waiting on you, notes, and how much of your context and usage is left. You
+can steer the work from the pane too: answer decisions, comment on tasks, add tasks, and ask Claude to
+summarize, carry on or wrap up.
+
+![The pane beside a Claude Code conversation in a VS Code editor tab](docs/images/window.png)
+
+## What you get
+
+- **A task tree that keeps itself current.** Claude records every request you make as a task, nests
+  the steps under it as it works, and marks each one active, waiting, done or dropped as things
+  happen. Commit hashes, PR numbers and blockers appear beside the tasks they belong to.
+- **Decisions you answer with one click.** When Claude needs you to choose, the question appears in
+  the Decisions section with its full reasoning, often with a diagram or before/after screenshot, a
+  button per option and a box to answer in your own words. Answered decisions stay listed with what
+  you picked.
+- **Notes** for findings and decisions that aren't tasks, from Claude or from you.
+- **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
+  pictures and Mermaid diagrams. File paths are links that open the file in your editor.
+- **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click
+  Compact, and a question before you run past a limit.
+- **One-click actions:** Sync tasks, Summarize, Proceed, Finalize and Delete.
+- **It survives restarts.** The pane is saved with the conversation and comes back when you resume it.
+
+## Requirements
+
+- Claude Code with plugin hooks modules (tested with 2.1.331). The pane draws in the VS Code and
+  desktop apps and in the terminal.
+- Optional, for extra features:
+  - **ImageMagick** and **curl**, to show pictures.
+  - **mermaid-cli** (`mmdc`) to draw Mermaid diagrams; on Nix it is fetched automatically.
+  - **VS Code** or **VSCodium** on your `PATH` (`code` or `codium`), so file links open in the editor
+    (otherwise they open with your desktop's default app).
+  - **git** and the **GitHub CLI** (`gh`), for worktree, commit and pull request tracking.
+  - **Python 3** on Linux, for Delete and `/delete`.
+
+## Installation
+
+1. Add the marketplace that hosts the plugin:
+
+   ```
+   /plugin marketplace add BeatLink/vscode-llm-manager
+   ```
+
+2. Install the plugin:
+
+   ```
+   /plugin install vscode-llm-manager@vscode-llm-manager
+   ```
+
+3. Restart Claude Code (or run `/reload-plugins`). The Conversation pane opens on its own in every
+   session.
+
+To install from a local copy instead, point the marketplace at the folder that holds
+`.claude-plugin/marketplace.json`: `/plugin marketplace add /path/to/the/folder`.
+
+To update later: `/plugin marketplace update vscode-llm-manager`, then
+`/plugin update vscode-llm-manager@vscode-llm-manager`.
+
+## Using the pane
+
+### Tasks
+
+<img src="docs/images/overview.png" alt="The task tree and an open decision" width="440" align="right">
+
+Each request you make becomes a top-level task, and the steps Claude takes nest under it. Every item
+has an id that reads as its place in the tree: `t1` is the first task, `t3.2` the second step of the
+third, `t3.2.1` a step under that. Refer to items by id in your messages ("skip t3.2"). Ids follow the
+tree, so when an item is moved or deleted the ids after it shift, and Claude is told every change.
+
+| Icon | Meaning |
+|---|---|
+| ● | active, being worked on |
+| ○ | open |
+| ◐ | waiting, on you or on CI |
+| ? | an open decision |
+| ✓ | done |
+| ✕ | dropped |
+
+A parent shows the busiest status of what is under it. Open titles are blue, titles waiting on a
+decision yellow, and finished ones dimmed.
+
+On each row:
+
+- Click the **id** to insert a reference to it into your prompt.
+- Click the **title** to open its description, note and comments, and a box to comment on it.
+- **▾ / ▸** folds or unfolds what is under it.
+- **▶** marks a task active and asks Claude to start on it now; **✓** and **✕** close it and tell
+  Claude.
+
+Under the tree, **New task** adds a top-level task and tells Claude. The tree's header has:
+
+- **Auto-compact** (on by default): compacts the conversation after a turn that closes a task at the
+  level you pick, so long sessions stay lean while the pane keeps the whole tree.
+- **Auto-close** (on by default): folds a branch away once everything in it is done.
+- **Collapse all / Expand all**, **Expand open** (open only the branches with work left) and
+  **Hide done / Show done**.
+
+Click a title and its details open in a bordered box under the row: its description (here with
+before/after screenshots), its note, its comments, and a box to comment on it.
+
+<img src="docs/images/task-expanded.png" alt="An expanded task with before and after screenshots" width="440">
+
+When Claude asks to delete tasks, they turn red and a card asks you to confirm; nothing is removed
+until you press Delete there.
+
+### Decisions
+
+Every decision Claude puts to you is listed in the **Decisions** section, open ones first. An open
+decision shows Claude's full explanation (what it found, what each option means, what it recommends),
+a button per option, and a box to answer in your own words. Your answer goes straight to Claude.
+
+Answered decisions stay in the list with ✓ and what you chose (or ✕ if dropped). Click one's title to
+see its options again, with your pick marked, and the reasoning behind it.
+
+<img src="docs/images/decision-settled.png" alt="A settled decision with its options, the pick marked" width="440">
+
+### Notes
+
+Notes hold what isn't a task: a • finding or a ◆ recorded decision. Claude adds them as it works; add
+your own from the box under the list, and remove any with ✕.
+
+<img src="docs/images/notes.png" alt="Notes: a finding with a file link, and a recorded decision" width="440">
+
+### Pictures, diagrams and links
+
+Text in the pane is formatted like Claude's replies. On top of that:
+
+- `![caption](path or https URL)`, or a plain path to a picture file, shows the picture.
+- A ` ```mermaid ` block is drawn as a diagram.
+- A file path, or a link to one (`[the README](docs/README.md#L12)`), opens the file in your editor
+  at that line.
+
+Claude is asked to show each decision visually where a picture says it faster: before/after
+screenshots of a UI change, a diagram of the architecture now and as proposed, a table comparing the
+options.
+
+### Usage
+
+<img src="docs/images/usage.png" alt="The context bar with Compact beside it" width="440">
+
+The Usage section shows:
+
+- **Context**: how full the conversation's context window is, with a **Compact** button to compact it
+  now.
+- **Session** and **Weekly**: your plan's usage limits and when they reset, each with its own **Ask
+  at** threshold (80% by default).
+
+When a limit passes its threshold, a decision asks how to go on: reduce token use, halt and resume
+automatically at the reset, or stop and wait for you. Your answer is remembered for that window, so
+other conversations don't ask again.
+
+### The buttons along the top
+
+| Button | What it does |
+|---|---|
+| Sync tasks | Asks Claude to bring the tree up to date with the conversation. |
+| Summarize | Claude prints what the session was about, what was done, what is open, and a one-line recommendation of what to do next. |
+| Proceed | Claude carries out the next step it last recommended. |
+| Finalize | Claude wraps the conversation up: asks the open questions in one batch, commits and lands the finished work, closes every item, and tells you when you can delete the session. |
+| Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session and moves its transcript to the trash (`~/.local/share/claude-chat-manager/trash`). |
+
+The same delete is a command: `/delete` deletes the current conversation, `/delete <session id or
+prefix>` another one. A log of each delete is kept in `~/.local/state/claude-delete/delete.log`.
+
+### Session
+
+The Session section shows the conversation's session id (and, when one is running, its peer
+messaging name and address), each with a Copy button.
+
+## Data and privacy
+
+The pane is saved in Claude Code's plugin store on your machine, keyed by the conversation, and the
+200 most recent conversations are kept. Rendered pictures and diagrams are cached in
+`~/.cache/vscode-llm-manager/media`. Nothing is sent anywhere except requests for the pictures you
+link by `https` URL, which are downloaded to be shown.
+
+## More
+
+- [How it works](docs/architecture.md): the modules, the store, ids, rendering.
+- [Tool and message reference](docs/reference.md): the `tasks` tool Claude uses, and what the pane
+  tells Claude.
+- [Development](docs/development.md): running the tests, installing a local copy, releasing.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
