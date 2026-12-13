@@ -34,12 +34,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ key: 'phase' })).toBeUndefined()
     expect(await ui.find({ key: 'mode' })).toBeUndefined()
-    if (surface === 'terminal') {
-      for (const key of ['sync-tasks', 'summarize', 'proceed', 'finalize', 'delete']) expect(await ui.find({ key })).toBeDefined()
-    } else {
-      // the bar is a line of links there: no button chrome
-      expect((await ui.find({ key: 'bar' }))?.props.text).toMatch(/Sync tasks.*Summarize.*Proceed.*Finalize.*Delete/)
-    }
+    for (const key of ['sync-tasks', 'summarize', 'proceed', 'finalize', 'delete']) expect(await ui.find({ key })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -123,7 +118,6 @@ test('tree lines are drawn as one picture per row, joined row to row; the termin
   expect(mid).toMatch(/M4\.5 0V22/)
   expect(leaf).toMatch(/M4\.5 0V22.*M28\.5 0V11/)
   expect(last).toMatch(/M4\.5 0V11/)
-  expect((await ui.find({ key: 'bar' }))?.props.text).toMatch(/Sync tasks/)
   await ui.unmount()
 })
 
@@ -526,7 +520,7 @@ test('the Finalize button gives Claude the close-out rules and asks it to finali
   on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/finalize' } })
+  await ui.press({ key: 'finalize' })
   await ui.unmount()
 
   expect(JSON.stringify(rows.appended())).toMatch(/The person pressed Finalize/)
@@ -540,7 +534,7 @@ test('the Summarize button asks Claude for the session, what was done, what is o
   on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/summarize' } })
+  await ui.press({ key: 'summarize' })
   await ui.unmount()
 
   expect(sent).toHaveLength(1)
@@ -554,7 +548,7 @@ test('the Proceed button asks Claude to carry out the next step it recommended',
   on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/proceed' } })
+  await ui.press({ key: 'proceed' })
   await ui.unmount()
 
   expect(sent).toHaveLength(1)
@@ -567,7 +561,7 @@ test('the Sync tasks button asks Claude to update the task tree', async ($, on) 
   on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/sync' } })
+  await ui.press({ key: 'sync-tasks' })
   await ui.unmount()
 
   expect(sent).toHaveLength(1)
@@ -1094,11 +1088,11 @@ test('Delete asks first, then runs the bundled delete script on this conversatio
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/delete' } })
+  await ui.press({ key: 'delete' })
   expect(ran.filter(a => /delete-conversation/.test(a[1] ?? ''))).toEqual([])
   await ui.press({ key: 'delete-no' })
   expect(await ui.find({ key: 'delete-yes' })).toBeUndefined()
-  await ui.press({ key: 'bar', link: { href: 'https://act.invalid/bar/delete' } })
+  await ui.press({ key: 'delete' })
   await ui.press({ key: 'delete-yes' })
   await ui.unmount()
 

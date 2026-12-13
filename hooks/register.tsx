@@ -1250,30 +1250,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
-        {linky ? (
-          <Box flexDirection="row" columnGap={2} flexWrap="wrap" alignItems="center">
-            {acts(
-              'bar',
-              [
-                { label: 'Sync tasks', act: 'bar/sync', run: () => sync_tasks($) },
-                { label: 'Summarize', act: 'bar/summarize', run: () => summarize($) },
-                { label: 'Proceed', act: 'bar/proceed', run: () => proceed($) },
-                { label: '**Finalize**', act: 'bar/finalize', run: () => finalize($) },
-                ...(CAPS.deleteConversation ? [{ label: 'Delete', act: 'bar/delete', run: () => update($, askDelete, () => true) }] : []),
-              ],
-              false,
-              ' · ',
-            )}
-            {CAPS.deleteConversation && (await read($, askDelete)) && (
-              <Box flexDirection="row" gap={1} alignItems="center">
-                <Text color="error">Delete this conversation?</Text>
-                <Button key="delete-yes" variant="secondary" label="Delete" onPress={() => delete_conversation($)} />
-                <Button key="delete-no" plain dimColor label="Cancel" onPress={() => update($, askDelete, () => false)} />
-              </Box>
-            )}
-          </Box>
-        ) : (
-        <Box flexDirection="row" gap={2} flexWrap="wrap">
+        <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
           <Button key="sync-tasks" variant="secondary" label="Sync tasks" onPress={() => sync_tasks($)} />
           <Button key="summarize" variant="secondary" label="Summarize" onPress={() => summarize($)} />
           <Button key="proceed" variant="secondary" label="Proceed" onPress={() => proceed($)} />
@@ -1289,7 +1266,6 @@ export const register: Register = on => {
               <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
             ))}
         </Box>
-        )}
         {staged.length > 0 && (
           <Box key="card-delete" flexDirection="column" gap={1} borderStyle="round" borderColor="error" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
             <Text bold color="error">
@@ -1310,7 +1286,7 @@ export const register: Register = on => {
         )}
         <Box key="card-tasks" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
-            <Box flexDirection="row" gap={2} flexWrap="wrap">
+            <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
               <Text color="claude">● {count(tree, 'active')} active</Text>
               <Text color="warning">◐ {count(tree, 'waiting')} waiting</Text>
               <Text>○ {count(tree, 'open')} open</Text>
