@@ -34,11 +34,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ key: 'phase' })).toBeUndefined()
     expect(await ui.find({ key: 'mode' })).toBeUndefined()
-    expect(await ui.find({ key: 'sync-tasks' })).toBeDefined()
-    expect(await ui.find({ key: 'summarize' })).toBeDefined()
-    expect(await ui.find({ key: 'proceed' })).toBeDefined()
-    expect(await ui.find({ key: 'finalize' })).toBeDefined()
-    expect(await ui.find({ key: 'delete' })).toBeDefined()
+    for (const key of ['sync-tasks', 'summarize', 'proceed', 'finalize', 'delete']) expect(await ui.find({ key })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -73,7 +69,7 @@ test('ids follow position: a move renumbers, the renames are listed, and texts t
   await run($, [{ op: 'note', text: 'See t3.1 and t3; t2 stays' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-t3.1' })
+  await ui.press({ key: 'details-t3.1', link: { href: 'https://act.invalid/details/t3.1' } })
   await ui.unmount()
 
   const moved = await run($, [{ op: 'update', id: 't3', parent: 't1', position: 1 }])
@@ -106,6 +102,23 @@ test('a confirmed delete renumbers the siblings after it', async ($, on) => {
   await ui.unmount()
 
   expect(await run($, [])).toContain('t1 [open] One\nt2 [open] Three\n  t2.1 [open] Child')
+})
+
+test('tree lines are drawn as one picture per row, joined row to row; the terminal keeps box characters', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 't1', title: 'Mid' },
+    { op: 'add', parent: 't1.1', title: 'Leaf' },
+    { op: 'add', parent: 't1', title: 'Last' },
+  ])
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  // the top-level row has none; then Mid (a tee), Leaf (Mid's line, then an elbow under Mid's chevron), Last
+  const [mid, leaf, last] = (await ui.findAll({ type: 'Svg' })).map((x: any) => String(x.props.source))
+  expect(mid).toMatch(/M4\.5 0V22/)
+  expect(leaf).toMatch(/M4\.5 0V22.*M28\.5 0V11/)
+  expect(last).toMatch(/M4\.5 0V11/)
+  await ui.unmount()
 })
 
 test('a parent shows its busiest child and the summary counts it once', async ($, on) => {
@@ -180,7 +193,7 @@ test("a decision's explanation shows in full, as one markdown block", async ($, 
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
-  await ui.press({ key: 'details-t1.1' })
+  await ui.press({ key: 'details-t1.1', link: { href: 'https://act.invalid/details/t1.1' } })
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
   await ui.unmount()
 })
@@ -192,7 +205,7 @@ test("a task's run button marks it active and asks Claude to start on it", async
   await run($, [{ op: 'add', title: 'Pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'run-t1' })
+  await ui.press({ key: 'acts-t1', link: { href: 'https://act.invalid/run/t1' } })
   await ui.unmount()
 
   expect(sent).toEqual(['t1 (Pane): start working on this task now.'])
@@ -207,9 +220,9 @@ test('an id inserts its reference into the prompt and a row expands', async ($, 
   await run($, [{ op: 'add', title: 'Pane', description: 'The always-open pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'ref-t1' })
+  await ui.press({ key: 'ref-t1', link: { href: 'https://act.invalid/ref/t1' } })
   expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeUndefined()
-  await ui.press({ key: 'details-t1' })
+  await ui.press({ key: 'details-t1', link: { href: 'https://act.invalid/details/t1' } })
   expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeDefined()
   await ui.unmount()
 
@@ -224,7 +237,7 @@ test('an expanded decision draws in the tree and the decision list together', as
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-t1.1' })
+  await ui.press({ key: 'details-t1.1', link: { href: 'https://act.invalid/details/t1.1' } })
   expect(await ui.find({ key: 'pick-tree-t1.1-0' })).toBeDefined()
   expect(await ui.find({ key: 'pick-list-t1.1-0' })).toBeDefined()
   await ui.unmount()
@@ -600,7 +613,7 @@ test('a subtree folds under its row, which stays, and Collapse all folds every t
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'fold-t1.1' })
+  await ui.press({ key: 'fold-t1.1', link: { href: 'https://act.invalid/fold/t1.1' } })
   expect(await ui.find({ key: 'ref-t1.1' })).toBeDefined()
   expect(await ui.find({ key: 'ref-t1.1.1' })).toBeUndefined()
   expect(await ui.find({ key: 'fold-t1.1.1' })).toBeUndefined()
@@ -689,7 +702,7 @@ test('comments on a task show under it when expanded, the person first and Claud
   await run($, [{ op: 'add', title: 'Pane', description: 'The pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-t1' })
+  await ui.press({ key: 'details-t1', link: { href: 'https://act.invalid/details/t1' } })
   await ui.input({ key: 'input-tree-t1', text: 'Make it blue' })
   await run($, [{ op: 'update', id: 't1', comment: 'Blue it is' }])
 
@@ -764,7 +777,8 @@ test('open titles are blue, ones waiting on a decision yellow, closed ones uncol
     { op: 'add', title: 'Shut', status: 'done' },
   ])
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  // the terminal keeps coloured title buttons; elsewhere titles are links
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: 'Open' }))?.props.color).toBe('suggestion')
   expect((await ui.find({ type: 'Text', text: 'Asks' }))?.props.color).toBe('warning')
   expect((await ui.find({ type: 'Text', text: 'Which?' }))?.props.color).toBe('warning')
@@ -781,8 +795,8 @@ test('the new-task field adds a top-level task, prompts Claude, and the title op
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.input({ key: 'new-task', text: 'Write the docs' })
   expect(await ui.find({ key: 'ref-t2' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: 'Write the docs' }))?.props.color).toBe('suggestion')
-  await ui.press({ key: 'details-t1' })
+  expect((await ui.find({ key: 'details-t2' }))?.props.text).toMatch(/\*\*\[Write the docs\]/)
+  await ui.press({ key: 'details-t1', link: { href: 'https://act.invalid/details/t1' } })
   expect(await ui.find({ type: 'Markdown', text: 'Has a body' })).toBeDefined()
   await ui.unmount()
 
@@ -819,7 +833,7 @@ test('auto-close leaves a parent its own status when its children close, and fol
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ key: 'ref-t1.1' })).toBeUndefined()
-  await ui.press({ key: 'fold-t1' })
+  await ui.press({ key: 'fold-t1', link: { href: 'https://act.invalid/fold/t1' } })
   expect(await ui.find({ key: 'ref-t1.1' })).toBeDefined()
   await ui.unmount()
 })
@@ -1242,7 +1256,7 @@ test('a description draws its svg as a picture, and a diagram that cannot render
   await run($, [{ op: 'add', title: 'Arch', description: 'Now:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n```mermaid\ngraph LR; A-->B\n```' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-t1' })
+  await ui.press({ key: 'details-t1', link: { href: 'https://act.invalid/details/t1' } })
   expect(await ui.find({ type: 'Markdown', text: 'Now:' })).toBeDefined()
   expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('drawing')
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing diagram…|diagram: .+)$/ })).toBeDefined()
