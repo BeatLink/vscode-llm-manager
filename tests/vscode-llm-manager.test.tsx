@@ -271,7 +271,7 @@ test('the pane is saved to the store and restored into an empty pane', async ($,
   await ui.unmount()
 })
 
-test('the store the plugin kept as conversation is carried over once, and its pane restored', async ($, on) => {
+test('the newest earlier store with panes (conversation or another install) is carried over once, and its pane restored', async ($, on) => {
   quiet(on, 'old1')
   on('command.register', () => ({ value: undefined }))
   on('tool.register', () => ({ value: undefined }))
@@ -284,8 +284,16 @@ test('the store the plugin kept as conversation is carried over once, and its pa
       showDone: true,
     },
   }
-  on('fs.list', () => ({ value: [{ name: 'conversation_local-abc.json', isDirectory: false }, { name: 'other_local-x.json', isDirectory: false }] }) as never)
-  on('fs.read', (_: unknown, e: { path: string }) => ({ value: /conversation_local-abc\.json$/.test(e.path) ? JSON.stringify(old) : '{}' }) as never)
+  on('fs.list', () => ({
+    value: [
+      { name: 'conversation_local-abc.json', kind: 'file', mtimeMs: 1 },
+      { name: 'vscode-llm-manager_local-def.json', kind: 'file', mtimeMs: 3 },
+      { name: 'vscode-llm-manager_inline-ghi.json', kind: 'file', mtimeMs: 5 },
+      { name: 'other_local-x.json', kind: 'file', mtimeMs: 9 },
+    ],
+  }) as never)
+  // the newest with panes saved wins: the inline store has none, the local one is newer than conversation's
+  on('fs.read', (_: unknown, e: { path: string }) => ({ value: /vscode-llm-manager_local-def\.json$/.test(e.path) ? JSON.stringify(old) : /conversation_local/.test(e.path) ? JSON.stringify({ saved: [] }) : '{}' }) as never)
   mock.store(on)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)

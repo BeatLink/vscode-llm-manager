@@ -151,27 +151,31 @@ async function restore_once($: EngineInterface): Promise<boolean> {
   return pending
 }
 
-// The plugin was called conversation before 0.34: its store (saved panes, usage answers) is a file
-// of its own, ~/.claude/plugins/store/conversation_<marketplace>-<hash>.json. Copied in once, the first
-// time this plugin's store has nothing saved
-const OLD_STORE = /^conversation_.*\.json$/
+// Saved panes and usage answers live in the plugin store, a file per plugin and marketplace:
+// ~/.claude/plugins/store/<plugin>_<marketplace>-<hash>.json. A new install (the plugin renamed from
+// conversation in 0.34, or installed from another marketplace) starts with an empty one, so the first
+// time this store has nothing saved, the most recently written earlier store is copied in, once
+const EARLIER_STORE = /^(conversation|vscode-llm-manager)_.*\.json$/
 
 async function import_old_store($: EngineInterface): Promise<void> {
   if ((await $.store.get('saved')) !== undefined || (await $.store.get('imported-conversation')) !== undefined) return
-  await $.store.set('imported-conversation', true)
   const home = await home_of($)
   if (home === '') return
   const dir = `${home}/.claude/plugins/store`
-  const files = await $.fs.list(dir).catch(() => [])
+  const files = (await $.fs.list(dir).catch(() => []))
+    .filter(f => EARLIER_STORE.test(f.name))
+    .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0))
   for (const f of files) {
-    if (!OLD_STORE.test(f.name)) continue
     try {
       const old = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) as Record<string, unknown>
+      if (old.saved === undefined) continue
       for (const [key, value] of Object.entries(old)) await $.store.set(key, value)
+      break
     } catch {
-      // unreadable: start fresh
+      // unreadable: try the next
     }
   }
+  await $.store.set('imported-conversation', true)
 }
 
 async function restore($: EngineInterface): Promise<boolean> {
