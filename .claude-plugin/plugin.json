@@ -1,6 +1,6 @@
 {
   "name": "vscode-llm-manager",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "description": "A pane beside your Claude Code conversation: a live task tree, decisions you answer with one click, notes, rich text with pictures and diagrams, and usage bars",
   "license": "GPL-3.0-or-later",
   "types": "./types/index.d.ts",
