@@ -1032,7 +1032,8 @@ export const register: Register = on => {
     const rows = (nodes: Node[], lasts: boolean[]): RenderChildren[] => {
       const shown = all ? nodes : nodes.filter(n => !is_finished(n))
       const hidden = nodes.length - shown.length
-      const lead = lasts.map(l => (l ? ' ' : ' │'))
+      // top-level items are not joined by a line, so a child's ├ or └ sits right under its top-level chevron
+      const lead = lasts.slice(1).map(l => (l ? ' ' : ' │'))
 
       return shown.flatMap((n, i) => {
         const isLast = i === shown.length - 1 && hidden === 0
