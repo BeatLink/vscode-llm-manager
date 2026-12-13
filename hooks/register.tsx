@@ -1028,6 +1028,52 @@ export const register: Register = on => {
       </Box>
     )
     const cols = e.viewport?.columns ?? 60
+    // Drawn tree lines for surfaces with Svg: one column per level, exactly as wide as the chevron's
+    // slot (STEP cells, 8 px each in the editor), the line through the chevron's centre and as tall as
+    // the row, so lines join without gaps from row to row
+    const COL = 24
+    const ROW = 22
+    const MID = 4.5
+    const INK = '#94a3b8'
+    const lines = (key: string, ancestors: boolean[], connector: 'tee' | 'elbow' | undefined, leaf: boolean) => {
+      if (Svg === undefined) return undefined
+      const cols_n = ancestors.length + (connector === undefined ? 0 : 1) + (leaf && connector !== undefined ? 1 : 0)
+      if (cols_n === 0) return undefined
+      const half = ROW / 2
+      const d: string[] = []
+      ancestors.forEach((last, i) => {
+        if (!last) d.push(`M${i * COL + MID} 0V${ROW}`)
+      })
+      if (connector !== undefined) {
+        const x = ancestors.length * COL + MID
+        d.push(`M${x} 0V${connector === 'tee' ? ROW : half}`, `M${x} ${half}H${(ancestors.length + 1) * COL - 2}`)
+        if (leaf) d.push(`M${(ancestors.length + 1) * COL - 2} ${half}H${(ancestors.length + 2) * COL - 8}`)
+      }
+      const w = cols_n * COL
+      return (
+        <Svg
+          key={key}
+          source={`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${ROW}" viewBox="0 0 ${w} ${ROW}"><path d="${d.join('')}" stroke="${INK}" stroke-width="1" fill="none" shape-rendering="crispEdges"/></svg>`}
+          alt=" "
+          width={w}
+          height={ROW}
+        />
+      )
+    }
+    // Link-style controls: where the surface hands the plugin a link's press (every surface but the
+    // terminal), small actions are drawn as links, which carry no button chrome or padding
+    const linky = e.surface !== 'terminal'
+    const ACT = 'https://act.invalid'
+    const md_escape = (t: string) => t.replace(/([\\`*_{}\[\]()#+!|~<>])/g, '\\$1')
+    const acts = (key: string, items: { label: string; act: string; run: () => unknown }[], dim = true, sep = ' ') => (
+      <Markdown
+        key={key}
+        text={items.map(i => `[${i.label}](${ACT}/${i.act})`).join(sep)}
+        dimColor={dim}
+        pressableLinks={items.map(i => `${ACT}/${i.act}`)}
+        onLinkPress={link => items.find(i => `${ACT}/${i.act}` === link.href)?.run()}
+      />
+    )
 
     const rows = (nodes: Node[], lasts: boolean[]): RenderChildren[] => {
       const shown = all ? nodes : nodes.filter(n => !is_finished(n))
@@ -1043,47 +1089,94 @@ export const register: Register = on => {
         const body = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' ' : ' │'])]
         const controls = n.kind === 'task' && !is_closed(n.status)
         // the title gets what the row leaves it, so it never runs under the controls
-        const room = Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 3 - (controls ? 12 : 0) - 4)
+        const room = linky
+          ? Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 2 - (controls ? 7 : 0) - 2)
+          : Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 3 - (controls ? 12 : 0) - 4)
         const label = short(n.title, Math.min(TITLE_MAX, room))
 
         return [
           <Box key={`row-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
-            {rail(`guide-${n.id}`, guide)}
-            <Box key={`slot-${n.id}`} width={STEP} flexShrink={0}>
+            {(() => {
+              const leaf = n.children.length === 0
+              const drawn = linky
+                ? lines(`lines-${n.id}`, lasts.slice(1), lasts.length === 0 ? undefined : isLast ? 'elbow' : 'tee', leaf)
+                : undefined
+              if (drawn === undefined) return rail(`guide-${n.id}`, guide)
+              // a leaf's line runs on through its slot, so the slot box below is left out
+              return leaf && lasts.length > 0 ? drawn : drawn
+            })()}
+            <Box key={`slot-${n.id}`} width={linky && Svg !== undefined && n.children.length === 0 && lasts.length > 0 ? 0 : STEP} flexShrink={0}>
               {n.children.length > 0 && (
-                <Button key={`fold-${n.id}`} plain dimColor label={shut.has(n.id) ? '▸' : '▾'} onPress={() => fold(n.id)} />
+                linky ? (
+                  acts(`fold-${n.id}`, [{ label: shut.has(n.id) ? '▸' : '▾', act: `fold/${n.id}`, run: () => fold(n.id) }])
+                ) : (
+                  <Button key={`fold-${n.id}`} plain dimColor label={shut.has(n.id) ? '▸' : '▾'} onPress={() => fold(n.id)} />
+                )
               )}
             </Box>
             <Box width={3} flexShrink={0} justifyContent="center">
               <Text color={COLOR[n.status]}>{isDecision ? DECISION_ICON : ICON[n.status]}</Text>
             </Box>
-            <Button
-              key={`ref-${n.id}`}
-              plain
-              dimColor
-              label={n.id}
-              onPress={() => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' })}
-            />
-            <Text> </Text>
-            <Box flexShrink={1} minWidth={0} overflow="hidden">
-              <Button key={`details-${n.id}`} plain dimColor={is_closed(n.status)} label={label} onPress={() => toggle(n.id)}>
-                <Text
-                  bold={lasts.length === 0}
-                  color={title_color(n)}
+            {linky ? (
+              <Box flexDirection="row" flexWrap="nowrap" flexShrink={1} minWidth={0} columnGap={1}>
+                <Box flexShrink={0}>
+                  {acts(`ref-${n.id}`, [
+                    { label: n.id, act: `ref/${n.id}`, run: () => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' }) },
+                  ])}
+                </Box>
+                <Box flexShrink={1} minWidth={0} overflow="hidden">
+                <Markdown
+                  key={`details-${n.id}`}
+                  text={(() => {
+                    const link = `[${md_escape(label)}](${ACT}/details/${n.id})`
+                    const styled = n.status === 'dropped' ? `~~${link}~~` : lasts.length === 0 ? `**${link}**` : link
+                    return styled
+                  })()}
                   dimColor={is_closed(n.status)}
-                  strikethrough={n.status === 'dropped'}
-                  wrap="truncate-end"
-                >
-                  {label}
-                </Text>
-              </Button>
-            </Box>
+                  pressableLinks={[`${ACT}/details/${n.id}`]}
+                  onLinkPress={() => toggle(n.id)}
+                />
+                </Box>
+              </Box>
+            ) : (
+              <>
+            <Button
+                key={`ref-${n.id}`}
+                plain
+                dimColor
+                label={n.id}
+                onPress={() => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' })}
+              />
+              <Text> </Text>
+              <Box flexShrink={1} minWidth={0} overflow="hidden">
+                <Button key={`details-${n.id}`} plain dimColor={is_closed(n.status)} label={label} onPress={() => toggle(n.id)}>
+                  <Text
+                    bold={lasts.length === 0}
+                    color={title_color(n)}
+                    dimColor={is_closed(n.status)}
+                    strikethrough={n.status === 'dropped'}
+                    wrap="truncate-end"
+                  >
+                    {label}
+                  </Text>
+                </Button>
+              </Box>
+                </>
+            )}
             {shut.has(n.id) && <Text dimColor>{`  +${descendants(n)}`}</Text>}
             {controls && (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1} marginLeft={2}>
-                <Button key={`run-${n.id}`} plain dimColor label="▶" onPress={() => run_task($, n)} />
-                <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n.id, 'done')} />
-                <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n.id, 'dropped')} />
+                {linky
+                  ? acts(`acts-${n.id}`, [
+                      { label: '▶', act: `run/${n.id}`, run: () => run_task($, n) },
+                      { label: '✓', act: `done/${n.id}`, run: () => mark($, n.id, 'done') },
+                      { label: '✕', act: `drop/${n.id}`, run: () => mark($, n.id, 'dropped') },
+                    ])
+                  : [
+                      <Button key={`run-${n.id}`} plain dimColor label="▶" onPress={() => run_task($, n)} />,
+                      <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n.id, 'done')} />,
+                      <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n.id, 'dropped')} />,
+                    ]}
               </Box>
             )}
           </Box>,
@@ -1157,6 +1250,29 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
+        {linky ? (
+          <Box flexDirection="row" columnGap={2} flexWrap="wrap" alignItems="center">
+            {acts(
+              'bar',
+              [
+                { label: 'Sync tasks', act: 'bar/sync', run: () => sync_tasks($) },
+                { label: 'Summarize', act: 'bar/summarize', run: () => summarize($) },
+                { label: 'Proceed', act: 'bar/proceed', run: () => proceed($) },
+                { label: '**Finalize**', act: 'bar/finalize', run: () => finalize($) },
+                ...(CAPS.deleteConversation ? [{ label: 'Delete', act: 'bar/delete', run: () => update($, askDelete, () => true) }] : []),
+              ],
+              false,
+              ' · ',
+            )}
+            {CAPS.deleteConversation && (await read($, askDelete)) && (
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <Text color="error">Delete this conversation?</Text>
+                <Button key="delete-yes" variant="secondary" label="Delete" onPress={() => delete_conversation($)} />
+                <Button key="delete-no" plain dimColor label="Cancel" onPress={() => update($, askDelete, () => false)} />
+              </Box>
+            )}
+          </Box>
+        ) : (
         <Box flexDirection="row" gap={2} flexWrap="wrap">
           <Button key="sync-tasks" variant="secondary" label="Sync tasks" onPress={() => sync_tasks($)} />
           <Button key="summarize" variant="secondary" label="Summarize" onPress={() => summarize($)} />
@@ -1173,6 +1289,7 @@ export const register: Register = on => {
               <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
             ))}
         </Box>
+        )}
         {staged.length > 0 && (
           <Box key="card-delete" flexDirection="column" gap={1} borderStyle="round" borderColor="error" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
             <Text bold color="error">
