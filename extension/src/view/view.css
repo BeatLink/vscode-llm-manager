@@ -778,18 +778,19 @@ ul.notes .chip-group > .act {
   --chip-edge: #e5c100;
   --chip-icon: #a16207;
 }
-/* finished: grey, the check still green */
+/* finished: Halon's raised white surface with a slate edge (X-Themes halon tokens:
+   --surface-default, --border-control, --text-body / --text-tertiary, --status-success) */
 .chip-group.t-closed {
-  --chip-fill: #f3f4f6;
-  --chip-edge: #a1a1aa;
-  --chip-icon: #16a34a;
-  color: #374151;
+  --chip-fill: #ffffff;
+  --chip-edge: #8792a3;
+  --chip-icon: #047857;
+  color: #1a1a2e;
 }
 .chip-group.t-dropped {
-  --chip-fill: #f3f4f6;
-  --chip-edge: #a1a1aa;
-  --chip-icon: #6b7280;
-  color: #6b7280;
+  --chip-fill: #ffffff;
+  --chip-edge: #8792a3;
+  --chip-icon: #64748b;
+  color: #64748b;
 }
 /* Claude asks to delete it */
 .chip-group.t-staged {
@@ -798,8 +799,8 @@ ul.notes .chip-group > .act {
   --chip-icon: #dc2626;
 }
 .chip-group.t-note {
-  --chip-fill: #f3f4f6;
-  --chip-edge: #a1a1aa;
+  --chip-fill: #ffffff;
+  --chip-edge: #8792a3;
 }
 .chip-group.t-note-decision {
   --chip-fill: #ede9fe;
