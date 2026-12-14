@@ -59,6 +59,28 @@ To install from a local copy instead, point the marketplace at the folder that h
 To update later: `/plugin marketplace update vscode-llm-manager`, then
 `/plugin update vscode-llm-manager@vscode-llm-manager`.
 
+### The VS Code view (optional)
+
+In VS Code or VSCodium, a companion extension shows the pane as a view in the right-hand sidebar,
+drawn with your editor's own look: the **LLM Manager** tab beside Claude Code's chat. It follows the
+conversation tab in front of you, and everything in it works as in the pane: answer decisions,
+comment, add tasks and notes, Sync tasks, Summarize, Proceed, Finalize, Compact. While the view shows
+a conversation, the pane in that conversation steps aside to one line.
+
+<img src="docs/images/vscode-view-close.png" alt="The LLM Manager view in VS Code's right-hand sidebar" width="330">
+
+Getting it:
+
+- **From the pane:** in VS Code, the pane offers to install the extension (*Install* or *No thanks*).
+- **By hand:** download `vscode-llm-manager-<version>.vsix` from the
+  [releases](https://github.com/BeatLink/vscode-llm-manager/releases) and run
+  `codium --install-extension vscode-llm-manager-<version>.vsix` (or `code …`), or use *Extensions:
+  Install from VSIX…* in the editor.
+
+The extension in turn offers to install the plugin when it's missing, and both say when their
+versions don't match. It needs Linux or macOS. See [the companion design](docs/companion.md) for how
+the two talk.
+
 ## Using the pane
 
 ### Tasks
@@ -182,6 +204,8 @@ link by `https` URL, which are downloaded to be shown.
 - [How it works](docs/architecture.md): the modules, the store, ids, rendering.
 - [Tool and message reference](docs/reference.md): the `tasks` tool Claude uses, and what the pane
   tells Claude.
+- [The VS Code companion](docs/companion.md): the view, the bridge between it and the plugin, which
+  conversation it shows.
 - [Development](docs/development.md): running the tests, installing a local copy, releasing.
 
 ## License

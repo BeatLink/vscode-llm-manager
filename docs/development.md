@@ -68,8 +68,19 @@ variables start over.
 
 ## Releasing
 
-1. Bump the version in `plugin/.claude-plugin/plugin.json`.
-2. Run the checks above.
-3. Tag the release: `claude plugin tag plugin` creates a `vscode-llm-manager--v<version>` tag after checking the
-   manifest and the marketplace entry agree.
-4. Push the commit and the tag; users get it with `/plugin update vscode-llm-manager@<marketplace>`.
+The plugin and the extension share one version: `plugin/.claude-plugin/plugin.json` and
+`extension/package.json` always say the same (a test checks it).
+
+1. Bump both versions.
+2. Run the checks above, for both halves.
+3. Package the extension: `cd extension && npm run package` writes
+   `vscode-llm-manager-<version>.vsix` at the repo root.
+4. Push the commit, then publish the release with the package, named as the plugin's install offer
+   expects:
+
+   ```sh
+   gh release create v<version> vscode-llm-manager-<version>.vsix --title "vscode-llm-manager <version>" --notes "…"
+   ```
+
+5. Users get the plugin with `/plugin update vscode-llm-manager@vscode-llm-manager`; the extension
+   from the release (and its marketplace, once published there).

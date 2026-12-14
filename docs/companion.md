@@ -199,4 +199,5 @@ terminal and the desktop app keep the whole pane.
 5. Markdown, mermaid, pictures and file links in the page. Done: markdown, mermaid and links in
    0.39.0, pictures in 0.41.0.
 6. The install offers both ways, the version check, the plugin pane stepping aside. Done in 0.42.0.
-7. Packaging: the `.vsix` on GitHub releases and Open VSX; README and screenshots.
+7. Packaging: the `.vsix` on GitHub releases and Open VSX; README and screenshots. The `.vsix` on
+   GitHub releases from 0.42.1; Open VSX waits on a publisher account.
