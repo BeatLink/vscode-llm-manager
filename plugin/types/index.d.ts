@@ -50,6 +50,7 @@ declare module 'claude-code' {
       expanded: string[]
       folded: string[]
       showDone: boolean
+      hiddenStatuses: string[]
       autoClose: boolean
       noteKind: NoteKind
       usage: UsageWindow[]

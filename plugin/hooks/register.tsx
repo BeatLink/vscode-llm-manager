@@ -78,6 +78,7 @@ const HALON = { frame: '#f1f5f9', card: '#ffffff', border: '#e2e8f0' } as const
 
 const askDelete = atom({ plugin: 'vscode-llm-manager', key: 'askDelete' } as const, false)
 const showDone = atom({ plugin: 'vscode-llm-manager', key: 'showDone' } as const, true)
+const hiddenStatuses = atom({ plugin: 'vscode-llm-manager', key: 'hiddenStatuses' } as const, [] as string[])
 const shutSections = atom({ plugin: 'vscode-llm-manager', key: 'shutSections' } as const, [] as string[])
 const autoClose = atom({ plugin: 'vscode-llm-manager', key: 'autoClose' } as const, true)
 const autoCompact = atom({ plugin: 'vscode-llm-manager', key: 'autoCompact' } as const, true)
@@ -129,6 +130,7 @@ async function saved_now($: EngineInterface): Promise<Saved> {
     expanded: await read($, expanded),
     folded: await read($, folded),
     showDone: await read($, showDone),
+    hidden: await read($, hiddenStatuses),
     autoClose: await read($, autoClose),
     shutSections: await read($, shutSections),
     autoCompact: await read($, autoCompact),
@@ -242,7 +244,16 @@ async function act($: EngineInterface, action: Action): Promise<void> {
           return
         case 'showDone':
           await update($, showDone, () => action.value === true)
+          await update($, hiddenStatuses, () => (action.value === true ? [] : ['done', 'dropped']))
           return
+        case 'hidden': {
+          const known = ['active', 'open', 'waiting', 'done', 'dropped']
+          const value = Array.isArray(action.value) ? action.value.filter(v => known.includes(v)) : []
+          await update($, hiddenStatuses, () => value)
+          // the plugin pane's Hide done follows the view's filter
+          await update($, showDone, () => !value.includes('done'))
+          return
+        }
         case 'compactDepth':
           if (COMPACT_DEPTHS.some(d => Number(d.value) === action.value)) await update($, compactDepth, () => action.value)
           return
@@ -418,6 +429,7 @@ async function restore($: EngineInterface): Promise<boolean> {
   await update($, expanded, () => saved.expanded)
   await update($, folded, () => saved.folded ?? [])
   await update($, showDone, () => saved.showDone)
+  await update($, hiddenStatuses, () => saved.hidden ?? (saved.showDone === false ? ['done', 'dropped'] : []))
   await update($, autoClose, () => saved.autoClose ?? true)
   await update($, shutSections, () => saved.shutSections ?? [])
   await update($, autoCompact, () => saved.autoCompact ?? true)
@@ -1655,7 +1667,11 @@ export const register: Register = on => {
                 plain
                 dimColor
                 label={all ? 'Hide done' : 'Show done'}
-                onPress={() => update($, showDone, v => !v)}
+                onPress={async () => {
+                  const show = !(await read($, showDone))
+                  await update($, showDone, () => show)
+                  await update($, hiddenStatuses, () => (show ? [] : ['done', 'dropped']))
+                }}
               />
             </Box>
           </Box>

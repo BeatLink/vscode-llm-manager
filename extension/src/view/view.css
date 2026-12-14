@@ -982,3 +982,72 @@ ul.tree ul.tree > li > .row > .leaf {
   color: color-mix(in srgb, var(--vscode-foreground) 45%, var(--vscode-editor-background, #fff));
   opacity: 1;
 }
+
+/* Auto-compact under the context bar, the token count on the right */
+.usage .when.split {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.usage .auto-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Expand open while it is on */
+.tools .ghost.on {
+  color: var(--vscode-textLink-foreground);
+  font-weight: 600;
+}
+
+/* the status filter: a dropdown of checkboxes */
+details.filter {
+  position: relative;
+  display: inline-block;
+}
+details.filter > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 1px 6px;
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: 2px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
+  font-size: 0.92em;
+}
+details.filter > summary::-webkit-details-marker {
+  display: none;
+}
+details.filter > summary::after {
+  content: ' ▾';
+  color: var(--muted);
+}
+details.filter[open] > summary::after {
+  content: ' ▴';
+}
+.filter-menu {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 9em;
+  padding: 4px 0;
+  background: var(--vscode-dropdown-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: 2px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.filter-menu label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.filter-menu label:hover {
+  background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
+}
