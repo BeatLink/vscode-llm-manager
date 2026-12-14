@@ -601,3 +601,18 @@ ul.notes .id {
 .usage select {
   justify-self: stretch;
 }
+
+.md .picture {
+  display: inline-block;
+  max-width: 100%;
+}
+.md .picture img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.md .picture.missing {
+  color: var(--muted);
+}

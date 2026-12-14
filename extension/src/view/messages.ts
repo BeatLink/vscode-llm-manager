@@ -13,6 +13,8 @@ export type ToView = {
   // where the shown session works, and the home folder, to resolve the file paths its texts name
   cwd: string
   home: string
+  // the page's address for the file at / ; a picture's path is appended to it
+  files: string
 }
 
 export type FromView =
