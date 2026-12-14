@@ -1221,3 +1221,10 @@ details.filter[open] > summary::after {
   width: 13px;
   height: 13px;
 }
+
+/* notes: the tree's rows, with their own icons */
+.s-note { color: var(--muted); }
+.s-note-decision { color: var(--vscode-charts-purple, #9333ea); }
+.notes-tree {
+  margin-bottom: 6px;
+}

@@ -7,7 +7,7 @@ import type { HostProfile } from './capabilities.ts'
 import type { Action } from './protocol.ts'
 import { ASK_AT, COMPACT_DEPTHS } from './protocol.ts'
 import { PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
-import { NOTE_ID, PATH_ID, apply, auto_fold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, renumber, tree_of } from './tree.ts'
+import { NOTE_ID, PATH_ID, apply, auto_fold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
@@ -160,7 +160,9 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       if (body === '') return none(kept)
       let id = ''
       const next = write(s => {
-        const applied = apply(s, [{ op: 'note', text: body, kind }], host.defaultAuthor)
+        // a note typed in the pane: its first line is its title, the rest its body
+        const [first = '', ...rest] = body.split('\n')
+        const applied = apply(s, [{ op: 'note', title: first.trim(), text: rest.join('\n').trim(), kind }], host.defaultAuthor)
         id = added_id(applied.lines)
         return applied.state
       }, kept)
@@ -174,7 +176,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     case 'ref': {
       const it = item(action.id)
       const note = (saved.tasks.notes ?? []).find(n => n.id === action.id)
-      const label = it?.title ?? note?.text.slice(0, 40)
+      const label = it?.title ?? (note === undefined ? undefined : note_title(note))
       return label === undefined ? none(saved) : { saved, effects: [{ type: 'fill', text: `${action.id} (${label}) ` }] }
     }
     case 'bar':

@@ -184,8 +184,10 @@ see its options again, with your pick marked, and the reasoning behind it. Click
 
 ### Notes
 
-Notes hold what isn't a task: a • finding or a ◆ recorded decision. Claude adds them as it works; add
-your own from the box under the list, and remove any with ✕.
+Notes hold what isn't a task: a finding or a recorded decision. They draw like tasks: an icon, an id
+and a title, and a click on the title opens the note's text. Claude files related notes under one
+another by topic, so they read as a tree (N.2.1 is the first note under N.2). Add your own from the
+box under the list (its first line is the title), and remove any with ✕, with the notes under it.
 
 <img src="docs/images/notes.png" alt="Notes: a finding with a file link, and a recorded decision" width="440">
 

@@ -4,8 +4,9 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiPlay, mdiRun, mdiTimerSand } from '@mdi/js'
-import { awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
+import { awaits_decision, branches, count, descendants, is_closed, is_finished, note_title, note_tree, tree_of } from '../../../plugin/core/tree.ts'
+import type { NoteNode } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
@@ -534,33 +535,69 @@ function decisions_card(pane: PaneState): HTMLElement {
   )
 }
 
+// Notes draw like tasks and decisions: a chip with the icon, id and title, a row that opens to the
+// body, and notes filed under a note as its branch
+function note_rows(pane: PaneState, nodes: NoteNode[], top: boolean): HTMLElement {
+  return h(
+    'ul',
+    { class: top ? 'tree roots notes-tree' : 'tree' },
+    nodes.map(({ note: n, children }) => {
+      const open = (pane.expanded ?? []).includes(n.id)
+      const folded = (pane.folded ?? []).includes(n.id)
+      const flip = () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open })
+      const decision = n.kind === 'decision'
+      return h(
+        'li',
+        {},
+        h(
+          'div',
+          { class: `row${open ? ' open' : ''}${top ? ' top-row' : ''}`, 'data-id': n.id },
+          children.length > 0
+            ? h(
+                'button',
+                {
+                  class: 'chev',
+                  type: 'button',
+                  title: folded ? 'Show the notes under it' : 'Hide the notes under it',
+                  onclick: () => soon(p => (p.folded = set_in(p.folded, n.id, !folded)), { type: 'fold', id: n.id, on: !folded }),
+                },
+                mdi(folded ? mdiChevronRight : mdiChevronDown),
+              )
+            : h('span', { class: 'leaf' }),
+          chip(
+            decision ? 'note-decision' : 'note',
+            [h('span', { class: `icon ${decision ? 's-note-decision' : 's-note'}`, title: decision ? 'a decision once made' : 'a note' }, mdi(decision ? mdiScaleBalance : mdiNoteTextOutline)), id_segment(n.id)],
+            h('button', { class: 'title', type: 'button', onclick: flip }, note_title(n)),
+            [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}${children.length > 0 ? ' and the notes under it' : ''}`, 'act')],
+          ),
+          folded && h('span', { class: 'more' }, `+${count_notes(children)}`),
+        ),
+        open &&
+          h(
+            'div',
+            { class: 'details' },
+            h('div', { class: 'details-title' }, note_title(n)),
+            n.text.trim() !== '' && (n.title !== undefined || n.text.trim() !== note_title(n)) ? md(n.text, 'prose', where()) : h('p', { class: 'muted no-desc' }, 'No text beyond its title.'),
+          ),
+        children.length > 0 && !folded && note_rows(pane, children, false),
+      )
+    }),
+  )
+}
+
+function count_notes(nodes: NoteNode[]): number {
+  return nodes.reduce((sum, n) => sum + 1 + count_notes(n.children), 0)
+}
+
 function notes_card(pane: PaneState): HTMLElement {
   const notes = pane.tasks.notes ?? []
   const kind: NoteKind = pane.noteKind ?? 'note'
   return card(
     pane,
     'notes',
-    'Notes',
+    `Notes${notes.length > 0 ? ` (${notes.length})` : ''}`,
     undefined,
-    notes.length === 0
-      ? h('p', { class: 'muted' }, 'No notes yet.')
-      : h(
-          'ul',
-          { class: 'notes' },
-          notes.map(n =>
-            h(
-              'li',
-              { class: `note-${n.kind}` },
-              chip(
-                n.kind === 'decision' ? 'note-decision' : 'note',
-                [id_segment(n.id), h('span', { class: 'kind' }, n.kind === 'decision' ? 'decision' : 'note')],
-                undefined,
-                [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act')],
-              ),
-              h('div', { class: 'note-body' }, md(n.text, 'prose', where())),
-            ),
-          ),
-        ),
+    notes.length === 0 ? h('p', { class: 'muted' }, 'No notes yet.') : note_rows(pane, note_tree(notes), true),
     h(
       'div',
       { class: 'note-add' },
@@ -574,13 +611,11 @@ function notes_card(pane: PaneState): HTMLElement {
         v => soon(p => (p.noteKind = v as NoteKind), { type: 'setting', key: 'noteKind', value: v as NoteKind }),
         'Kind of note',
       ),
-      entry('new-note', 'Add a note', 'Add', text => send({ type: 'addNote', text, kind })),
+      entry('new-note', 'Add a note (its first line is the title)', 'Add', text => send({ type: 'addNote', text, kind })),
     ),
   )
 }
 
-// A bar's colour by how near it is to its Ask-at: green well below, blue nearer, yellow within 20
-// points of it, red at or past it
 function bar(percent: number, askAt = 80): HTMLElement {
   const p = Math.max(0, Math.min(100, percent))
   const fill = h('div', { class: 'fill' })

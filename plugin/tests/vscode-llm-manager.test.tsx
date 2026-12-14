@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
-import { apply, normal_id } from '../core/tree.ts'
+import { apply, normal_id, pane_text } from '../core/tree.ts'
 import { pane_act } from '../core/act.ts'
 
 const PANE = {
@@ -1439,4 +1439,24 @@ test('a comment on a settled decision keeps its answer; an answer settles an ope
   const commented = pane_act(answered, { type: 'comment', id: 'D.1', text: 'why A?' }, host).saved
   expect(commented.tasks.items[0]).toMatchObject({ status: 'done', note: 'A' })
   expect(JSON.stringify(commented.tasks.items[0]?.comments)).toMatch(/why A\?/)
+})
+
+test('notes have titles and form a topic tree: filed, moved and removed with what is under them', () => {
+  const empty = { items: [], roots: 0, counters: {} }
+  let s = apply(empty, [
+    { op: 'note', title: 'Caching', text: 'How forecasts are cached.' },
+    { op: 'note', title: 'TTL', text: '10 minutes.', parent: 'N.1' },
+    { op: 'note', title: 'Rate limit', text: '60 a minute.' },
+    { op: 'note', title: 'Eviction', text: 'Oldest past 500.', parent: 'N.1' },
+  ], 'claude').state
+  expect(s.notes?.map(n => n.id)).toEqual(['N.1', 'N.1.1', 'N.2', 'N.1.2'])
+  expect(pane_text(s).join('\n')).toMatch(/N\.1 \[note\] Caching: How forecasts are cached\.\n  N\.1\.1 \[note\] TTL: 10 minutes\.\n  N\.1\.2 \[note\] Eviction/)
+
+  const moved = apply(s, [{ op: 'update', id: 'N.2', parent: 'N.1' }], 'claude')
+  expect(moved.lines.join('\n')).toMatch(/moved: it is now N\.1\.3/)
+  s = moved.state
+  expect(s.notes?.find(n => n.title === 'Rate limit')?.id).toBe('N.1.3')
+
+  s = apply(s, [{ op: 'remove', id: 'N.1' }], 'claude').state
+  expect(s.notes).toEqual([])
 })

@@ -34,7 +34,7 @@ Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
 
 An item's id is its place: `T.1` is the first top-level item, `T.3.6.5` the fifth child of the sixth
 child of `T.3`. A decision keeps its place's path but takes `D` for `T` (`D.2.2`); `T.2.2` still finds
-it. Notes are `N.1`, `N.2`, .... A move, an add with `position`, or a confirmed delete
+it. Notes are `N.1`, `N.2`, ..., and a note filed under `N.2` is `N.2.1` (a moved note takes the next free place under its new parent; notes are not renumbered). A move, an add with `position`, or a confirmed delete
 renumbers what follows. The answer lists every rename:
 
 ```
