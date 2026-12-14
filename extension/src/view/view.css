@@ -854,3 +854,97 @@ ul.notes .chip-group > .act {
 .row:not(:hover):not(:focus-within) > .chip-group > .act {
   display: none;
 }
+
+/* ---------------------------------------------------------------- tree rows: expander, bare status
+   icon, this level's number, title; no chip frame. Every horizontal line is a 2px box with a 1px top
+   border, centred, so the branch, the leaf stub and the row land on the same pixel row at any font size */
+:root {
+  --indent: 16px;
+}
+.row {
+  height: var(--row);
+}
+.row > .chip-group {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  align-items: center;
+  height: 22px;
+  box-sizing: border-box;
+  background: none;
+}
+.row > .chip-group > .icon,
+.row > .chip-group > .id,
+.row > .chip-group > .act {
+  border: 0;
+}
+.row > .chip-group > .icon {
+  flex: 0 0 16px;
+  width: 16px;
+  padding: 0;
+  background: none;
+  color: var(--chip-icon);
+}
+.row > .chip-group > .icon .mdi {
+  width: 14px;
+  height: 14px;
+}
+.row > .chip-group > .id {
+  padding: 0 0 0 6px;
+  min-width: 0;
+  color: var(--muted);
+}
+.row > .chip-group > .title {
+  padding-left: 6px;
+}
+ul.tree ul.tree > li::before {
+  box-sizing: content-box;
+  width: var(--indent);
+  height: calc(var(--row) / 2 - 1px);
+}
+ul.tree ul.tree > li:not(:last-child)::after {
+  top: calc(var(--row) / 2 - 1px);
+}
+ul.tree ul.tree > li > .row > .leaf {
+  height: 2px;
+  box-sizing: border-box;
+  background: none;
+  border-top: 1px solid var(--line);
+  margin-left: 0;
+}
+
+/* an expanded row is the header of its details card: a faint fill and the hairline frame, open at the
+   bottom where the details continue it; the details drop their own copy of the title */
+.row.open > .chip-group {
+  border: 1px solid var(--hairline);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  padding-right: 2px;
+  background: color-mix(in srgb, var(--vscode-foreground) 4%, var(--vscode-editor-background));
+}
+.row.open > .chip-group > .icon {
+  background: none;
+  color: var(--chip-icon);
+}
+.row.open + .details {
+  margin-top: calc((22px - var(--row)) / 2);
+  border-radius: 0 0 4px 4px;
+}
+.row.open + .details > .details-title {
+  display: none;
+}
+
+/* room inside an expanded card: the description, note, thread and reply box each get space */
+.details {
+  padding: 10px 12px 12px;
+}
+.details > * + * {
+  margin-top: 10px;
+}
+.details > .reply,
+.details > form {
+  margin-top: 14px;
+}
+.row.open + .details > .details-title + * {
+  margin-top: 0;
+}

@@ -256,8 +256,13 @@ function chip(toneName: string, lead: HTMLElement[], title: HTMLElement | undefi
   return h('span', { class: `chip-group t-${toneName}` }, ...lead, title, ...acts)
 }
 
-function id_segment(id: string): HTMLElement {
-  return link_button(id, () => send({ type: 'ref', id }), `Put ${id} in the prompt`, 'id')
+// In the tree a row shows only its own level's number ("2."); the path above it gives the rest. The
+// full id stays on the row: its tooltip, and what a click puts in the prompt
+function id_segment(id: string, short = false): HTMLElement {
+  const label = short ? `${id.split('.').pop() ?? id}.` : id
+  const b = link_button(label, () => send({ type: 'ref', id }), `${id}: put it in the prompt`, 'id')
+  b.dataset.id = id
+  return b
 }
 
 function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement {
@@ -282,7 +287,7 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
       : h('span', { class: 'leaf' }),
     chip(
       tone(n, staged),
-      [status_icon(n), id_segment(n.id)],
+      [status_icon(n), id_segment(n.id, true)],
       h(
         'button',
         {
