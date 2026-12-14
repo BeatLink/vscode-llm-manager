@@ -975,3 +975,10 @@ ul.tree ul.tree > li > .row > .leaf {
 .note-add .entry input[type='text'] {
   border-radius: 0;
 }
+
+/* the id set apart from the title: smaller and lighter */
+.row > .chip-group > .id {
+  font-size: 0.8em;
+  color: color-mix(in srgb, var(--vscode-foreground) 45%, var(--vscode-editor-background, #fff));
+  opacity: 1;
+}
