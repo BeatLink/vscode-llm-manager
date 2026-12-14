@@ -1,0 +1,90 @@
+# Changelog
+
+The Claude Code plugin, the VS Code extension and the Antigravity plugin share one version. Each
+release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
+`.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
+
+## 0.53.1
+
+- The extension's marketplace page has a full description, and this changelog ships with it.
+
+## 0.53.0
+
+- **Work that waits.** The plugin follows what Claude starts and closes the task when it ends:
+  pull requests (CI, review, merged or closed), every GitHub Actions run on a pushed commit or a
+  release tag, and commands left running in the background (done on exit 0, open with the exit code
+  when they fail).
+- The tasks tool takes a `watch` field, so Claude can have the plugin follow any pull request,
+  Actions run, or the runs on a commit or tag.
+
+## 0.52.0
+
+- A click in the view stays shown until the plugin's next update includes it, so folds and answers
+  no longer flick back; the same answer sent twice is taken once.
+- **Smart expand** is its own toggle (folds finished branches and opens new decisions as Claude
+  works); **Expand open** is a one-off command again.
+- Commits are recorded as done, titled by their message's first line, instead of open
+  "Commit Commit" tasks someone had to close.
+
+## 0.51.0
+
+- A parent task shows the most pressing status under it (pending decision, active, waiting, open,
+  done, dropped), its icon ringed when the status comes from below.
+- A Dropped badge in the task counts.
+
+## 0.50.1
+
+- The view keeps the row you are reading in place while rows are added or opened above it.
+
+## 0.50.0
+
+- Notes have titles, open like tasks, and form a tree filed by topic.
+- New decisions open on their own; an answer shows only inside its opened decision.
+- Total and Notes counts; "✓ N done" rows for what the status filter hides; "No description yet.".
+- Usage bars turn green, blue, yellow and red as they near your Ask-at threshold.
+- `svg` code blocks draw as pictures; the hint line under the cards is back.
+- A click shows at once while Claude is busy, with a note that it waits.
+
+## 0.49.0
+
+- A Session card: session id, transcript file, scratchpad folder, peer name and address, each with Copy.
+- A comment on an answered decision keeps its answer; decisions lose the start/done/drop buttons.
+
+## 0.48.1
+
+- Lean mode reaches Claude as a conversation message, repeated after each compaction.
+
+## 0.48.0
+
+- The Decisions card's Open and Settled blocks fold as a whole.
+
+## 0.47.0
+
+- Pacing in Claude Code: lean mode, a pause for a time or until a time, and an automatic resume a
+  minute after a usage limit resets.
+
+## 0.46.0
+
+- Antigravity support: the same pane, core and view as an Antigravity plugin.
+
+## 0.45.0 – 0.45.2
+
+- A status filter replaces Hide done; the task counts are linked badges under the header.
+- Auto-compact moved to the Usage card under the context bar.
+- 0.45.2 fixed the Nix build.
+
+## 0.44.0 – 0.44.4
+
+- Ids read `T.1.1` for tasks, `D.2.2` for decisions and `N.1` for notes; saved panes convert.
+- The view takes its colours from the editor theme, with status icons and an expanded row joined to
+  its details.
+
+## 0.43.0 – 0.43.1
+
+- The view's rows match the plugin pane; your own stylesheet can be laid over the built-in one.
+
+## 0.42.1 – 0.42.3
+
+- The first release of the VS Code extension: the Conversation pane in VS Code's sidebar.
+- The repository is a Nix flake with the extension as a package.
+- The plugin's own pane hides while the VS Code view shows the conversation; `/pane` toggles it.

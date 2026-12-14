@@ -101,6 +101,8 @@ The plugin, the extension and the Antigravity plugin share one version: `plugin/
    `nix build .#vscode-extension`, and once pushed, build `github:BeatLink/vscode-llm-manager/<rev>#vscode-extension --refresh`:
    a local build can pass on a stale hash.
 2. Run the checks above, for both halves.
+   Add the release to `CHANGELOG.md` (newest first): it ships inside the extension and shows on its
+   marketplace page.
 3. Package the extension: `cd extension && npm run package` writes
    `vscode-llm-manager-<version>.vsix` at the repo root.
 4. Push the commit, then publish the release with the package, named as the plugin's install offer
