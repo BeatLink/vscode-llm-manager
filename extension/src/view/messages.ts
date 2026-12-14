@@ -26,5 +26,7 @@ export type FromView =
   | { type: 'ready' }
   | { type: 'pick'; session: string }
   | { type: 'open'; target: string }
+  // text for the clipboard, with what it is for the confirmation
+  | { type: 'copy'; text: string; what: string }
   // a click for the plugin: queued for the session the view shows
   | { type: 'act'; action: Action }

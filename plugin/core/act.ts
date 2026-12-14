@@ -90,7 +90,8 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       const reply = action.text.trim()
       if (it === undefined || reply === '') return none(saved)
       let next = saved
-      if (it.kind === 'decision') {
+      // an answer settles a decision; a comment on one, settled or not, leaves its answer as it is
+      if (it.kind === 'decision' && action.type === 'answer') {
         next = write(s => apply(s, [{ op: 'update', id: it.id, status: 'done', note: reply }], host.defaultAuthor).state, next)
       }
       next = write(s => apply(s, [{ op: 'update', id: it.id, comment: reply, by: 'person' }], host.defaultAuthor).state, next)

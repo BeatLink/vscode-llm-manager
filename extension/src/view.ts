@@ -66,6 +66,9 @@ export class PaneView implements vscode.WebviewViewProvider {
       this.sendCss()
     }
     if (m.type === 'open') void open_target(m.target)
+    if (m.type === 'copy') {
+      void vscode.env.clipboard.writeText(m.text).then(() => vscode.window.setStatusBarMessage(`Copied the ${m.what}`, 3000))
+    }
     if (m.type === 'act') {
       const session = this.choice.session
       if (session === undefined || !this.bridge.queue(session, m.action)) {
@@ -190,7 +193,9 @@ async function open_target(target: string): Promise<void> {
     const uri = vscode.Uri.file(file)
     const stat = await vscode.workspace.fs.stat(uri)
     if (stat.type === vscode.FileType.Directory) {
-      await vscode.commands.executeCommand('revealInExplorer', uri)
+      // a folder in the workspace shows in the Explorer; one outside it (a scratchpad) in the file manager
+      if (vscode.workspace.getWorkspaceFolder(uri) !== undefined) await vscode.commands.executeCommand('revealInExplorer', uri)
+      else await vscode.env.openExternal(uri)
       return
     }
     const range = line === undefined ? undefined : new vscode.Range(line, 0, line, 0)

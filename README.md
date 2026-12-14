@@ -241,8 +241,10 @@ prefix>` another one. A log of each delete is kept in `~/.local/state/claude-del
 
 ### Session
 
-The Session section shows the conversation's session id (and, when one is running, its peer
-messaging name and address), each with a Copy button.
+The Session card shows the conversation's session id, its transcript file and its scratchpad folder
+(click either to open it; a folder outside the workspace opens in the file manager) and, when one is
+running, its peer messaging name and address, each with a Copy button. In Antigravity the same rows
+sit at the top of its Session card.
 
 ## Data and privacy
 

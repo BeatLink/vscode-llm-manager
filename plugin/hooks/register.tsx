@@ -162,9 +162,15 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(await saved_now($)),
     usage: await read($, usage),
     context: await read($, context),
-    ...(id === '' ? {} : { session: { id, peerName: peer.name, peerAddress: peer.address } }),
+    ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
   }
+}
+
+// the transcript file and scratchpad folder the Session card shows (empty where the session keeps none)
+async function session_paths($: EngineInterface): Promise<{ transcript: string; scratchpad: string }> {
+  const info = await $.session.info().catch(() => undefined)
+  return { transcript: info?.transcriptPath ?? '', scratchpad: info?.scratchpadDir ?? '' }
 }
 
 function set_in(list: string[], id: string, on: boolean): string[] {
@@ -175,7 +181,7 @@ function set_in(list: string[], id: string, on: boolean): string[] {
 // Antigravity adapter does, and this carries out its effects.
 async function act($: EngineInterface, action: Action): Promise<void> {
   // an answer to a usage question also sets what the plugin does at the limit
-  if (action.type === 'answer' || action.type === 'comment') {
+  if (action.type === 'answer') {
     const it = (await read($, tasks)).items.find(i => i.id === action.id)
     if (it !== undefined && CAPS.usageBars && (it.ref?.startsWith('usage:') === true || it.ref?.startsWith('reset:') === true)) {
       await answer($, it, action.text)
