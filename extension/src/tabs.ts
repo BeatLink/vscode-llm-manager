@@ -4,6 +4,8 @@
 
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
 import { tab_entries } from './select.ts'
 import type { TabEntry } from './select.ts'
@@ -62,10 +64,18 @@ export class TabList {
       return []
     }
 
+    // VS Code holds the database locked while it runs, so the read is of a private copy (with its
+    // write-ahead log, if any), as the delete script does
     let entries: TabEntry[] = []
     let db: Db | undefined
+    let copy: string | undefined
     try {
-      db = new Database(file, { readOnly: true })
+      copy = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-manager-tabs-'))
+      const local = path.join(copy, 'state.vscdb')
+      fs.copyFileSync(file, local)
+      if (fs.existsSync(`${file}-wal`)) fs.copyFileSync(`${file}-wal`, `${local}-wal`)
+      // the copy is ours to open as SQLite likes (a write-ahead log needs a writable folder)
+      db = new Database(local, { readOnly: false })
       const row = db.prepare('SELECT value FROM ItemTable WHERE key = ?').get(KEY) as { value?: unknown } | undefined
       if (row === undefined) {
         entries = []
@@ -84,6 +94,7 @@ export class TabList {
       } catch {
         // closing a read-only handle
       }
+      if (copy !== undefined) fs.rmSync(copy, { recursive: true, force: true })
     }
 
     this.cache = { stamp, entries }
