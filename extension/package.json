@@ -2,7 +2,7 @@
   "name": "vscode-llm-manager",
   "displayName": "LLM Manager",
   "description": "The Conversation pane for Claude Code, beside your conversation: task tree, decisions, notes and usage",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "publisher": "beatlink",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -35,10 +35,28 @@
         "title": "Send an action to the last active session (debug)",
         "category": "LLM Manager"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "vscode-llm-manager",
+          "title": "LLM Manager",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vscode-llm-manager": [
+        {
+          "type": "webview",
+          "id": "vscode-llm-manager.view",
+          "name": "Conversation"
+        }
+      ]
+    }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.js",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.js && esbuild src/view/main.ts src/view/view.css --bundle --platform=browser --format=iife --target=es2022 --outdir=dist --entry-names=view",
     "typecheck": "tsc --noEmit -p .",
     "test": "node --test \"test/**/*.test.ts\""
   },

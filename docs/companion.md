@@ -126,7 +126,13 @@ view keeps showing the last one.
 
 A webview view in the secondary (right-hand) sidebar: beside a full-tab conversation, where the
 plugin's pane sits today, resizable, and it stays as tabs change. VS Code lets the person drag it
-elsewhere and remembers.
+elsewhere and remembers. It is the **LLM Manager** tab there (*LLM Manager: Focus on Conversation
+View* from the command palette opens it).
+
+The tab list is read from the window's workspace state (`state.vscdb` beside the extension's own
+workspace storage) with Node's built-in `node:sqlite`, read only; a VS Code whose extension host has
+no `node:sqlite` skips that layer. Claude Code cuts a long title to 24 characters and an ellipsis,
+so a tab's label matches a listed title whole or by that cut form.
 
 While the extension is connected for a session, the plugin draws a one-line pane pointing to the
 sidebar (or closes its pane); the terminal and the Desktop app keep the full plugin pane.
@@ -163,7 +169,8 @@ Either half offers to install the other, once, with a confirm:
 1. This design.
 2. The bridge in the plugin (connect, `/state`, activity, the actions long poll) and a bare extension
    that serves the socket and logs what arrives. Done in 0.37.0.
-3. A read-only view: the tree, decisions, notes, usage.
+3. A read-only view: the tree, decisions, notes, usage. Done in 0.38.0: texts are shown as written
+   (markdown arrives in stage 5) and folds are kept by the page until stage 4 sends them to the plugin.
 4. Every control, as actions.
 5. Markdown, mermaid, pictures and file links in the page.
 6. The install offers both ways, the version check, the plugin pane stepping aside.
