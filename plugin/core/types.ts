@@ -24,7 +24,9 @@ export type Item = {
 }
 
 export type NoteKind = 'note' | 'decision'
-export type Note = { id: string; kind: NoteKind; text: string }
+// a note's id is its place, like a task's: N.2 is the second top-level note, N.2.1 its first child.
+// title is absent on notes from before titles; the view then uses the text's first line
+export type Note = { id: string; kind: NoteKind; text: string; title?: string }
 
 // one rate-limit window as the session reports it (Claude Code)
 export type UsageWindow = { kind: string; percentUsed: number; resetsAt?: string }
@@ -78,7 +80,8 @@ export type UpdateOp = {
   position?: number
 }
 
-export type NoteOp = { op: 'note'; text: string; kind?: NoteKind }
+// parent: a note to file it under (N.2), so related notes form a topic tree
+export type NoteOp = { op: 'note'; text: string; kind?: NoteKind; title?: string; parent?: string }
 export type RemoveOp = { op: 'remove'; id: string }
 // asks the person to delete items, each with its whole subtree
 export type DeleteOp = { op: 'delete'; ids?: string[]; id?: string }

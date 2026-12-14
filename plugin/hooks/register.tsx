@@ -45,6 +45,9 @@ import {
   pane_text,
   pane_act,
   renames_between,
+  newly_asked,
+  note_title,
+  note_tree,
   renumber,
   pr_status,
   restored_pane_message,
@@ -65,7 +68,7 @@ import { drawn, home_now } from './media.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
-import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
+import type { ContextFill, Effect, Note, NoteNode, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
 const CAPS = HOST.capabilities
@@ -193,6 +196,14 @@ async function act($: EngineInterface, action: Action): Promise<void> {
   const { saved, effects } = pane_act(before, action, HOST)
   await write_saved($, before, saved)
 
+  // the pane shows the click now; what it sends Claude waits its turn (a prompt submitted mid-turn
+  // waits for the turn to end), in order, without holding up the next click
+  effectsDone = effectsDone.then(() => run_effects($, effects)).catch(() => undefined)
+}
+
+let effectsDone: Promise<void> = Promise.resolve()
+
+async function run_effects($: EngineInterface, effects: Effect[]): Promise<void> {
   for (const effect of effects) {
     switch (effect.type) {
       case 'submit':
@@ -469,6 +480,9 @@ async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks):
   if (isAuto) {
     await update($, folded, current => auto_fold_ids(start, afterItems, current, true))
   }
+
+  const asked = newly_asked(before, afterItems)
+  if (asked.length > 0) await update($, expanded, current => [...new Set([...current, ...asked])])
 }
 
 // ---------------------------------------------------------------- git & PR host lookups
@@ -890,7 +904,8 @@ async function add_note($: EngineInterface, text: string): Promise<void> {
   const kind = await read($, noteKind)
   let id = ''
   await write_tasks($, s => {
-    const applied = apply(s, [{ op: 'note', text: body, kind }], HOST.defaultAuthor)
+    const [first = '', ...rest] = body.split('\n')
+    const applied = apply(s, [{ op: 'note', title: first.trim(), text: rest.join('\n').trim(), kind }], HOST.defaultAuthor)
     id = applied.lines[0]?.replace('added ', '') ?? ''
     return applied.state
   })
@@ -911,6 +926,12 @@ async function add_task($: EngineInterface, text: string): Promise<void> {
     return applied.state
   })
   await $.prompt.submit({ text: `${id} (${title}): new task added in the conversation pane.` })
+}
+
+// the notes in their tree's order, each with how deep it is filed
+function notes_in_order(notes: Note[]): { note: Note; depth: number }[] {
+  const walk = (nodes: NoteNode[], depth: number): { note: Note; depth: number }[] => nodes.flatMap(n => [{ note: n.note, depth }, ...walk(n.children, depth + 1)])
+  return walk(note_tree(notes), 0)
 }
 
 async function remove_note($: EngineInterface, id: string): Promise<void> {
@@ -1764,8 +1785,8 @@ export const register: Register = on => {
           {heading('notes', `Notes${notes.length > 0 ? ` (${notes.length})` : ''}`)}
           {!shut_sections.includes('notes') && notes.length === 0 && <Text dimColor>No notes yet.</Text>}
           {!shut_sections.includes('notes') &&
-            notes.map(n => (
-              <Box key={`note-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="flex-start" gap={1}>
+            notes_in_order(notes).map(({ note: n, depth }) => (
+              <Box key={`note-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="flex-start" gap={1} paddingLeft={depth * 2}>
                 <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1}>
                   <Text color={n.kind === 'decision' ? 'claude' : 'subtle'}>{n.kind === 'decision' ? '◆' : '•'}</Text>
                   <Button
@@ -1773,11 +1794,12 @@ export const register: Register = on => {
                     plain
                     dimColor
                     label={n.id}
-                    onPress={() => $.prompt.fill({ text: `${n.id} (${n.text.slice(0, 40)}) `, mode: 'insert' })}
+                    onPress={() => $.prompt.fill({ text: `${n.id} (${note_title(n)}) `, mode: 'insert' })}
                   />
                 </Box>
                 <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap={1}>
-                  {rich(`note-text-${n.id}`, n.text)}
+                  {n.title !== undefined && <Text bold>{n.title}</Text>}
+                  {n.text.trim() !== '' && rich(`note-text-${n.id}`, n.text)}
                 </Box>
                 <Box flexShrink={0}>
                   <Button key={`unnote-${n.id}`} plain dimColor label="✕" onPress={() => remove_note($, n.id)} />

@@ -20,6 +20,8 @@ export type ToView = {
   files: string
   // set when the shown session's plugin and this extension aren't the same release
   mismatch?: string
+  // clicks the plugin has not taken yet (it takes them between its tool calls and turns)
+  queued?: number
 }
 
 export type FromView =

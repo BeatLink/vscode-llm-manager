@@ -1,4 +1,4 @@
-import type { CommentAuthor, Item, ItemStatus, Node, Op, Tasks } from './types.ts'
+import type { CommentAuthor, Item, ItemStatus, Node, Note, Op, Tasks } from './types.ts'
 
 export const ICON: Record<ItemStatus, string> = {
   active: '●',
@@ -21,7 +21,7 @@ export function short(title: string, max = TITLE_MAX): string {
 // item); notes are N.1, N.2. Siblings are ordered as the items array holds them; renumber()
 // gives every item the id of its place, and rewrites the ids that pane texts mention to match
 export const PATH_ID = /^[TD]\.\d+(?:\.\d+)*$/
-export const NOTE_ID = /^N\.\d+$/
+export const NOTE_ID = /^N\.\d+(?:\.\d+)*$/
 // ids as texts mention them: today's (T.3.6.5, D.2.2, N.2), and the earlier T-3.6.5, t3.6.5, n2 and letter
 // forms a saved pane may hold
 const MENTION = /(?<![\w.-])([TD][.-]\d+(?:\.\d+)*|N[.-]\d+|t\d+(?:\.\d+)*|[a-z]{1,2}\d+)(?![\w]|\.\d)/g
@@ -32,9 +32,19 @@ export function normal_id(id: string): string {
   const s = id.trim()
   const task = /^([tTdD])[.-]?(\d+(?:\.\d+)*)$/.exec(s)
   if (task !== null) return `${task[1]!.toUpperCase()}.${task[2]}`
-  const note = /^[nN][.-]?(\d+)$/.exec(s)
+  const note = /^[nN][.-]?(\d+(?:\.\d+)*)$/.exec(s)
   if (note !== null) return `N.${note[1]}`
   return s
+}
+
+// the next free number among a note's children
+function next_child(notes: Note[], parent: string): number {
+  let max = 0
+  for (const n of notes) {
+    const m = new RegExp(`^${parent.replace(/\./g, '\\.')}\\.(\\d+)$`).exec(n.id)
+    if (m !== null) max = Math.max(max, Number(m[1]))
+  }
+  return max + 1
 }
 
 export function rewrite_refs(text: string, renames: ReadonlyMap<string, string>): string {
@@ -200,20 +210,52 @@ export function apply(
         `asked the person to confirm deleting ${fresh.join(', ')}; nothing is removed until they press Delete in the pane, and their answer arrives as a message`,
       )
     } else if (op.op === 'note') {
-      noteCount += 1
-      notes = [...notes, { id: `N.${noteCount}`, kind: op.kind ?? 'note', text: op.text }]
-      lines.push(`added N.${noteCount}`)
+      const parent = op.parent === undefined || op.parent === '' ? undefined : normal_id(op.parent)
+      if (parent !== undefined && !notes.some(n => n.id === parent)) {
+        lines.push(`skipped: no note ${parent} to file it under`)
+        continue
+      }
+      let id: string
+      if (parent === undefined) {
+        noteCount += 1
+        id = `N.${noteCount}`
+      } else {
+        id = `${parent}.${next_child(notes, parent)}`
+      }
+      const title = op.title?.trim()
+      notes = [...notes, { id, kind: op.kind ?? 'note', text: op.text, ...(title === undefined || title === '' ? {} : { title }) }]
+      lines.push(`added ${id}`)
     } else if (op.op === 'remove') {
       if (!notes.some(n => n.id === op.id)) {
         lines.push(`skipped: no note ${op.id}; op delete removes tasks, once the person confirms`)
         continue
       }
 
-      notes = notes.filter(n => n.id !== op.id)
+      // a note goes with the notes filed under it
+      notes = notes.filter(n => n.id !== op.id && !n.id.startsWith(`${op.id}.`))
       lines.push(`removed ${op.id}`)
     } else if (op.op === 'update' && notes.some(n => n.id === op.id)) {
-      const text = op.note ?? op.title ?? op.description
-      notes = notes.map(n => (n.id !== op.id ? n : { ...n, text: text ?? n.text }))
+      const text = op.note ?? op.description
+      notes = notes.map(n => (n.id !== op.id ? n : { ...n, text: text ?? n.text, ...(op.title === undefined ? {} : { title: op.title }) }))
+      // a parent moves it, with its subtree, to the end of that note's children ('' for the top level)
+      if (op.parent !== undefined) {
+        const to = op.parent === '' ? '' : normal_id(op.parent)
+        if (to !== '' && (!notes.some(n => n.id === to) || to === op.id || to.startsWith(`${op.id}.`))) {
+          lines.push(`updated ${op.id}; not moved: no note ${to} outside it to file it under`)
+          continue
+        }
+        let id: string
+        if (to === '') {
+          noteCount += 1
+          id = `N.${noteCount}`
+        } else {
+          id = `${to}.${next_child(notes, to)}`
+        }
+        const from = op.id
+        notes = notes.map(n => (n.id === from ? { ...n, id } : n.id.startsWith(`${from}.`) ? { ...n, id: id + n.id.slice(from.length) } : n))
+        lines.push(`updated ${from}; moved: it is now ${id}`)
+        continue
+      }
       lines.push(`updated ${op.id}`)
     } else if (op.op === 'add') {
       if (typeof op.title !== 'string' || op.title.trim() === '') {
@@ -433,8 +475,38 @@ export function outline(nodes: Node[], depth = 0): string[] {
 }
 
 // The pane as the model reads it: the outline, the notes, then any deletion awaiting the person
+export type NoteNode = { note: Note; children: NoteNode[] }
+
+// The notes as their tree, each level in id order (N.2 before N.10)
+export function note_tree(notes: Note[]): NoteNode[] {
+  const nodes = new Map(notes.map(n => [n.id, { note: n, children: [] as NoteNode[] }]))
+  const roots: NoteNode[] = []
+  for (const node of nodes.values()) {
+    const parent = node.note.id.split('.').slice(0, -1).join('.')
+    const under = parent === 'N' ? undefined : nodes.get(parent)
+    ;(under?.children ?? roots).push(node)
+  }
+  const num = (id: string) => Number(id.split('.').pop())
+  const order = (list: NoteNode[]): NoteNode[] => list.sort((a, b) => num(a.note.id) - num(b.note.id)).map(n => ({ ...n, children: order(n.children) }))
+  return order(roots)
+}
+
+// a note's title, or for a note from before titles the start of its text
+export function note_title(n: Note): string {
+  if (n.title !== undefined && n.title.trim() !== '') return n.title
+  const line = n.text.split('\n').find(l => l.trim() !== '')?.trim() ?? ''
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+function note_lines(nodes: NoteNode[], depth = 0): string[] {
+  return nodes.flatMap(({ note: n, children }) => [
+    `${'  '.repeat(depth)}${n.id} [${n.kind}] ${n.title === undefined ? n.text : `${n.title}: ${n.text}`}`,
+    ...note_lines(children, depth + 1),
+  ])
+}
+
 export function pane_text(state: Tasks): string[] {
-  const notes = (state.notes ?? []).map(n => `${n.id} [${n.kind}] ${n.text}`)
+  const notes = note_lines(note_tree(state.notes ?? []))
   const staged = state.pendingDelete ?? []
 
   return [

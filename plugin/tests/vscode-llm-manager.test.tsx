@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
-import { apply, normal_id } from '../core/tree.ts'
+import { apply, normal_id, pane_text } from '../core/tree.ts'
 import { pane_act } from '../core/act.ts'
 
 const PANE = {
@@ -179,8 +179,8 @@ test('the Decisions card keeps every decision: open ones to answer, settled ones
   expect(await ui.find({ type: 'Text', text: '→ Yes' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ call it hub' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ dropped' })).toBeDefined()
-  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeUndefined()
-  await ui.press({ key: 'settled-details-D.1.1' })
+  // a decision opens when it is asked, and stays open once answered
+  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeDefined()
   expect((await ui.find({ key: 'settled-option-D.1.1-0' }))?.text).toBe('✓ Yes')
   expect((await ui.find({ key: 'settled-option-D.1.1-1' }))?.text).toBe('No')
   expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeUndefined()
@@ -196,9 +196,10 @@ test("a decision's explanation shows in full, as one markdown block", async ($, 
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
-  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  // the new decision opens on its own: in the tree and the list
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
+  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -233,7 +234,7 @@ test('an id inserts its reference into the prompt and a row expands', async ($, 
   expect(filled).toEqual(['T.1 (Pane) '])
 })
 
-test('an expanded decision draws in the tree and the decision list together', async ($, on) => {
+test('a new decision opens on its own, in the tree and the decision list together', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane' },
@@ -241,7 +242,6 @@ test('an expanded decision draws in the tree and the decision list together', as
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
   expect(await ui.find({ key: 'pick-tree-D.1.1-0' })).toBeDefined()
   expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeDefined()
   await ui.unmount()
@@ -1439,4 +1439,24 @@ test('a comment on a settled decision keeps its answer; an answer settles an ope
   const commented = pane_act(answered, { type: 'comment', id: 'D.1', text: 'why A?' }, host).saved
   expect(commented.tasks.items[0]).toMatchObject({ status: 'done', note: 'A' })
   expect(JSON.stringify(commented.tasks.items[0]?.comments)).toMatch(/why A\?/)
+})
+
+test('notes have titles and form a topic tree: filed, moved and removed with what is under them', () => {
+  const empty = { items: [], roots: 0, counters: {} }
+  let s = apply(empty, [
+    { op: 'note', title: 'Caching', text: 'How forecasts are cached.' },
+    { op: 'note', title: 'TTL', text: '10 minutes.', parent: 'N.1' },
+    { op: 'note', title: 'Rate limit', text: '60 a minute.' },
+    { op: 'note', title: 'Eviction', text: 'Oldest past 500.', parent: 'N.1' },
+  ], 'claude').state
+  expect(s.notes?.map(n => n.id)).toEqual(['N.1', 'N.1.1', 'N.2', 'N.1.2'])
+  expect(pane_text(s).join('\n')).toMatch(/N\.1 \[note\] Caching: How forecasts are cached\.\n  N\.1\.1 \[note\] TTL: 10 minutes\.\n  N\.1\.2 \[note\] Eviction/)
+
+  const moved = apply(s, [{ op: 'update', id: 'N.2', parent: 'N.1' }], 'claude')
+  expect(moved.lines.join('\n')).toMatch(/moved: it is now N\.1\.3/)
+  s = moved.state
+  expect(s.notes?.find(n => n.title === 'Rate limit')?.id).toBe('N.1.3')
+
+  s = apply(s, [{ op: 'remove', id: 'N.1' }], 'claude').state
+  expect(s.notes).toEqual([])
 })

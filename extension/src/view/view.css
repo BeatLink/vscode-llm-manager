@@ -395,8 +395,46 @@ ul.notes .badge {
   height: 100%;
   background: var(--vscode-progressBar-background, #0e70c0);
 }
-.bar.hot .fill {
-  background: var(--vscode-charts-orange, #d18616);
+.bar.lvl-green .fill {
+  background: var(--vscode-charts-green, #388a34);
+}
+.bar.lvl-blue .fill {
+  background: var(--vscode-charts-blue, #1a85ff);
+}
+.bar.lvl-yellow .fill {
+  background: var(--vscode-charts-yellow, #b89500);
+}
+.bar.lvl-red .fill {
+  background: var(--vscode-charts-red, var(--vscode-errorForeground, #e51400));
+}
+.s-total { color: var(--muted); }
+.hidden-summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.92em;
+  padding: 2px 0;
+}
+.hidden-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.hidden-summary .mdi {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+.no-desc {
+  margin: 0;
+  font-style: italic;
+}
+img.svg-fence {
+  display: block;
+  max-width: 100%;
+  margin: 0.4em 0;
 }
 
 /* ---------------------------------------------------------------- markdown */
@@ -1080,7 +1118,8 @@ details.filter[open] > summary::after {
 .card > header > .counts {
   flex: 1 0 100%;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  container-type: inline-size;
   margin: 4px 0 2px;
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -1092,8 +1131,9 @@ details.filter[open] > summary::after {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 2px 10px;
+  padding: 2px 4px;
   white-space: nowrap;
+  min-width: 0;
   background: var(--vscode-editor-background);
 }
 .card > header > .counts .badge + .badge {
@@ -1108,6 +1148,12 @@ details.filter[open] > summary::after {
 .card > header > .counts .mdi {
   width: 14px;
   height: 14px;
+}
+/* too narrow for the words: icon and number, the word in the tooltip */
+@container (max-width: 560px) {
+  .card > header > .counts .badge .word {
+    display: none;
+  }
 }
 
 /* ---------------------------------------------------------------- the Session card, for hosts without usage
@@ -1162,4 +1208,29 @@ details.filter[open] > summary::after {
 .pacing .session-row > .label {
   flex-basis: 5.5em;
   white-space: nowrap;
+}
+
+.queued {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -4px 0 8px;
+  font-size: 0.92em;
+}
+.queued .mdi {
+  width: 13px;
+  height: 13px;
+}
+
+/* notes: the tree's rows, with their own icons */
+.s-note { color: var(--muted); }
+.s-note-decision { color: var(--vscode-charts-purple, #9333ea); }
+.notes-tree {
+  margin-bottom: 6px;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.85em;
+  margin: 2px 4px 8px;
 }

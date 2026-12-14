@@ -124,8 +124,11 @@ export const TOOL_DESCRIPTION = [
   'the fifth child of the sixth child of T.3; a decision takes D for T (D.2.2). A move, an add with position, or a confirmed delete',
   'renumbers what follows; the answer lists each rename (renumbered T.4 → T.3), ids that texts in the pane',
   'mention are rewritten, and an id read before is stale after one. Refer to items by id in replies. Notes hold what is not a task: findings, context, and decisions',
-  'once made (op note with kind decision), as N.1, N.2, ...; op remove deletes a note, and update with a',
-  'note id rewrites its text from note. Finished or abandoned work is marked done or dropped, not deleted;',
+  'once made (op note with kind decision). Give each note a short title and its body in text, and file related notes',
+  'under one another by topic (parent: a note id), so the notes read as a tree sorted by topic: N.2.1 is the first note',
+  'under N.2. Reorganize them as topics emerge: update a note with parent moves it, and the notes under it, there',
+  "('' for the top level). op remove deletes a note with the notes under it; update with a note id rewrites its title",
+  'from title and its text from note. Finished or abandoned work is marked done or dropped, not deleted;',
   'op delete with ids (several at once is fine) asks the person to delete items, each with everything',
   'under it, for clutter or mistakes: they stay until the person presses Delete in the pane, and the',
   'outcome arrives as a message. Each call takes a list of ops and answers the ids, the outline and',
@@ -142,7 +145,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
         type: 'object',
         properties: {
           op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete'] },
-          text: { type: 'string', description: 'note: the note text (markdown, images and diagrams drawn)' },
+          text: { type: 'string', description: 'note: the note body, shown when its row is expanded (markdown, images and diagrams drawn)' },
           id: { type: 'string', description: 'update: the item to change; remove: the note to delete' },
           ids: {
             type: 'array',
@@ -151,7 +154,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           },
           parent: {
             type: 'string',
-            description: "add: the item that triggered this one, absent only for a new request; update: move it under this item, '' for the top level",
+            description: "add: the item that triggered this one, absent only for a new request; note: the note to file it under, by topic; update: move it (a task or a note) under this item, '' for the top level",
           },
           position: {
             type: 'number',
@@ -162,7 +165,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
             enum: ['task', 'decision', 'note'],
             description: 'add: task or decision; note: note or decision',
           },
-          title: { type: 'string', description: 'a short line' },
+          title: { type: 'string', description: 'a short line; for a note, its title' },
           description: {
             type: 'string',
             description: 'what it is and why, shown when the row is expanded (markdown, images and diagrams drawn)',
