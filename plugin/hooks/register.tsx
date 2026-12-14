@@ -277,12 +277,33 @@ async function link_up($: EngineInterface): Promise<void> {
   await update($, companion, () => ({ linked: true, extensionVersion: bridge_extension_version() }))
   await update($, offerExtension, () => false)
   await bridge_post_state($, await pane_state($))
+  await place_pane($)
   for (;;) {
     const actions = await bridge_actions($)
     if (actions === undefined) break
     for (const action of actions) await act($, action).catch(() => undefined)
   }
   await update($, companion, () => ({ linked: false, extensionVersion: '' }))
+  await place_pane($)
+}
+
+// While the VS Code view shows this session and VS Code is the only place the session draws, the
+// pane closes; it opens again when the link drops, another surface attaches, or /pane asks for it.
+let paneHidden = false
+
+async function place_pane($: EngineInterface): Promise<void> {
+  const link = await read($, companion)
+  const here = await read($, showHere)
+  const surfaces = await $.session.surfaces().catch(() => [] as string[])
+  const onlyVscode = surfaces.length > 0 && surfaces.every(s => s === 'vscode')
+  const hide = link.linked && !here && onlyVscode
+  if (hide && !paneHidden) {
+    paneHidden = true
+    await $.ui.close({ id: PANE }).catch(() => undefined)
+  } else if (!hide && paneHidden) {
+    paneHidden = false
+    await $.ui.open({ id: PANE, title: 'Conversation' }).catch(() => undefined)
+  }
 }
 
 // In VS Code with no view linked after a while, offer the extension once; a "no" is remembered.
@@ -994,8 +1015,13 @@ export const register: Register = on => {
         argumentHint: '[session id or prefix]',
       })
     }
+    await $.command.register({
+      name: 'pane',
+      description: 'Show or hide the Conversation pane in VS Code while the LLM Manager view shows this conversation',
+    })
     await restore_once($)
     await migrate_ids($)
+    paneHidden = false
     void $.ui.open({ id: PANE, title: 'Conversation' })
     // a reload keeps the pane's state but not the link; it is made again below
     await update($, companion, () => ({ linked: false, extensionVersion: '' }))
@@ -1019,6 +1045,32 @@ export const register: Register = on => {
     }
 
     return next(e)
+  })
+
+  on('command.run', { command: 'pane' }, async $ => {
+    const here = !(await read($, showHere))
+    await update($, showHere, () => here)
+    await place_pane($)
+    const linked = (await read($, companion)).linked
+    return {
+      text: here
+        ? 'The Conversation pane shows here as well as in the LLM Manager view.'
+        : linked
+          ? 'The Conversation pane is hidden while the LLM Manager view shows this conversation; /pane brings it back.'
+          : 'The Conversation pane stays here until the LLM Manager view shows this conversation; then it hides.',
+    }
+  })
+
+  // a terminal or the desktop app attaching gets the pane back; it hides again when only VS Code is left
+  on('session.attach', async ($, e, next) => {
+    const done = await next(e)
+    await place_pane($)
+    return done
+  })
+  on('session.detach', async ($, e, next) => {
+    const done = await next(e)
+    await place_pane($)
+    return done
   })
 
   if (CAPS.deleteConversation) {
@@ -1487,7 +1539,7 @@ export const register: Register = on => {
           <Text>This conversation's pane is in the LLM Manager view, in the right-hand sidebar.</Text>
           {mismatch}
           <Box flexDirection="row" gap={1}>
-            <Button key="show-here" variant="secondary" label="Show it here too" onPress={() => update($, showHere, () => true)} />
+            <Button key="show-here" variant="secondary" label="Show it here too" onPress={async () => (await update($, showHere, () => true), await place_pane($))} />
           </Box>
         </Box>
       )
@@ -1511,7 +1563,7 @@ export const register: Register = on => {
         {e.surface === 'vscode' && link.linked && here && (
           <Box key="companion-here" flexDirection="row" gap={1} alignItems="center">
             <Text dimColor>Also in the LLM Manager view.</Text>
-            <Button key="show-only-there" plain dimColor label="Show it only there" onPress={() => update($, showHere, () => false)} />
+            <Button key="show-only-there" plain dimColor label="Show it only there" onPress={async () => (await update($, showHere, () => false), await place_pane($))} />
           </Box>
         )}
         <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
