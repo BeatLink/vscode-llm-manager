@@ -949,7 +949,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)

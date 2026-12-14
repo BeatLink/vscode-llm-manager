@@ -1228,3 +1228,9 @@ details.filter[open] > summary::after {
 .notes-tree {
   margin-bottom: 6px;
 }
+
+.hint {
+  color: var(--muted);
+  font-size: 0.85em;
+  margin: 2px 4px 8px;
+}
