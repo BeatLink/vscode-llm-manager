@@ -159,14 +159,15 @@ so a tab's label matches a listed title whole or by that cut form.
   plugin pane and the view agree.
 - Each item is one linked chip: status icon (Material Design, bare glyphs with no ring: a dot for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open decision, a turning spinner for work in progress), id (`T.3.6.5`, notes `N.2`), title,
   then ▶ ✓ ✕ on open tasks. Open and active work is a blue chip; anything waiting on the person (an open
-  decision, or a branch holding one) yellow; a task waiting on something outside (CI, a review) green; finished and dropped work sits on the editor's own background with a neutral edge. A
+  decision, or a branch holding one) yellow; a task waiting on something outside (CI, a review) purple; finished work green; finished and dropped work sits on the editor's own background with a neutral edge. A
   folded branch shows `+N`; an item's note sits in its expanded details, under its title.
 - Rows run the full width: the chip stretches and its title takes the room, so ▶ ✓ ✕ line up on the
   right; rows are 32px apart and each level indents 26px.
 - Colours come from the editor's theme wherever it has one: text is the theme's foreground, a chip's
   edge is the status hue (the theme's `charts.blue`, `charts.green`, `charts.red`,
   `charts.purple`; waiting is a true yellow, not the theme's amber), mixed half into the background so
-  the edge stays soft, and its fill that hue mixed lightly into `editor.background`. No colour is fixed
+  the edge stays soft, and that hue fills only the status icon's segment; the id, title and actions stay on
+  `editor.background`. No colour is fixed
   in the stylesheet except as a fallback, so light, dark and high-contrast themes all follow.
 - A stylesheet of the person's own (`$XDG_CONFIG_HOME/vscode-llm-manager/view.css`, or the
   `vscode-llm-manager.customCss` setting) is laid over the built-in one and reloaded live when saved,

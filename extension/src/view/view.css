@@ -13,7 +13,7 @@
 }
 /* waiting on something outside (CI, a review): the theme's green */
 :root {
-  --green: var(--vscode-charts-green, #16a34a);
+  --external: var(--vscode-charts-purple, #9333ea);
 }
 body.vscode-dark,
 body.vscode-high-contrast {
@@ -140,7 +140,7 @@ select:focus-visible {
 
 .s-active { color: var(--vscode-charts-blue, #1a85ff); }
 .s-waiting { color: var(--yellow-ink); }
-.s-external { color: var(--green); }
+.s-external { color: var(--external); }
 .s-open { color: var(--vscode-foreground); }
 .s-done { color: var(--vscode-charts-green, #388a34); }
 .s-dropped { color: var(--muted); }
@@ -654,7 +654,7 @@ ul.notes .id {
   color: var(--yellow-ink);
 }
 .details-note.external {
-  color: var(--green);
+  color: var(--external);
 }
 .details.asking {
   border-color: var(--yellow);
@@ -753,20 +753,26 @@ ul.notes .chip-group > .act {
 }
 
 /* ---------------------------------------------------------------- chips, in the editor's theme:
-   the theme's text colour, a strong edge in the theme's status hue, a light fill of that hue mixed
-   into the editor background; finished items sit on the editor background itself. Light, dark and
+   the theme's text colour on the editor background, a soft edge in the status hue, and that hue
+   filling only the status icon's segment. Light, dark and
    high contrast themes all follow. */
 
 .chip-group {
   --chip-ground: var(--vscode-editor-background, #fff);
   --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
   --chip-hue: var(--chip-neutral);
-  --chip-fill: color-mix(in srgb, var(--chip-hue) 14%, var(--chip-ground));
+  --chip-fill: color-mix(in srgb, var(--chip-hue) 18%, var(--chip-ground));
   --chip-edge: color-mix(in srgb, var(--chip-hue) 45%, var(--chip-ground));
   --chip-icon: var(--chip-hue);
   color: var(--vscode-foreground);
-  background: var(--chip-fill);
+  background: var(--chip-ground);
   border: 1px solid var(--chip-edge);
+}
+/* only the status segment carries the colour; the id, title and actions stay on the light ground */
+.chip-group > .icon,
+.chip-group.t-note > .kind,
+.chip-group.t-note-decision > .kind {
+  background: var(--chip-fill);
 }
 .chip-group > .icon,
 .chip-group > .id,
@@ -802,27 +808,23 @@ ul.notes .chip-group > .act {
   --chip-edge: color-mix(in srgb, var(--vscode-foreground) 14%, var(--chip-ground));
 }
 .chip-group.t-closed {
-  --chip-fill: var(--chip-ground);
+  --chip-fill: color-mix(in srgb, var(--vscode-charts-green, #047857) 18%, var(--chip-ground));
   --chip-icon: var(--vscode-charts-green, #047857);
 }
 .chip-group.t-dropped {
-  --chip-fill: var(--chip-ground);
   --chip-icon: var(--vscode-descriptionForeground);
   color: var(--vscode-descriptionForeground);
 }
 /* waiting on something outside: CI, a review, a deploy */
 .chip-group.t-external {
-  --chip-hue: var(--green);
+  --chip-hue: var(--external);
 }
 /* Claude asks to delete it */
 .chip-group.t-staged {
   --chip-hue: var(--vscode-charts-red, var(--vscode-errorForeground, #dc2626));
 }
-.chip-group.t-note {
-  --chip-fill: var(--chip-ground);
-}
 .chip-group.t-note-decision {
-  --chip-hue: var(--vscode-charts-purple, #a78bfa);
+  --chip-hue: var(--yellow);
 }
 .row.open .chip-group {
   box-shadow: 0 0 0 1px var(--chip-edge);
