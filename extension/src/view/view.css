@@ -2,14 +2,18 @@
 
 :root {
   --gap: 6px;
-  --row: 26px;
-  --indent: 18px;
+  --row: 32px;
+  --indent: 26px;
   --line: var(--vscode-tree-indentGuidesStroke, var(--vscode-editorIndentGuide-background1, #8884));
   --muted: var(--vscode-descriptionForeground);
   --border: var(--vscode-widget-border, var(--vscode-panel-border, #8884));
   /* waiting is yellow, not the theme's amber: a fill-and-edge yellow, and a darker one for icons and text */
   --yellow: #eab308;
   --yellow-ink: #a16207;
+}
+/* waiting on something outside (CI, a review): the theme's green */
+:root {
+  --green: var(--vscode-charts-green, #16a34a);
 }
 body.vscode-dark,
 body.vscode-high-contrast {
@@ -136,6 +140,7 @@ select:focus-visible {
 
 .s-active { color: var(--vscode-charts-blue, #1a85ff); }
 .s-waiting { color: var(--yellow-ink); }
+.s-external { color: var(--green); }
 .s-open { color: var(--vscode-foreground); }
 .s-done { color: var(--vscode-charts-green, #388a34); }
 .s-dropped { color: var(--muted); }
@@ -246,7 +251,7 @@ ul.tree ul.tree {
 }
 ul.tree ul.tree > li {
   position: relative;
-  padding-left: 14px;
+  padding-left: var(--indent);
 }
 /* the branch: down from the top to the row's middle, then across */
 ul.tree ul.tree > li::before {
@@ -254,7 +259,7 @@ ul.tree ul.tree > li::before {
   position: absolute;
   left: 0;
   top: 0;
-  width: 11px;
+  width: calc(var(--indent) - 3px);
   height: calc(var(--row) / 2);
   border-left: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -648,6 +653,9 @@ ul.notes .id {
 .details-note.waiting {
   color: var(--yellow-ink);
 }
+.details-note.external {
+  color: var(--green);
+}
 .details.asking {
   border-color: var(--yellow);
 }
@@ -802,6 +810,10 @@ ul.notes .chip-group > .act {
   --chip-icon: var(--vscode-descriptionForeground);
   color: var(--vscode-descriptionForeground);
 }
+/* waiting on something outside: CI, a review, a deploy */
+.chip-group.t-external {
+  --chip-hue: var(--green);
+}
 /* Claude asks to delete it */
 .chip-group.t-staged {
   --chip-hue: var(--vscode-charts-red, var(--vscode-errorForeground, #dc2626));
@@ -833,4 +845,18 @@ ul.notes .chip-group > .act {
   .mdi.spin {
     animation: none;
   }
+}
+
+/* a row runs the full width: its chip stretches, the title takes the room, so ▶ ✓ ✕ line up on the right */
+.row > .chip-group {
+  flex: 1 1 auto;
+}
+.row > .chip-group > .title {
+  flex: 1 1 auto;
+}
+.row > .answer {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

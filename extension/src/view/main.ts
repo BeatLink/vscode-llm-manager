@@ -214,8 +214,19 @@ function tone(n: Node | Item, staged: ReadonlySet<string>): string {
   if (staged.has(n.id)) return 'staged'
   if (n.status === 'dropped') return 'dropped'
   if (is_closed(n.status)) return 'closed'
-  if (n.status === 'waiting' || ('children' in n && awaits_decision(n))) return 'waiting'
+  // yellow: waiting on the person (an open decision, or one under it); green: waiting on something
+  // outside, such as CI or a review
+  if (n.kind === 'decision' || ('children' in n && awaits_decision(n))) return 'waiting'
+  if (n.status === 'waiting') return 'external'
   return 'live'
+}
+
+// Waiting leaves, split by who they wait on: decisions wait on the person, tasks on something outside
+function waiting_on(nodes: Node[], decision: boolean): number {
+  return nodes.reduce(
+    (k, t) => k + (t.children.length === 0 ? (t.status === 'waiting' && (t.kind === 'decision') === decision ? 1 : 0) : waiting_on(t.children, decision)),
+    0,
+  )
 }
 
 function details(n: Item, where_: string): HTMLElement {
@@ -224,7 +235,7 @@ function details(n: Item, where_: string): HTMLElement {
     { class: `details${n.kind === 'decision' && !is_closed(n.status) ? ' asking' : ''}` },
     h('div', { class: 'details-title' }, n.title),
     md(n.description, 'prose', where()),
-    n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? ' waiting' : ''}` }, n.note),
+    n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? (n.kind === 'decision' ? ' waiting' : ' external') : ''}` }, n.note),
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
     comments(n),
@@ -331,7 +342,8 @@ function tasks_card(pane: PaneState): HTMLElement {
     'div',
     { class: 'counts' },
     h('span', { class: 's-active' }, mdi(STATUS_ICON.active), ` ${count(nodes, 'active')} active`),
-    h('span', { class: 's-waiting' }, mdi(STATUS_ICON.waiting), ` ${count(nodes, 'waiting')} waiting`),
+    h('span', { class: 's-waiting', title: 'decisions waiting on you' }, mdi(mdiHelp), ` ${waiting_on(nodes, true)} waiting on you`),
+    h('span', { class: 's-external', title: 'waiting on CI, a review or another outside event' }, mdi(STATUS_ICON.waiting), ` ${waiting_on(nodes, false)} waiting on others`),
     h('span', { class: 's-open' }, mdi(STATUS_ICON.open), ` ${count(nodes, 'open')} open`),
     h('span', { class: 's-done' }, mdi(STATUS_ICON.done), ` ${count(nodes, 'done')} done`),
   )
