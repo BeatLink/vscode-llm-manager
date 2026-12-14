@@ -447,6 +447,26 @@ function tasks_card(pane: PaneState): HTMLElement {
   )
 }
 
+// One block of the Decisions card (Open or Settled): its heading folds the whole block, kept like a card's
+function block(pane: PaneState, key: string, label: string, list: Item[], item: (d: Item) => HTMLElement): Child[] {
+  if (list.length === 0) return []
+  const shut = (pane.shutSections ?? []).includes(key)
+  const flip = () => soon(p => (p.shutSections = set_in(p.shutSections, key, !shut)), { type: 'shut', section: key, on: !shut })
+  return [
+    h(
+      'h3',
+      { class: 'block' },
+      h(
+        'button',
+        { class: 'fold', type: 'button', 'aria-expanded': shut ? 'false' : 'true', title: shut ? `Show the ${label.toLowerCase()} decisions` : `Hide the ${label.toLowerCase()} decisions`, onclick: flip },
+        mdi(shut ? mdiChevronRight : mdiChevronDown),
+        h('span', {}, `${label} (${list.length})`),
+      ),
+    ),
+    !shut && h('ul', { class: 'flat' }, list.map(item)),
+  ]
+}
+
 function decisions_card(pane: PaneState): HTMLElement {
   const all = pane.tasks.items.filter(i => i.kind === 'decision')
   const waiting = all.filter(i => !is_closed(i.status))
@@ -481,10 +501,8 @@ function decisions_card(pane: PaneState): HTMLElement {
     all.length === 0
       ? h('p', { class: 'muted' }, 'No decisions yet.')
       : [
-          waiting.length > 0 && h('h3', {}, 'Open'),
-          waiting.length > 0 && h('ul', { class: 'flat' }, waiting.map(item)),
-          settled.length > 0 && h('h3', {}, 'Settled'),
-          settled.length > 0 && h('ul', { class: 'flat' }, settled.map(item)),
+          ...block(pane, 'decisions:open', 'Open', waiting, item),
+          ...block(pane, 'decisions:settled', 'Settled', settled, item),
         ],
   )
 }
