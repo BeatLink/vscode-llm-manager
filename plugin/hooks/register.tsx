@@ -46,6 +46,7 @@ import {
   pane_act,
   renames_between,
   newly_asked,
+  rolled,
   note_title,
   note_tree,
   renumber,
@@ -1389,6 +1390,8 @@ export const register: Register = on => {
         const guide = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' └─' : ' ├─'])]
         const isOpen = open.has(n.id)
         const isDecision = n.kind === 'decision' && n.status === 'waiting'
+        // the status rolled up from the work under it (pending decision > active > waiting > open > done > dropped)
+        const rolledTo = rolled(n)
         const body = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' ' : ' │'])]
         const controls = n.kind === 'task' && !is_closed(n.status)
         // the title gets what the row leaves it, so it never runs under the controls
@@ -1418,7 +1421,7 @@ export const register: Register = on => {
               )}
             </Box>
             <Box width={3} flexShrink={0} justifyContent="center">
-              <Text color={COLOR[n.status]}>{isDecision ? DECISION_ICON : ICON[n.status]}</Text>
+              <Text color={COLOR[rolledTo === 'decision' ? 'waiting' : rolledTo]}>{rolledTo === 'decision' ? DECISION_ICON : ICON[rolledTo]}</Text>
             </Box>
             {linky ? (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={1} minWidth={0} columnGap={1}>

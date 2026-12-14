@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
-import { apply, normal_id, pane_text } from '../core/tree.ts'
+import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
 import { pane_act } from '../core/act.ts'
 
 const PANE = {
@@ -737,7 +737,7 @@ test('the outline gives each comment its author and text, nested and oldest firs
 
   expect(await run($, [])).toContain(
     [
-      'T.1 [waiting] Plan',
+      'T.1 [waiting; shows pending decision from below] Plan',
       '  D.1.1 [decision, waiting] Clients?',
       '    > person: clients should be plugins, per app',
       '              and each one ships alone',
@@ -1405,7 +1405,7 @@ test('a decision reads D.2.2 at its place; T.2.2 and d2.2 still find it', async 
     { op: 'add', parent: 'T.1', title: 'Step' },
     { op: 'add', parent: 'T.1', title: 'Which?', options: ['A', 'B'] },
   ])
-  expect(out).toContain('T.1 [waiting] Plan\n  T.1.1 [open] Step\n  D.1.2 [decision, waiting] Which?')
+  expect(out).toContain('T.1 [waiting; shows pending decision from below] Plan\n  T.1.1 [open] Step\n  D.1.2 [decision, waiting] Which?')
   expect(await run($, [{ op: 'update', id: 'T.1.2', note: 'by place' }])).toMatch(/updated D.1\.2/)
   expect(await run($, [{ op: 'update', id: 'd1.2', status: 'done' }])).toMatch(/D.1\.2 \[decision, done\] Which\? \(by place\)/)
 })
@@ -1459,4 +1459,36 @@ test('notes have titles and form a topic tree: filed, moved and removed with wha
 
   s = apply(s, [{ op: 'remove', id: 'N.1' }], 'claude').state
   expect(s.notes).toEqual([])
+})
+
+test('a parent shows the highest-ranking status under it: pending decision, active, waiting, open, done, dropped', () => {
+  let s = apply({ items: [], roots: 0, counters: {} }, [
+    { op: 'add', title: 'Feature', status: 'done' },
+    { op: 'add', parent: 'T.1', title: 'Build', status: 'done' },
+    { op: 'add', parent: 'T.1', title: 'Land', status: 'open' },
+  ], 'claude').state
+  const top = () => tree_of(s.items)[0]!
+  expect(rolled(top())).toBe('open')
+  expect(pane_text(s).join('\n')).toMatch(/T\.1 \[done; shows open from below\] Feature/)
+
+  s = apply(s, [{ op: 'update', id: 'T.1.2', status: 'active' }], 'claude').state
+  expect(rolled(top())).toBe('active')
+  s = apply(s, [{ op: 'add', parent: 'T.1.2', title: 'Ship now?', kind: 'decision', options: ['Yes'] }], 'claude').state
+  expect(rolled(top())).toBe('decision')
+
+  // all of it finished: the parent's own status shows again
+  const closed = apply(s, [{ op: 'update', id: 'D.1.2.1', status: 'done' }, { op: 'update', id: 'T.1.2', status: 'done' }], 'claude')
+  expect(rolled(tree_of(closed.state.items)[0]!)).toBe('done')
+  expect(rolled_from_below(tree_of(closed.state.items)[0]!)).toBe(false)
+
+  // closing a parent with open work under it says so
+  const early = apply(s, [{ op: 'update', id: 'T.1', status: 'done' }], 'claude')
+  expect(early.lines.join('\n')).toMatch(/note: T\.1 still shows pending decision: work under it is open \(T\.1\.2 waiting, D\.1\.2\.1 pending decision\)/)
+
+  // everything dropped reads dropped; a mix of done and dropped reads done
+  const gone = apply({ items: [], roots: 0, counters: {} }, [
+    { op: 'add', title: 'Idea', status: 'dropped' },
+    { op: 'add', parent: 'T.1', title: 'A', status: 'dropped' },
+  ], 'claude').state
+  expect(rolled(tree_of(gone.items)[0]!)).toBe('dropped')
 })

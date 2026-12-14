@@ -5,8 +5,8 @@
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
-import { awaits_decision, branches, count, descendants, is_closed, is_finished, note_title, note_tree, tree_of } from '../../../plugin/core/tree.ts'
-import type { NoteNode } from '../../../plugin/core/tree.ts'
+import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, descendants, is_closed, is_finished, note_title, note_tree, tree_of } from '../../../plugin/core/tree.ts'
+import type { NoteNode, Rolled } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
@@ -171,12 +171,19 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
   )
 }
 
-function status_icon(n: Item): HTMLElement {
-  const open_decision = n.kind === 'decision' && !is_closed(n.status)
+// A row's icon: in the tree, the status rolled up from below (a parent never shows done while work
+// under it is open), ringed when it comes from below rather than the item's own status
+function status_icon(n: Item | Node): HTMLElement {
+  const r: Rolled = 'children' in n ? rolled(n) : n.kind === 'decision' && !is_closed(n.status) ? 'decision' : n.status
+  const below = 'children' in n && rolled_from_below(n)
+  const own = n.kind === 'decision' && !is_closed(n.status) ? 'decision' : n.status
   return h(
     'span',
-    { class: `icon s-${open_decision ? 'decision' : n.status}`, title: open_decision ? 'decision' : n.status },
-    mdi(open_decision ? mdiHelp : STATUS_ICON[n.status]),
+    {
+      class: `icon s-${r}${below ? ' rolled' : ''}`,
+      title: below ? `Shows ${rolled_word(r)}: from the work under it (its own status: ${rolled_word(own)})` : rolled_word(r),
+    },
+    mdi(r === 'decision' ? mdiHelp : STATUS_ICON[r]),
   )
 }
 
@@ -242,12 +249,13 @@ function reply(n: Item, where_: string): HTMLElement {
 // (or a decision under it) yellow, Claude's delete request red, finished work plain.
 function tone(n: Node | Item, staged: ReadonlySet<string>): string {
   if (staged.has(n.id)) return 'staged'
-  if (n.status === 'dropped') return 'dropped'
-  if (is_closed(n.status)) return 'closed'
+  const r = 'children' in n ? rolled(n) : n.status
+  if (r === 'dropped') return 'dropped'
+  if (r === 'done') return 'closed'
   // yellow: waiting on the person (an open decision, or one under it); green: waiting on something
   // outside, such as CI or a review
   if (n.kind === 'decision' || ('children' in n && awaits_decision(n))) return 'waiting'
-  if (n.status === 'waiting') return 'external'
+  if (r === 'waiting') return 'external'
   return 'live'
 }
 
@@ -340,7 +348,7 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
 function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: boolean): HTMLElement {
   const hidden = hidden_statuses(pane)
   // a row whose status is filtered out still shows while anything under it is shown
-  const visible = (n: Node): boolean => !hidden.has(n.status) || n.children.some(visible)
+  const visible = (n: Node): boolean => !hidden.has(rolled(n) === 'decision' ? 'waiting' : rolled(n)) || n.children.some(visible)
   const shown = hidden.size === 0 ? nodes : nodes.filter(visible)
   // what the filter hides at this level, counted on one row at its end: "✓ 3 done · ✕ 1 dropped"
   const gone = nodes.filter(n => !visible(n))
@@ -454,6 +462,7 @@ function tasks_card(pane: PaneState): HTMLElement {
     badge('s-external', STATUS_ICON.waiting, waiting_on(nodes, false), 'Waiting', 'waiting on CI, a review or another outside event'),
     badge('s-open', STATUS_ICON.open, count(nodes, 'open'), 'Open', 'open'),
     badge('s-done', STATUS_ICON.done, count(nodes, 'done'), 'Done', 'done'),
+    badge('s-dropped', STATUS_ICON.dropped, count(nodes, 'dropped'), 'Dropped', 'dropped'),
   )
   // one line after the title: the fold controls and the filter, then space, then the counts
   // line one, after the title: the fold controls and the filter; line two: the counts, full width
