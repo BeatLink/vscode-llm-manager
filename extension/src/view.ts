@@ -10,6 +10,7 @@ import * as vscode from 'vscode'
 import { compare_versions, same_release } from '../../plugin/core/protocol.ts'
 import { choose, session_for_label } from './select.ts'
 import type { Choice } from './select.ts'
+import { unsent, unsettled } from './server.ts'
 import type { BridgeServer, Session } from './server.ts'
 import type { TabList } from './tabs.ts'
 import type { CssToView, ToView, FromView } from './view/messages.ts'
@@ -141,7 +142,8 @@ export class PaneView implements vscode.WebviewViewProvider {
       cwd: current?.cwd ?? '',
       home: os.homedir(),
       files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
-      queued: current?.actions.length ?? 0,
+      queued: current === undefined ? 0 : unsent(current),
+      holding: current === undefined ? 0 : unsettled(current),
       mismatch:
         current === undefined || same_release(current.pluginVersion, this.version)
           ? undefined

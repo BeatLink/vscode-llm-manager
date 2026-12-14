@@ -427,28 +427,31 @@ function tasks_card(pane: PaneState): HTMLElement {
   const nodes = tree_of(pane.tasks.items)
   const all = branches(nodes)
   const staged = new Set(pane.tasks.pendingDelete ?? [])
-  // Expand open stays on: finished branches fold now and as they finish (the plugin's auto-close).
-  // Expand all and Collapse all turn it off
-  const keepOpen = pane.autoClose !== false
-  const fold = (mode: 'expand' | 'collapse' | 'open') => () => {
-    const close = mode === 'open' ? !keepOpen : false
+  // Expand all, Collapse all and Expand open act once, now. Smart expand is the standing setting
+  // (the plugin's auto-close): while the agent works, a branch folds when it finishes and a new
+  // decision opens
+  const smart = pane.autoClose !== false
+  const fold = (mode: 'expand' | 'collapse' | 'open') => () =>
     soon(
       p => {
-        p.autoClose = close
         if (mode === 'expand') p.folded = []
         else if (mode === 'collapse') p.folded = all.map(n => n.id)
-        else if (close) p.folded = all.filter(is_finished).map(n => n.id)
+        else p.folded = all.filter(is_finished).map(n => n.id)
       },
-      { type: 'setting', key: 'autoClose', value: close },
+      { type: 'foldAll', section: 'tasks', mode },
     )
-    if (mode !== 'open' || close) send({ type: 'foldAll', section: 'tasks', mode })
-  }
   const tools = h(
     'div',
     { class: 'tools' },
     link_button('Expand all', fold('expand')),
     link_button('Collapse all', fold('collapse')),
-    link_button(keepOpen ? '✓ Expand open' : 'Expand open', fold('open'), keepOpen ? 'On: finished branches fold as they finish; press to turn off' : 'Fold finished branches, now and as they finish', keepOpen ? 'ghost on' : 'ghost'),
+    link_button('Expand open', fold('open'), 'Fold the finished branches now, open the rest'),
+    link_button(
+      smart ? '✓ Smart expand' : 'Smart expand',
+      () => soon(p => (p.autoClose = !smart), { type: 'setting', key: 'autoClose', value: !smart }),
+      smart ? 'On: while the agent works, finished branches fold and new decisions open; press to turn off' : 'Off: the tree stays as you leave it; press to fold finished branches and open new decisions as they come',
+      smart ? 'ghost on' : 'ghost',
+    ),
   )
   // the counts: linked badges of one width, each an icon, a number and a word
   const badge = (cls: string, icon: string, n: number, word: string, title: string) =>
@@ -1037,7 +1040,7 @@ window.addEventListener('message', (e: MessageEvent<ToView | CssToView>) => {
     laid = []
   }
   last = e.data
-  if ((e.data.queued ?? 0) === 0) laid = []
+  if ((e.data.holding ?? e.data.queued ?? 0) === 0) laid = []
   else if (e.data.pane !== undefined) for (const change of laid) change(e.data.pane)
   draw()
 })

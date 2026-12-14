@@ -482,7 +482,7 @@ async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks):
     await update($, folded, current => auto_fold_ids(start, afterItems, current, true))
   }
 
-  const asked = newly_asked(before, afterItems)
+  const asked = isAuto ? newly_asked(before, afterItems) : []
   if (asked.length > 0) await update($, expanded, current => [...new Set([...current, ...asked])])
 }
 

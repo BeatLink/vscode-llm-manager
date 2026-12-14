@@ -22,6 +22,9 @@ export type ToView = {
   mismatch?: string
   // clicks the plugin has not taken yet (it takes them between its tool calls and turns)
   queued?: number
+  // clicks the view keeps showing over this pane: the queued ones and those the plugin has taken
+  // but not yet answered with a newer pane
+  holding?: number
 }
 
 export type FromView =
