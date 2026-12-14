@@ -1118,7 +1118,7 @@ details.filter[open] > summary::after {
 .card > header > .counts {
   flex: 1 0 100%;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   container-type: inline-size;
   margin: 4px 0 2px;
   border: 1px solid var(--hairline);
@@ -1233,4 +1233,12 @@ details.filter[open] > summary::after {
   color: var(--muted);
   font-size: 0.85em;
   margin: 2px 4px 8px;
+}
+
+/* a status that comes from the work under a row: its icon ringed */
+.icon.rolled .mdi {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px currentColor;
+  padding: 1px;
+  box-sizing: content-box;
 }

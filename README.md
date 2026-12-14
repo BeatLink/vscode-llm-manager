@@ -143,8 +143,11 @@ tree, so when an item is moved or deleted the ids after it shift, and Claude is 
 | ✓ | done |
 | ✕ | dropped |
 
-A parent shows the busiest status of what is under it. Open titles are blue, titles waiting on a
-decision yellow, and finished ones dimmed.
+A parent shows the highest-ranking status of itself and everything under it, in this order: an open
+decision, active, waiting, open, done, dropped. So a parent never shows done while work under it is
+open; its icon is ringed when the status comes from below, and its own status shows on hover. Open
+titles are blue, titles waiting on a decision yellow, and finished ones dimmed. The counts above the
+tree include a Total and a Dropped badge.
 
 On each row:
 

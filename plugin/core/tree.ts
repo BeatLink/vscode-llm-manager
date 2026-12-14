@@ -328,6 +328,27 @@ export function apply(
     }
   }
 
+  // a parent closed while work under it is open still shows that work; say so
+  const tree = tree_of(items)
+  const find = (nodes: Node[], id: string): Node | undefined => {
+    for (const n of nodes) {
+      if (n.id === id) return n
+      const hit = find(n.children, id)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  for (const op of ops) {
+    if (op.op !== 'update' || (op.status !== 'done' && op.status !== 'dropped')) continue
+    const n = find(tree, normal_id(op.id))
+    if (n === undefined || !rolled_from_below(n) || ['done', 'dropped'].includes(rolled(n))) continue
+    const open = n.children.flatMap(function walk(c): Node[] {
+      const r = own_rolled(c)
+      return [...(r === 'done' || r === 'dropped' ? [] : [c]), ...c.children.flatMap(walk)]
+    })
+    lines.push(`note: ${n.id} still shows ${rolled_word(rolled(n))}: work under it is open (${open.slice(0, 5).map(c => `${c.id} ${rolled_word(own_rolled(c))}`).join(', ')})`)
+  }
+
   return {
     state: { items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}) },
     lines,
@@ -451,6 +472,35 @@ export function descendants(n: Node): number {
   return n.children.reduce((k, c) => k + 1 + descendants(c), 0)
 }
 
+// A parent's status as the pane shows it: the highest-ranking of its own and everything under it, so
+// a parent never shows done while work below is open. An open decision ranks first (the person is
+// the blocker), then active, waiting, open, done and dropped. The agent's own status stays stored.
+export type Rolled = 'decision' | ItemStatus
+export const ROLL_RANK: readonly Rolled[] = ['decision', 'active', 'waiting', 'open', 'done', 'dropped']
+
+function own_rolled(n: Item): Rolled {
+  return n.kind === 'decision' && !is_closed(n.status) ? 'decision' : n.status
+}
+
+export function rolled(n: Node): Rolled {
+  let best = own_rolled(n)
+  for (const c of n.children) {
+    const r = rolled(c)
+    if (ROLL_RANK.indexOf(r) < ROLL_RANK.indexOf(best)) best = r
+  }
+  return best
+}
+
+// the status word a rolled-up value reads as
+export function rolled_word(r: Rolled): string {
+  return r === 'decision' ? 'pending decision' : r
+}
+
+// whether what a parent shows comes from below rather than from its own status
+export function rolled_from_below(n: Node): boolean {
+  return rolled(n) !== own_rolled(n)
+}
+
 export function awaits_decision(n: Node): boolean {
   return (n.kind === 'decision' && n.status === 'waiting') || n.children.some(awaits_decision)
 }
@@ -468,7 +518,7 @@ export function thread(n: Item, depth: number): string[] {
 
 export function outline(nodes: Node[], depth = 0): string[] {
   return nodes.flatMap(n => [
-    `${'  '.repeat(depth)}${n.id} [${n.kind === 'decision' ? 'decision, ' : ''}${n.status}] ${n.title}${n.note === '' ? '' : ` (${n.note})`}`,
+    `${'  '.repeat(depth)}${n.id} [${n.kind === 'decision' ? 'decision, ' : ''}${n.status}${rolled_from_below(n) ? `; shows ${rolled_word(rolled(n))} from below` : ''}] ${n.title}${n.note === '' ? '' : ` (${n.note})`}`,
     ...thread(n, depth),
     ...outline(n.children, depth + 1),
   ])
