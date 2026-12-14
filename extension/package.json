@@ -1,0 +1,51 @@
+{
+  "name": "vscode-llm-manager",
+  "displayName": "LLM Manager",
+  "description": "The Conversation pane for Claude Code, beside your conversation: task tree, decisions, notes and usage",
+  "version": "0.37.0",
+  "publisher": "beatlink",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BeatLink/vscode-llm-manager"
+  },
+  "homepage": "https://github.com/BeatLink/vscode-llm-manager",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "vscode-llm-manager.showSessions",
+        "title": "Show connected Claude Code sessions",
+        "category": "LLM Manager"
+      },
+      {
+        "command": "vscode-llm-manager.sendAction",
+        "title": "Send an action to the last active session (debug)",
+        "category": "LLM Manager"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.js",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "~1.90.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

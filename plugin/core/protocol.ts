@@ -1,0 +1,111 @@
+// The bridge between the plugin and the companion VS Code extension (docs/companion.md).
+//
+// The extension serves HTTP on a Unix socket, one per VS Code window, named after its extension
+// host's process id; the plugin connects with $.http.fetch and its socketPath. This file holds the
+// messages both halves send and the pure rules both follow. The extension bundles it from here, so
+// the installed plugin and the extension build from the same text. No Node or engine imports.
+
+import type { ContextFill, Saved, UsageWindow } from './types.ts'
+
+// The bridge's own version. Both halves refuse a message with another one; the plugin then keeps
+// its own pane.
+export const PROTOCOL = 1
+
+// The folder the sockets live in, under $XDG_RUNTIME_DIR, or under ~/.claude/ without it.
+export const RUN_FOLDER = 'vscode-llm-manager'
+
+// How long the extension holds GET /actions open with nothing to send, and how long the plugin
+// waits before trying a window again after no answer.
+export const POLL_HOLD_MS = 25_000
+export const RETRY_MS = 10_000
+
+export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill }
+
+export type Hello = { v: number; session: string; pluginVersion: string; cwd: string }
+export type HelloReply = { v: number; extensionVersion: string }
+
+export type StateMessage = { v: number; session: string; seq: number; pane: PaneState }
+
+export type ActivityKind = 'prompt' | 'turn' | 'press' | 'focus'
+export type Activity = { v: number; session: string; at: number; kind: ActivityKind }
+
+export type Bye = { v: number; session: string }
+
+export type BarButton = 'sync' | 'summarize' | 'proceed' | 'finalize' | 'delete'
+export type FoldSection = 'tasks' | 'decisions'
+export type FoldMode = 'expand' | 'collapse' | 'open'
+
+// What a click in the view asks the plugin to do. The plugin is the only writer of state; it
+// answers each with a new /state.
+export type Action =
+  | { type: 'answer'; id: string; text: string }
+  | { type: 'comment'; id: string; text: string }
+  | { type: 'run' | 'done' | 'drop'; id: string }
+  | { type: 'fold' | 'expand'; id: string }
+  | { type: 'foldAll'; section: FoldSection; mode: FoldMode }
+  | { type: 'addTask' | 'addNote'; text: string }
+  | { type: 'removeNote'; id: string }
+  | { type: 'bar'; name: BarButton }
+  | { type: 'compact' }
+  | { type: 'setting'; key: string; value: unknown }
+  | { type: 'openFile'; path: string; line?: number }
+  | { type: 'confirmDelete' | 'keepDelete' }
+
+// GET /actions?session=<id>&after=<n> answers the actions after the n-th, and `next` to ask
+// after next time. An empty list means the hold ran out; the plugin asks again.
+export type ActionsReply = { v: number; next: number; actions: Action[] }
+
+// <pid>.json beside each socket: which window it is.
+export type WindowInfo = { v: number; pid: number; folders: string[]; extensionVersion: string }
+
+export function socket_name(pid: number): string {
+  return `${pid}.sock`
+}
+
+export function info_name(pid: number): string {
+  return `${pid}.json`
+}
+
+export function run_folder(runtimeDir: string | undefined, home: string): string {
+  return runtimeDir !== undefined && runtimeDir !== '' ? `${runtimeDir}/${RUN_FOLDER}` : `${home}/.claude/${RUN_FOLDER}/run`
+}
+
+function inside(folder: string, path: string): boolean {
+  const f = folder.endsWith('/') ? folder.slice(0, -1) : folder
+  return path === f || path.startsWith(`${f}/`)
+}
+
+// The window a session belongs to. First the window whose extension host started this session's
+// claude process (its pid among the process's ancestors): exact, even with one folder open in two
+// windows. Else the window with the deepest workspace folder holding the session's working
+// directory. Else none, and the plugin keeps its own pane.
+export function pick_window(windows: readonly WindowInfo[], ancestors: readonly number[], cwd: string): WindowInfo | undefined {
+  for (const pid of ancestors) {
+    const hit = windows.find(w => w.pid === pid)
+    if (hit !== undefined) return hit
+  }
+
+  let best: WindowInfo | undefined
+  let depth = -1
+  for (const w of windows) {
+    for (const f of w.folders) {
+      if (inside(f, cwd) && f.length > depth) {
+        best = w
+        depth = f.length
+      }
+    }
+  }
+  return best
+}
+
+export function is_window_info(x: unknown): x is WindowInfo {
+  if (typeof x !== 'object' || x === null) return false
+  const w = x as Record<string, unknown>
+  return (
+    typeof w.v === 'number' &&
+    typeof w.pid === 'number' &&
+    Array.isArray(w.folders) &&
+    w.folders.every(f => typeof f === 'string') &&
+    typeof w.extensionVersion === 'string'
+  )
+}

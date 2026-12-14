@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
+import { PROTOCOL, is_window_info, pick_window, run_folder } from '../core/protocol.ts'
+import type { WindowInfo } from '../core/protocol.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -1261,4 +1263,29 @@ test('a description draws its svg as a picture, and a diagram that cannot render
   expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('drawing')
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing diagram…|diagram: .+)$/ })).toBeDefined()
   await ui.unmount()
+})
+
+const w = (pid: number, ...folders: string[]): WindowInfo => ({ v: PROTOCOL, pid, folders, extensionVersion: '0.37.0' })
+
+test('bridge: the window whose extension host started claude wins, even with the same folder open twice', () => {
+  const windows = [w(10, '/r'), w(20, '/r')]
+  expect(pick_window(windows, [99, 20, 1], '/r/s')?.pid).toBe(20)
+})
+
+test('bridge: without one, the deepest workspace folder holding the cwd', () => {
+  const windows = [w(10, '/r'), w(20, '/r/s'), w(30, '/rs')]
+  expect(pick_window(windows, [99], '/r/s/t')?.pid).toBe(20)
+  expect(pick_window(windows, [], '/r/x')?.pid).toBe(10)
+  expect(pick_window(windows, [], '/other')).toBeUndefined()
+})
+
+test('bridge: the run folder', () => {
+  expect(run_folder('/run/user/1000', '/h')).toBe('/run/user/1000/vscode-llm-manager')
+  expect(run_folder(undefined, '/h')).toBe('/h/.claude/vscode-llm-manager/run')
+})
+
+test('bridge: a window file is checked before it is trusted', () => {
+  expect(is_window_info(w(1, '/r'))).toBe(true)
+  expect(is_window_info({ v: 1, pid: '1', folders: [], extensionVersion: '' })).toBe(false)
+  expect(is_window_info({ v: 1, pid: 1, folders: [3], extensionVersion: '' })).toBe(false)
 })

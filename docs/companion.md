@@ -31,11 +31,15 @@ One repo, one version number for both halves:
 ```
 vscode-llm-manager/
 ├── .claude-plugin/marketplace.json   source: ./plugin
-├── plugin/                            today's plugin, moved
+├── plugin/                            the plugin
+│   └── core/protocol.ts               the bridge's messages and rules, bundled by the extension
 ├── extension/                         the VS Code extension
-├── protocol/                          the bridge's message types, imported by both
 └── docs/
 ```
+
+The bridge's types live in `plugin/core/protocol.ts` rather than a top-level folder: an installed
+plugin carries only `plugin/`, and the extension's bundler reads the file from there, so both halves
+build from the same text.
 
 Moving the plugin under `plugin/` changes the marketplace entry's `source`. The plugin's name and
 store stay the same, so installs update in place.
@@ -45,16 +49,20 @@ store stay the same, so installs update in place.
 The extension serves HTTP on a Unix domain socket; the plugin connects to it with `$.http.fetch`
 and its `socketPath` option.
 
-- **Where:** `$XDG_RUNTIME_DIR/vscode-llm-manager/<window-id>.sock` (falling back to
-  `~/.claude/vscode-llm-manager/run/`), in a folder created `0700`, the socket itself `0600`. One
-  socket per VS Code window; a `<window-id>.json` beside it names the window's workspace folders and
-  the extension's version.
+- **Where:** `$XDG_RUNTIME_DIR/vscode-llm-manager/<pid>.sock` (falling back to
+  `~/.claude/vscode-llm-manager/run/`), `<pid>` the window's extension host process. The folder is
+  created `0700` and refused if it is a symlink or another user's; the socket is `0600`. A
+  `<pid>.json` beside it names the window's workspace folders and the extension's version. On start
+  the extension removes the files of windows whose process is gone.
 - **No network listener.** Nothing binds a TCP port. The traffic is plain HTTP inside a private
   socket file; TLS would add nothing a filesystem permission doesn't already give, and the plugin's
   `https:` over a socket is verified against a host name a socket doesn't have.
-- **Finding the socket:** the plugin lists the run folder and picks the window whose workspace
-  folders contain the session's working directory (the same rule the delete script uses for editor
-  windows). No match, no bridge: the plugin's own pane stays.
+- **Finding the socket:** Claude Code's extension starts the session's `claude` process from the
+  window's extension host, so the plugin walks its process's parents (`ps -o ppid=`) and takes the
+  window whose pid is among them: exact, even with one folder open in two windows. Failing that
+  (a session started in a terminal), the window whose workspace folder holds the session's working
+  directory, the deepest first. No match, no bridge: the plugin's own pane stays, and it looks again
+  every 10 seconds.
 
 ### Messages
 
@@ -62,13 +70,16 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 
 | Direction | Request | Body | Meaning |
 |---|---|---|---|
-| plugin → ext | `POST /hello` | `{ v, session, pluginVersion, title, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
+| plugin → ext | `POST /hello` | `{ v, session, pluginVersion, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
 | plugin → ext | `POST /state` | `{ v, session, seq, pane }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `seq` grows by one each time; the extension ignores an older one. |
 | plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
-| plugin → ext | `GET /actions?session=` | streamed lines | Held open; each line is one action from the webview, in order. Reopened on any drop. |
+| plugin → ext | `GET /actions?session=&after=` | `{ v, next, actions }` | A long poll: answered at once when actions wait after the `after`-th, else held up to 25 s. The plugin asks again with `after=next`; an action is dropped only once a later ask shows it arrived, so a lost answer is sent again. (The mods API's fetch resolves once the body is read, so a held stream can't be read line by line.) |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
 
-Actions (one JSON object per line):
+A message for a session that hasn't said hello is answered 404, and the plugin says hello again; a
+different `v` is answered 409.
+
+Actions:
 
 | `type` | Fields | The plugin does |
 |---|---|---|
@@ -150,8 +161,8 @@ Either half offers to install the other, once, with a confirm:
 ## Stages
 
 1. This design.
-2. The bridge in the plugin (connect, `/state`, the actions stream) and a bare extension that serves
-   the socket and logs what arrives.
+2. The bridge in the plugin (connect, `/state`, activity, the actions long poll) and a bare extension
+   that serves the socket and logs what arrives. Done in 0.37.0.
 3. A read-only view: the tree, decisions, notes, usage.
 4. Every control, as actions.
 5. Markdown, mermaid, pictures and file links in the page.
