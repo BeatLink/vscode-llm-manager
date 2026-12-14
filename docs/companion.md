@@ -158,7 +158,7 @@ so a tab's label matches a listed title whole or by that cut form.
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
 - Rows look as in the plugin pane: open and active work as a blue chip, work waiting (or holding a
-  decision) yellow, finished work an outlined muted chip; ▶ ✓ ✕ beside every open item; a folded
+  decision) yellow, finished work an outlined muted chip; ▶ ✓ ✕ joined to every open item's chip as a split button; a folded
   branch shows `+N`; an item's note sits in its expanded details, under its title.
 - A stylesheet of the person's own (`$XDG_CONFIG_HOME/vscode-llm-manager/view.css`, or the
   `vscode-llm-manager.customCss` setting) is laid over the built-in one and reloaded live when saved,
