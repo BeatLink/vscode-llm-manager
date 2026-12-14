@@ -15,6 +15,10 @@ claude plugin test plugin       # the test suite (plugin/tests/vscode-llm-manage
 claude plugin validate plugin   # the manifest, the hooks module and the state contract
 ```
 
+`validate` passes with warnings: it type-checks without `allowImportingTsExtensions`, so every
+`.ts` import is reported, plus a few older type errors in the tests' stand-ins. Real type errors show
+in a `tsc` run over `hooks/register.tsx` with the plugin-authoring types and that option on.
+
 The tests mount the pane on each surface with sample data, press its buttons and read what Claude is
 sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.session`,
 `mock.clock`, or `on('<event>', ...)`).
@@ -38,6 +42,25 @@ To try it, start VS Code or VSCodium with `--extensionDevelopmentPath=<clone>/ex
 The view is the **LLM Manager** tab in the right-hand sidebar. Its page is `src/view/main.ts` and
 `src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; after `npm run build`,
 *Developer: Reload Webviews* loads a change without restarting.
+
+## The Antigravity plugin
+
+`antigravity/` builds the Antigravity half from the same core and view (see
+[the companion design](companion.md#antigravity)).
+
+```sh
+cd antigravity
+npm ci
+npm run typecheck
+npm test                      # the pane service, the built MCP server over stdio, the hooks
+npm run build -- --preview    # dist/: server.mjs, hook.mjs, app.html, and preview.html
+npm run install:local         # copies it into ~/.gemini/config/plugins/vscode-llm-manager
+```
+
+`dist/preview.html` holds the page in a stand-in host (`scripts/preview/host.ts`) that runs the real
+`PaneService` over a store in memory, seeded from `scripts/preview/sample.json`; `?theme=dark` and
+`?expand=D.2.2` set it up for a screenshot. Chromium's headless `--virtual-time-budget` waits for the
+page to draw; Firefox's `--screenshot` fires before it does.
 
 ## Trying a change
 
@@ -68,11 +91,15 @@ variables start over.
 
 ## Releasing
 
-The plugin and the extension share one version: `plugin/.claude-plugin/plugin.json` and
-`extension/package.json` always say the same (a test checks it).
+The plugin, the extension and the Antigravity plugin share one version: `plugin/.claude-plugin/plugin.json`,
+`extension/package.json` (and lines 3 and 9 of its `package-lock.json`), `antigravity/package.json` and
+`antigravity/plugin.json` always say the same (a test checks the first two).
 
-1. Bump both versions. If `extension/package-lock.json` changed, refresh `npmDepsHash` in `flake.nix`
-   (`nix run nixpkgs#prefetch-npm-deps -- extension/package-lock.json`) and check `nix build .#vscode-extension`.
+1. Bump every version. Then refresh `npmDepsHash` in `flake.nix` on **every** release, not only when
+   dependencies change: the hash covers the lockfile's own version lines
+   (`nix run nixpkgs#prefetch-npm-deps -- extension/package-lock.json`). Check it with
+   `nix build .#vscode-extension`, and once pushed, build `github:BeatLink/vscode-llm-manager/<rev>#vscode-extension --refresh`:
+   a local build can pass on a stale hash.
 2. Run the checks above, for both halves.
 3. Package the extension: `cd extension && npm run package` writes
    `vscode-llm-manager-<version>.vsix` at the repo root.

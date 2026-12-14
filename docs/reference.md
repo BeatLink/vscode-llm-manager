@@ -33,7 +33,8 @@ Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
 ### Ids
 
 An item's id is its place: `T.1` is the first top-level item, `T.3.6.5` the fifth child of the sixth
-child of `T.3`. Notes are `N.1`, `N.2`, .... A move, an add with `position`, or a confirmed delete
+child of `T.3`. A decision keeps its place's path but takes `D` for `T` (`D.2.2`); `T.2.2` still finds
+it. Notes are `N.1`, `N.2`, .... A move, an add with `position`, or a confirmed delete
 renumbers what follows. The answer lists every rename:
 
 ```
@@ -42,15 +43,15 @@ renumbered T.3 → T.1.1, T.1.1 → T.1.2 (with what is under them)
 ```
 
 Ids that texts in the pane mention (titles, descriptions, notes, explanations, comments) are
-rewritten to match. Panes saved with the earlier letter ids (`a`, `a1`, `b6`) are converted when they
-load.
+rewritten to match. Panes saved with earlier ids (`a`, `a1`, `b6`; `t3.6.5`, `T-3.6.5`, `n2`) are
+converted when they load.
 
 ### The outline
 
 ```
 T.1 [active] Fix the login redirect
   T.1.1 [done] Reproduce it (1a2b3c4)
-  T.1.2 [decision, waiting] Keep the old URL format?
+  D.1.2 [decision, waiting] Keep the old URL format?
     > person: only for a release
 T.2 [open] Update the docs
 
@@ -83,7 +84,7 @@ Claude reads on its next turn.
 
 | You... | Claude receives |
 |---|---|
-| pick an option or answer a decision | prompt: `T.1.2 (Keep the old URL format?): only for a release` |
+| pick an option or answer a decision | prompt: `D.1.2 (Keep the old URL format?): only for a release` |
 | comment on a task | prompt: `T.1 (Fix the login redirect): <your comment>` |
 | press ▶ on a task | prompt: `T.1 (title): start working on this task now.` |
 | press ✓ or ✕ on a task | note: `The person marked T.1 (title) done in the conversation pane.` |

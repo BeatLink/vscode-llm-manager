@@ -55,7 +55,8 @@ and its `socketPath` option.
   `~/.claude/vscode-llm-manager/run/`), `<pid>` the window's extension host process. The folder is
   created `0700` and refused if it is a symlink or another user's; the socket is `0600`. A
   `<pid>.json` beside it names the window's workspace folders and the extension's version. On start
-  the extension removes the files of windows whose process is gone.
+  the extension removes the files of windows whose process is gone. A socket's path must stay under
+  about 100 bytes (the system's `sun_path` limit), which is why the folder and names are short.
 - **No network listener.** Nothing binds a TCP port. The traffic is plain HTTP inside a private
   socket file; TLS would add nothing a filesystem permission doesn't already give, and the plugin's
   `https:` over a socket is verified against a host name a socket doesn't have.
