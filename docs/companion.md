@@ -159,9 +159,8 @@ so a tab's label matches a listed title whole or by that cut form.
   plugin pane and the view agree.
 - Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
   for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open
-  decision, a running figure for work in progress), this level's number only (`2.`), then the title.
-  The full id (T.2.1.2, D.2.2) is read down the path, shown on hover, and is what a click puts in the
-  prompt; the Decisions card, which has no tree, shows full ids. ▶ ✓ ✕ show on hover at the right.
+  decision, a running figure for work in progress), the full id (T.1.3.2, D.2.2; a click puts it in the
+  prompt), then the title. ▶ ✓ ✕ show on hover at the right.
   Titles are all one weight. A folded branch shows `+N`.
 - The icon's colour carries the state: blue for open and active work, yellow for anything waiting on
   the person (an open decision, or a branch holding one), purple for a task waiting on something outside
