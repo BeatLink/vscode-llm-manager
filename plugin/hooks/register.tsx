@@ -27,6 +27,14 @@ import {
   closed_at,
   confirm_delete,
   commit_message,
+  is_push,
+  is_release,
+  release_repo,
+  notification_result,
+  watch_query,
+  watch_answer,
+  is_polled,
+  focus_of,
   count,
   descendants,
   file_refs,
@@ -587,6 +595,18 @@ async function facts_of($: EngineInterface, steps: Step[], home: string): Promis
           return path === '' ? {} : { exists: await $.fs.exists(`${path}/.git`) }
         }
 
+        // a push or a release: which repository, which commit, and whether CI runs there at all
+        if (is_push(step) || is_release(step)) {
+          const named = is_release(step) ? release_repo(step) : undefined
+          const repo =
+            named ??
+            (await $.process.run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { cwd: step.cwd })).stdout.trim()
+          if (repo === '') return {}
+          const flows = await $.process.run(['gh', 'workflow', 'list', '--repo', repo, '--json', 'id', '-q', 'length'])
+          const sha = is_push(step) ? (await $.process.run(['git', '-C', step.cwd, 'rev-parse', 'HEAD'])).stdout.trim() : undefined
+          return { repo, workflows: Number(flows.stdout.trim()) > 0, ...(sha === undefined || sha === '' ? {} : { sha }) }
+        }
+
         const message = commit_message(step)
         if (step.git >= 0 && step.w.includes('commit') && message !== '') {
           const log = await $.process.run(['git', '-C', step.cwd, 'log', '-20', '--format=%h%x09%s'])
@@ -602,34 +622,41 @@ async function facts_of($: EngineInterface, steps: Step[], home: string): Promis
   )
 }
 
+// Every watched item still open (a pull request, an Actions run, the runs on a commit or tag) is read
+// with gh and its status and note set from the answer; the agent is told of each change.
+const firstPolled = new Map<string, number>()
+
 async function poll_prs($: EngineInterface): Promise<void> {
   if (!CAPS.prPolling) return
-  const items = (await read($, tasks)).items.filter(i => i.ref?.startsWith('pr:') === true && !is_closed(i.status))
+  const items = (await read($, tasks)).items.filter(i => is_polled(i.ref) && !is_closed(i.status))
+  const now = await $.clock.now()
 
   for (const item of items) {
-    const [, repo, n] = item.ref?.match(/^pr:(.+)#(\d+)$/) ?? []
+    const ref = item.ref ?? ''
+    const query = watch_query(ref)
+    if (query === undefined) continue
+    if (!firstPolled.has(ref)) firstPolled.set(ref, now)
 
-    if (repo === undefined || n === undefined) {
-      continue
-    }
-
-    let found: PrView
-
+    let read_back: unknown
     try {
-      const ran = await $.process.run(['gh', 'pr', 'view', n, '--repo', repo, '--json', 'state,reviewDecision,statusCheckRollup'])
+      const ran = await $.process.run(query)
       if (ran.exitCode !== 0) continue
-      found = JSON.parse(ran.stdout) as PrView
+      read_back = JSON.parse(ran.stdout)
     } catch {
       continue
     }
 
-    const next = pr_status(found)
-
-    if (next.status !== item.status || next.note !== item.note) {
-      await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, ...next }], HOST.defaultAuthor).state)
-      await tell($, `${item.id} (${item.title}) is now ${next.status}: ${next.note}.`)
-    }
+    const next = watch_answer(ref, read_back, now - (firstPolled.get(ref) ?? now), pr_status as never)
+    if (next !== undefined) await settle_watch($, ref, next)
   }
+}
+
+// Sets a watched item's status and note, once, and tells the agent
+async function settle_watch($: EngineInterface, ref: string, next: { status: ItemStatus; note: string }): Promise<void> {
+  const item = by_ref((await read($, tasks)).items, ref)
+  if (item === undefined || is_closed(item.status) || (next.status === item.status && next.note === item.note)) return
+  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, ...next }], HOST.defaultAuthor).state)
+  await tell($, `${item.id} (${item.title}) is now ${next.status}: ${next.note}.`)
 }
 
 // ---------------------------------------------------------------- usage (Claude Code only)
@@ -1134,6 +1161,14 @@ export const register: Register = on => {
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
+    // a background command ended: the task that watches it takes its outcome
+    const ended = notification_result(e.text)
+    if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
+    return next(e)
+  })
+  on('session.receive', async ($, e, next) => {
+    const ended = notification_result(e.text)
+    if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
@@ -1925,6 +1960,18 @@ export const register: Register = on => {
   if (CAPS.gitToolHooks) {
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
       const ran = await next(e)
+
+      // a command left running in the background gets a task that closes when it ends
+      const bg = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
+      if (ran.deny === undefined && bg !== undefined && bg !== '') {
+        const said = ((e as { description?: string }).description ?? '').trim()
+        const label = said !== '' ? said : `Run ${e.command.split('\n')[0]!.slice(0, 70)}`
+        await write_tasks($, s => {
+          if (by_ref(s.items, `bg:${bg}`) !== undefined) return s
+          const focus = focus_of(s.items)
+          return apply(s, [{ op: 'add', ...(focus === undefined ? {} : { parent: focus }), title: label, status: 'active', note: 'running in the background', ref: `bg:${bg}` }], HOST.defaultAuthor).state
+        })
+      }
 
       if (ran.deny === undefined && /\b(git|gh)\b/.test(e.command)) {
         const out = ran.result as { stdout?: string; stderr?: string } | undefined

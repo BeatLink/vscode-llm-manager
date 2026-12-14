@@ -1,6 +1,6 @@
 {
   "name": "vscode-llm-manager-antigravity",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "private": true,
   "description": "The LLM Manager pane for Antigravity: an MCP server and app on the Claude Code plugin's core and the VS Code extension's view",
   "license": "GPL-3.0-or-later",

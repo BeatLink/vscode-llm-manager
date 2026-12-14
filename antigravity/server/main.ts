@@ -14,8 +14,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 
-import { POLL_MS, TOOL_DESCRIPTION, build_tool_schema, is_closed, load_session, pr_status } from '../../plugin/core/index.ts'
-import type { Op, PrView } from '../../plugin/core/index.ts'
+import { POLL_MS, TOOL_DESCRIPTION, build_tool_schema, is_closed, is_polled, load_session, pr_status, watch_answer, watch_query } from '../../plugin/core/index.ts'
+import type { Op } from '../../plugin/core/index.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { FileStore } from './file-store.ts'
 import type { PaneStore } from './file-store.ts'
@@ -49,22 +49,29 @@ function carry_over(dataDir: string): void {
   copyFileSync(old, mine)
 }
 
+// Every watched item still open (a pull request, an Actions run, the runs on a commit or tag) is read
+// with gh and its status and note set from the answer (plugin/core/watch.ts)
+const firstPolled = new Map<string, number>()
+
 async function poll_prs(store: PaneStore, service: PaneService): Promise<void> {
   const active = await store.getActiveSession()
   if (!active?.sessionId) return
   const saved = await load_session(store, active.sessionId)
   if (saved === undefined) return
-  for (const item of saved.tasks.items.filter(i => i.ref?.startsWith('pr:') === true && !is_closed(i.status))) {
-    const [, repo, n] = item.ref?.match(/^pr:(.+)#(\d+)$/) ?? []
-    if (repo === undefined || n === undefined) continue
+  const now = Date.now()
+  for (const item of saved.tasks.items.filter(i => is_polled(i.ref) && !is_closed(i.status))) {
+    const ref = item.ref ?? ''
+    const query = watch_query(ref)
+    if (query === undefined) continue
+    if (!firstPolled.has(ref)) firstPolled.set(ref, now)
     try {
-      const { stdout } = await run('gh', ['pr', 'view', n, '--repo', repo, '--json', 'state,reviewDecision,statusCheckRollup'])
-      const next = pr_status(JSON.parse(stdout) as PrView)
-      if (next.status !== item.status || next.note !== item.note) {
+      const { stdout } = await run(query[0]!, query.slice(1))
+      const next = watch_answer(ref, JSON.parse(stdout), now - (firstPolled.get(ref) ?? now), pr_status as never)
+      if (next !== undefined && (next.status !== item.status || next.note !== item.note)) {
         await service.change(active.sessionId, [{ op: 'update', id: item.id, ...next }], [`${item.id} (${item.title}) is now ${next.status}: ${next.note}.`])
       }
     } catch {
-      // gh missing or the PR out of reach: the next round tries again
+      // gh missing or the watch out of reach: the next round tries again
     }
   }
 }

@@ -59,6 +59,8 @@ export type AddOp = {
   options?: string[]
   explanation?: string
   ref?: string
+  // something outside for the plugin to watch and report in the item's status (see watch.ts)
+  watch?: string
   // its place among its siblings, 1 for first; absent, last
   position?: number
 }
@@ -74,6 +76,8 @@ export type UpdateOp = {
   explanation?: string
   comment?: string
   by?: CommentAuthor
+  // something outside for the plugin to watch (see watch.ts); '' stops watching
+  watch?: string
   // move it under this item, or to the top level with ''
   parent?: string
   // its place among its siblings, 1 for first
