@@ -182,9 +182,7 @@ select:focus-visible {
   padding: 1px 8px;
   color: inherit;
 }
-.row.top-row .title {
-  font-weight: 600;
-}
+
 
 /* the title and ▶ ✓ ✕ as one split button, coloured by where the item stands */
 .chip-group {
@@ -217,9 +215,6 @@ select:focus-visible {
 }
 .chip-group.t-dropped > .title {
   text-decoration: line-through;
-}
-.row.open .chip-group {
-  box-shadow: 0 0 0 1px var(--vscode-focusBorder);
 }
 .row .more {
   color: var(--muted);
@@ -753,8 +748,8 @@ ul.notes .chip-group > .act {
 }
 
 /* ---------------------------------------------------------------- chips, in the editor's theme:
-   the theme's text colour on the editor background, a soft edge in the status hue, and that hue
-   filling only the status icon's segment. Light, dark and
+   the theme's text colour on the editor background, a neutral grey edge for every state, and the
+   status hue filling only the status icon's segment (full strength, icon white, on the open row). Light, dark and
    high contrast themes all follow. */
 
 .chip-group {
@@ -762,7 +757,7 @@ ul.notes .chip-group > .act {
   --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
   --chip-hue: var(--chip-neutral);
   --chip-fill: color-mix(in srgb, var(--chip-hue) 18%, var(--chip-ground));
-  --chip-edge: color-mix(in srgb, var(--chip-hue) 45%, var(--chip-ground));
+  --chip-edge: color-mix(in srgb, var(--vscode-foreground) 18%, var(--chip-ground));
   --chip-icon: var(--chip-hue);
   color: var(--vscode-foreground);
   background: var(--chip-ground);
@@ -801,18 +796,12 @@ ul.notes .chip-group > .act {
   --chip-hue: var(--yellow);
   --chip-icon: var(--yellow-ink);
 }
-/* finished: the editor's own surface, a faint neutral edge, the check in the theme's green */
-.chip-group.t-closed,
-.chip-group.t-dropped,
-.chip-group.t-note {
-  --chip-edge: color-mix(in srgb, var(--vscode-foreground) 14%, var(--chip-ground));
-}
+/* finished: the check in the theme's green */
 .chip-group.t-closed {
-  --chip-fill: color-mix(in srgb, var(--vscode-charts-green, #047857) 18%, var(--chip-ground));
-  --chip-icon: var(--vscode-charts-green, #047857);
+  --chip-hue: var(--vscode-charts-green, #047857);
 }
 .chip-group.t-dropped {
-  --chip-icon: var(--vscode-descriptionForeground);
+  --chip-hue: var(--vscode-descriptionForeground);
   color: var(--vscode-descriptionForeground);
 }
 /* waiting on something outside: CI, a review, a deploy */
@@ -826,11 +815,10 @@ ul.notes .chip-group > .act {
 .chip-group.t-note-decision {
   --chip-hue: var(--yellow);
 }
-.row.open .chip-group {
-  box-shadow: 0 0 0 1px var(--chip-edge);
-}
-.row.top-row .chip-group > .title {
-  font-weight: 600;
+/* the open row: its status segment in the full colour, the icon white; the edge does not change */
+.row.open .chip-group > .icon {
+  background: var(--chip-hue);
+  color: #fff;
 }
 
 
