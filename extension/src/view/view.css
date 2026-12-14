@@ -833,21 +833,6 @@ ul.notes .chip-group > .act {
   font-weight: 600;
 }
 
-/* an item in progress: the spinner turns */
-.mdi.spin {
-  animation: llm-spin 1s linear infinite;
-  transform-origin: 50% 50%;
-}
-@keyframes llm-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mdi.spin {
-    animation: none;
-  }
-}
 
 /* a row runs the full width: its chip stretches, the title takes the room, so ▶ ✓ ✕ line up on the right */
 .row > .chip-group {

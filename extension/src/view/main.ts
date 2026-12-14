@@ -4,7 +4,7 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiHelp, mdiLoading, mdiPlay, mdiTimerSand } from '@mdi/js'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiHelp, mdiPlay, mdiRun, mdiTimerSand } from '@mdi/js'
 import { awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
@@ -79,7 +79,7 @@ function mdi(path: string, cls = 'mdi'): SVGSVGElement {
 }
 
 const STATUS_ICON: Record<ItemStatus, string> = {
-  active: mdiLoading,
+  active: mdiRun,
   open: mdiCircleMedium,
   waiting: mdiTimerSand,
   done: mdiCheckBold,
@@ -156,12 +156,10 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
 
 function status_icon(n: Item): HTMLElement {
   const open_decision = n.kind === 'decision' && !is_closed(n.status)
-  // work in progress turns, as a spinner (still under reduced motion)
-  const spin = !open_decision && n.status === 'active'
   return h(
     'span',
     { class: `icon s-${open_decision ? 'decision' : n.status}`, title: open_decision ? 'decision' : n.status },
-    mdi(open_decision ? mdiHelp : STATUS_ICON[n.status], spin ? 'mdi spin' : 'mdi'),
+    mdi(open_decision ? mdiHelp : STATUS_ICON[n.status]),
   )
 }
 
