@@ -350,7 +350,7 @@ function hidden_statuses(pane: PaneState): Set<string> {
 function status_filter(pane: PaneState): HTMLElement {
   const hidden = hidden_statuses(pane)
   const shownLabels = STATUSES.filter(s => !hidden.has(s.status)).map(s => s.label.toLowerCase())
-  const summary = hidden.size === 0 ? 'Showing all' : shownLabels.length === 0 ? 'Showing none' : `Showing ${shownLabels.join(', ')}`
+  const summary = hidden.size === 0 ? 'Show: all' : shownLabels.length === 0 ? 'Show: none' : `Show: ${shownLabels.length} of ${STATUSES.length}`
   const box = h('details', { class: 'filter' }) as HTMLDetailsElement
   box.open = filterOpen
   box.addEventListener('toggle', () => (filterOpen = box.open))
@@ -404,23 +404,26 @@ function tasks_card(pane: PaneState): HTMLElement {
     link_button('Collapse all', fold('collapse')),
     link_button(keepOpen ? '✓ Expand open' : 'Expand open', fold('open'), keepOpen ? 'On: finished branches fold as they finish; press to turn off' : 'Fold finished branches, now and as they finish', keepOpen ? 'ghost on' : 'ghost'),
   )
+  // the counts: linked badges of one width, each an icon, a number and a word
+  const badge = (cls: string, icon: string, n: number, word: string, title: string) =>
+    h('span', { class: `badge ${cls}`, title: `${n} ${title}` }, mdi(icon), h('b', {}, String(n)), h('span', { class: 'word' }, word))
   const counts = h(
     'div',
     { class: 'counts' },
-    h('span', { class: 's-active' }, mdi(STATUS_ICON.active), ` ${count(nodes, 'active')} active`),
-    h('span', { class: 's-waiting', title: 'decisions waiting on you' }, mdi(mdiHelp), ` ${waiting_on(nodes, true)} waiting on you`),
-    h('span', { class: 's-external', title: 'waiting on CI, a review or another outside event' }, mdi(STATUS_ICON.waiting), ` ${waiting_on(nodes, false)} waiting on others`),
-    h('span', { class: 's-open' }, mdi(STATUS_ICON.open), ` ${count(nodes, 'open')} open`),
-    h('span', { class: 's-done' }, mdi(STATUS_ICON.done), ` ${count(nodes, 'done')} done`),
+    badge('s-active', STATUS_ICON.active, count(nodes, 'active'), 'Active', 'active'),
+    badge('s-waiting', mdiHelp, waiting_on(nodes, true), 'Pending decision', 'decisions waiting on you'),
+    badge('s-external', STATUS_ICON.waiting, waiting_on(nodes, false), 'Waiting', 'waiting on CI, a review or another outside event'),
+    badge('s-open', STATUS_ICON.open, count(nodes, 'open'), 'Open', 'open'),
+    badge('s-done', STATUS_ICON.done, count(nodes, 'done'), 'Done', 'done'),
   )
-  const settings = h('div', { class: 'settings' }, status_filter(pane))
+  // one line after the title: the fold controls and the filter, then space, then the counts
+  // line one, after the title: the fold controls and the filter; line two: the counts, full width
+  const head = [h('div', { class: 'tasks-head' }, h('div', { class: 'controls' }, tools, status_filter(pane))), counts]
   return card(
     pane,
     'tasks',
     'Tasks',
-    tools,
-    counts,
-    settings,
+    head,
     staged.size > 0 &&
       h(
         'div',
