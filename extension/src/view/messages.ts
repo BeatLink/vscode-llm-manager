@@ -1,6 +1,6 @@
 // What the extension and its webview say to each other.
 
-import type { PaneState } from '../../../plugin/core/protocol.ts'
+import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import type { Via } from '../select.ts'
 
 export type ToView = {
@@ -15,4 +15,9 @@ export type ToView = {
   home: string
 }
 
-export type FromView = { type: 'ready' } | { type: 'pick'; session: string } | { type: 'open'; target: string }
+export type FromView =
+  | { type: 'ready' }
+  | { type: 'pick'; session: string }
+  | { type: 'open'; target: string }
+  // a click for the plugin: queued for the session the view shows
+  | { type: 'act'; action: Action }

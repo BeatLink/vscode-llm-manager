@@ -5,7 +5,7 @@
 // messages both halves send and the pure rules both follow. The extension bundles it from here, so
 // the installed plugin and the extension build from the same text. No Node or engine imports.
 
-import type { ContextFill, Saved, UsageWindow } from './types.ts'
+import type { ContextFill, NoteKind, Saved, UsageWindow } from './types.ts'
 
 // The bridge's own version. Both halves refuse a message with another one; the plugin then keeps
 // its own pane.
@@ -20,6 +20,21 @@ export const POLL_HOLD_MS = 25_000
 export const RETRY_MS = 10_000
 
 export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill }
+
+// The choices both panes offer for auto-compact's depth and the usage thresholds.
+export const COMPACT_DEPTHS = [
+  { value: '0', label: 'every task' },
+  { value: '1', label: 'top level' },
+  { value: '2', label: 'level 2' },
+  { value: '3', label: 'level 3' },
+]
+export const ASK_AT = [50, 70, 80, 90, 95]
+
+// The settings the view can change, and the value each takes.
+export type Setting =
+  | { key: 'autoCompact' | 'autoClose' | 'showDone'; value: boolean }
+  | { key: 'compactDepth' | 'threshold' | 'weeklyThreshold'; value: number }
+  | { key: 'noteKind'; value: NoteKind }
 
 export type Hello = { v: number; session: string; pluginVersion: string; cwd: string }
 export type HelloReply = { v: number; extensionVersion: string }
@@ -41,14 +56,19 @@ export type Action =
   | { type: 'answer'; id: string; text: string }
   | { type: 'comment'; id: string; text: string }
   | { type: 'run' | 'done' | 'drop'; id: string }
-  | { type: 'fold' | 'expand'; id: string }
+  // fold: its children shown or not; expand: its details shown or not; `on` says which way
+  | { type: 'fold' | 'expand'; id: string; on: boolean }
   | { type: 'foldAll'; section: FoldSection; mode: FoldMode }
-  | { type: 'addTask' | 'addNote'; text: string }
+  // a card of the pane shut or open
+  | { type: 'shut'; section: string; on: boolean }
+  | { type: 'addTask'; text: string }
+  | { type: 'addNote'; text: string; kind?: NoteKind }
   | { type: 'removeNote'; id: string }
+  // puts "<id> (<title>) " into the prompt box, as pressing an id does in the plugin's pane
+  | { type: 'ref'; id: string }
   | { type: 'bar'; name: BarButton }
   | { type: 'compact' }
-  | { type: 'setting'; key: string; value: unknown }
-  | { type: 'openFile'; path: string; line?: number }
+  | ({ type: 'setting' } & Setting)
   | { type: 'confirmDelete' | 'keepDelete' }
 
 // GET /actions?session=<id>&after=<n> answers the actions after the n-th, and `next` to ask

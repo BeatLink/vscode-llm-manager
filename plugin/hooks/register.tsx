@@ -59,7 +59,7 @@ import {
 } from '../core/index.ts'
 import { drawn, home_now } from './media.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_linked, bridge_post_state } from './bridge.ts'
-import { RETRY_MS } from '../core/protocol.ts'
+import { ASK_AT, COMPACT_DEPTHS, RETRY_MS } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
 
@@ -101,13 +101,6 @@ const COLOR: Record<ItemStatus, string> = {
   dropped: 'inactive',
 }
 
-const COMPACT_DEPTHS = [
-  { value: '0', label: 'every task' },
-  { value: '1', label: 'top level' },
-  { value: '2', label: 'level 2' },
-  { value: '3', label: 'level 3' },
-]
-
 export function subagent_brief(items: Item[], agent_type: string): string {
   return core_subagent_brief(items, agent_type, HOST)
 }
@@ -140,6 +133,7 @@ async function saved_now($: EngineInterface): Promise<Saved> {
     weeklyThreshold: await read($, weeklyThreshold),
     asked: await read($, asked),
     resumeAt: await read($, resumeAt),
+    noteKind: await read($, noteKind),
   }
 }
 
@@ -152,9 +146,113 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
   return { ...(await saved_now($)), usage: await read($, usage), context: await read($, context) }
 }
 
-// Stage 2 of the companion (docs/companion.md): the view sends no actions yet; log any that come.
+function set_in(list: string[], id: string, on: boolean): string[] {
+  return on ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)
+}
+
+// A click in the companion view (docs/companion.md), done as the same click in this pane does it.
 async function act($: EngineInterface, action: Action): Promise<void> {
-  $.ui.log(`vscode-llm-manager: action from the VS Code view: ${JSON.stringify(action)}`, { to: 'debug' })
+  const state = await read($, tasks)
+  const item = (id: string) => state.items.find(i => i.id === id)
+
+  switch (action.type) {
+    case 'answer':
+    case 'comment': {
+      const it = item(action.id)
+      if (it !== undefined) await answer($, it, action.text)
+      return
+    }
+    case 'run': {
+      const it = item(action.id)
+      if (it !== undefined) await run_task($, it)
+      return
+    }
+    case 'done':
+    case 'drop':
+      if (item(action.id) !== undefined) await mark($, action.id, action.type === 'done' ? 'done' : 'dropped')
+      return
+    case 'fold':
+      await update($, folded, list => set_in(list, action.id, action.on))
+      return
+    case 'expand':
+      await update($, expanded, list => set_in(list, action.id, action.on))
+      return
+    case 'foldAll': {
+      const tree = tree_of(state.items)
+      if (action.section === 'tasks') {
+        const all = branches(tree)
+        const shut = action.mode === 'expand' ? [] : action.mode === 'collapse' ? all : all.filter(is_finished)
+        await update($, folded, () => shut.map(n => n.id))
+      } else {
+        const decisions = state.items.filter(i => i.kind === 'decision')
+        const show = action.mode === 'expand' ? decisions : action.mode === 'collapse' ? [] : decisions.filter(d => !is_closed(d.status))
+        const ids = new Set(decisions.map(d => d.id))
+        await update($, expanded, list => [...list.filter(id => !ids.has(id)), ...show.map(d => d.id)])
+      }
+      return
+    }
+    case 'shut':
+      await update($, shutSections, list => set_in(list, action.section, action.on))
+      return
+    case 'addTask':
+      await add_task($, action.text)
+      return
+    case 'addNote':
+      if (action.kind !== undefined) await update($, noteKind, () => action.kind as NoteKind)
+      await add_note($, action.text)
+      return
+    case 'removeNote':
+      await remove_note($, action.id)
+      return
+    case 'ref': {
+      const it = item(action.id)
+      const note = (state.notes ?? []).find(n => n.id === action.id)
+      const label = it?.title ?? note?.text.slice(0, 40)
+      if (label !== undefined) await $.prompt.fill({ text: `${action.id} (${label}) `, mode: 'insert' })
+      return
+    }
+    case 'bar':
+      if (action.name === 'sync') await sync_tasks($)
+      if (action.name === 'summarize') await summarize($)
+      if (action.name === 'proceed') await proceed($)
+      if (action.name === 'finalize') await finalize($)
+      if (action.name === 'delete') await delete_conversation($)
+      return
+    case 'compact':
+      await compact_now($)
+      return
+    case 'setting':
+      switch (action.key) {
+        case 'autoCompact':
+          await update($, autoCompact, () => action.value === true)
+          return
+        case 'autoClose':
+          await update($, autoClose, () => action.value === true)
+          return
+        case 'showDone':
+          await update($, showDone, () => action.value === true)
+          return
+        case 'compactDepth':
+          if (COMPACT_DEPTHS.some(d => Number(d.value) === action.value)) await update($, compactDepth, () => action.value)
+          return
+        case 'threshold':
+          if (ASK_AT.includes(action.value)) await update($, threshold, () => action.value)
+          return
+        case 'weeklyThreshold':
+          if (ASK_AT.includes(action.value)) await update($, weeklyThreshold, () => action.value)
+          return
+        case 'noteKind':
+          if (action.value === 'note' || action.value === 'decision') await update($, noteKind, () => action.value)
+          return
+      }
+      return
+    case 'confirmDelete':
+      await delete_tasks($)
+      return
+    case 'keepDelete':
+      await keep_tasks($)
+      return
+  }
 }
 
 // The companion link: look for the window now and every RETRY_MS while unlinked; once linked, post
@@ -1035,7 +1133,7 @@ export const register: Register = on => {
         <Select
           key={`usage-threshold-${which}`}
           value={String(limits[which])}
-          options={[50, 70, 80, 90, 95].map(p => ({ value: String(p), label: `Ask ${p}%` }))}
+          options={ASK_AT.map(p => ({ value: String(p), label: `Ask ${p}%` }))}
           onSelect={value => (which === 'weekly' ? update($, weeklyThreshold, () => Number(value)) : update($, threshold, () => Number(value)))}
         />
       </Box>
