@@ -535,7 +535,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), top_bar(), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), usage_card(m.pane, m.now))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), usage_card(m.pane, m.now))
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)

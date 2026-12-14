@@ -63,6 +63,12 @@ declare module 'claude-code' {
       compactDue: boolean
       shutSections: string[]
       askDelete: boolean
+      // the companion extension's view: linked for this session, and its version
+      companion: { linked: boolean; extensionVersion: string }
+      // in VS Code with the view linked, the full pane here too (else a line pointing to the view)
+      showHere: boolean
+      // offer to install the extension (VS Code, no view after a while, not declined)
+      offerExtension: boolean
     }
   }
 }

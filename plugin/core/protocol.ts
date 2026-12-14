@@ -78,6 +78,30 @@ export type ActionsReply = { v: number; next: number; actions: Action[] }
 // <pid>.json beside each socket: which window it is.
 export type WindowInfo = { v: number; pid: number; folders: string[]; extensionVersion: string }
 
+// The extension as its marketplace knows it, and its package on the matching GitHub release.
+export const EXTENSION_ID = 'beatlink.vscode-llm-manager'
+export function vsix_url(version: string): string {
+  return `https://github.com/BeatLink/vscode-llm-manager/releases/download/v${version}/vscode-llm-manager-${version}.vsix`
+}
+
+// Two versions of the pair belong together when their major and minor numbers match; a patch on
+// one half alone is fine.
+export function same_release(a: string, b: string): boolean {
+  const mm = (v: string) => /^(\d+)\.(\d+)\./.exec(`${v}.`)?.slice(1, 3).join('.') ?? v
+  return a === '' || b === '' || mm(a) === mm(b)
+}
+
+// Below zero when a is the older version, above when newer, zero when the same.
+export function compare_versions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map(n => Number.parseInt(n, 10) || 0)
+  const pb = b.split(/[.-]/).map(n => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (d !== 0) return d
+  }
+  return 0
+}
+
 export function socket_name(pid: number): string {
   return `${pid}.sock`
 }

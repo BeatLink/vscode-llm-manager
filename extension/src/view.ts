@@ -6,6 +6,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 
+import { compare_versions, same_release } from '../../plugin/core/protocol.ts'
 import { choose, session_for_label } from './select.ts'
 import type { Choice } from './select.ts'
 import type { BridgeServer, Session } from './server.ts'
@@ -37,7 +38,10 @@ export class PaneView implements vscode.WebviewViewProvider {
   private readonly bridge: BridgeServer
   private readonly tabs: TabList
 
-  constructor(extensionUri: vscode.Uri, bridge: BridgeServer, tabs: TabList) {
+  private readonly version: string
+
+  constructor(extensionUri: vscode.Uri, bridge: BridgeServer, tabs: TabList, version: string) {
+    this.version = version
     this.extensionUri = extensionUri
     this.bridge = bridge
     this.tabs = tabs
@@ -118,6 +122,10 @@ export class PaneView implements vscode.WebviewViewProvider {
       cwd: current?.cwd ?? '',
       home: os.homedir(),
       files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
+      mismatch:
+        current === undefined || same_release(current.pluginVersion, this.version)
+          ? undefined
+          : `This conversation's plugin is ${current.pluginVersion} and the extension ${this.version}: update the ${compare_versions(current.pluginVersion, this.version) < 0 ? 'plugin' : 'extension'}.`,
     }
     void this.view?.webview.postMessage(message)
   }

@@ -140,9 +140,6 @@ workspace storage) with Node's built-in `node:sqlite`, read only; a VS Code whos
 no `node:sqlite` skips that layer. Claude Code cuts a long title to 24 characters and an ellipsis,
 so a tab's label matches a listed title whole or by that cut form.
 
-While the extension is connected for a session, the plugin draws a one-line pane pointing to the
-sidebar (or closes its pane); the terminal and the Desktop app keep the full plugin pane.
-
 ## Rendering in the webview
 
 - Markdown with [marked](https://github.com/markedjs/marked) (GitHub flavour, line breaks kept),
@@ -167,15 +164,28 @@ sidebar (or closes its pane); the terminal and the Desktop app keep the full plu
 
 Either half offers to install the other, once, with a confirm:
 
-- **The extension** runs `claude plugin list` on start. Missing the plugin: "Install the Claude Code
-  plugin?" On yes, `claude plugin marketplace add BeatLink/vscode-llm-manager` and
-  `claude plugin install vscode-llm-manager@vscode-llm-manager`, then a note to run
-  `/reload-plugins`.
-- **The plugin**, in a VS Code session with no socket after a few seconds, offers to run
-  `code --install-extension` (or `codium`) with the extension from Open VSX, or the `.vsix` from the
-  matching GitHub release.
-- **Versions:** `/hello` carries both versions. A different minor version shows a notice naming the
-  half to update; the bridge still runs when the protocol version `v` matches.
+- **The extension**, a few seconds after start, runs `claude plugin list --json` (the `claude` on
+  PATH, else the one Claude Code's extension carries). Missing the plugin: "Install it?" with
+  *Install*, *Not now* and *Don't ask again*. *Install* runs
+  `claude plugin marketplace add BeatLink/vscode-llm-manager` and
+  `claude plugin install vscode-llm-manager@vscode-llm-manager`, then asks for `/reload-plugins` in
+  open conversations. A plugin that is installed but turned off is pointed out.
+- **The plugin**, in a session drawn in VS Code with no view linked 20 seconds after start, shows a
+  card in its pane: *Install* or *No thanks* (remembered). *Install* runs
+  `scripts/install-extension.sh`, which finds the editor's own command line beside its main process
+  (`VSCODE_PID`), so the extension goes into the editor in use, and installs
+  `beatlink.vscode-llm-manager` from its marketplace, else the `.vsix` from the GitHub release
+  matching the plugin's version.
+- **Versions:** the two halves belong together when their major and minor numbers match. Either
+  half says when they don't and names the one to update: the extension in a notice (with *Update
+  the plugin* when the plugin is older) and at the top of the view, the plugin at the top of its
+  pane. The bridge still runs as long as the protocol version `v` matches.
+
+## The plugin pane beside the view
+
+While the view is linked for a session, the plugin's pane in VS Code steps aside to one line
+pointing to the view, with *Show it here too*; shown again, it carries *Show it only there*. The
+terminal and the desktop app keep the whole pane.
 
 ## Stages
 
@@ -188,5 +198,5 @@ Either half offers to install the other, once, with a confirm:
    and are confirmed by the next `/state`.
 5. Markdown, mermaid, pictures and file links in the page. Done: markdown, mermaid and links in
    0.39.0, pictures in 0.41.0.
-6. The install offers both ways, the version check, the plugin pane stepping aside.
+6. The install offers both ways, the version check, the plugin pane stepping aside. Done in 0.42.0.
 7. Packaging: the `.vsix` on GitHub releases and Open VSX; README and screenshots.

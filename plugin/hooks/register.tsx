@@ -58,8 +58,8 @@ import {
   worktree_path,
 } from '../core/index.ts'
 import { drawn, home_now } from './media.ts'
-import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_linked, bridge_post_state } from './bridge.ts'
-import { ASK_AT, COMPACT_DEPTHS, RETRY_MS } from '../core/protocol.ts'
+import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state } from './bridge.ts'
+import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
 
@@ -89,6 +89,9 @@ const context = atom({ plugin: 'vscode-llm-manager', key: 'context' } as const, 
 const asked = atom({ plugin: 'vscode-llm-manager', key: 'asked' } as const, [] as string[])
 const resumeAt = atom({ plugin: 'vscode-llm-manager', key: 'resumeAt' } as const, 0)
 const noteKind = atom({ plugin: 'vscode-llm-manager', key: 'noteKind' } as const, 'note' as NoteKind)
+const companion = atom({ plugin: 'vscode-llm-manager', key: 'companion' } as const, { linked: false, extensionVersion: '' })
+const showHere = atom({ plugin: 'vscode-llm-manager', key: 'showHere' } as const, false)
+const offerExtension = atom({ plugin: 'vscode-llm-manager', key: 'offerExtension' } as const, false)
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
@@ -271,12 +274,57 @@ function bridge_start($: EngineInterface): void {
 
 async function link_up($: EngineInterface): Promise<void> {
   if (!(await bridge_connect($))) return
+  await update($, companion, () => ({ linked: true, extensionVersion: bridge_extension_version() }))
+  await update($, offerExtension, () => false)
   await bridge_post_state($, await pane_state($))
   for (;;) {
     const actions = await bridge_actions($)
-    if (actions === undefined) return
+    if (actions === undefined) break
     for (const action of actions) await act($, action).catch(() => undefined)
   }
+  await update($, companion, () => ({ linked: false, extensionVersion: '' }))
+}
+
+// In VS Code with no view linked after a while, offer the extension once; a "no" is remembered.
+const OFFER_AFTER_MS = 20_000
+const OFFER_KEY = 'extensionOffer'
+
+async function maybe_offer($: EngineInterface): Promise<void> {
+  if (bridge_linked()) return
+  const surfaces = await $.session.surfaces().catch(() => [] as string[])
+  if (!surfaces.includes('vscode')) return
+  if ((await $.store.get(OFFER_KEY)) === 'declined') return
+  await update($, offerExtension, () => true)
+}
+
+async function decline_extension($: EngineInterface): Promise<void> {
+  await $.store.set(OFFER_KEY, 'declined')
+  await update($, offerExtension, () => false)
+}
+
+async function install_extension($: EngineInterface): Promise<void> {
+  $.ui.toast('Installing the LLM Manager extension…')
+  const version = await plugin_version($)
+  const pid = (await $.env.get('VSCODE_PID')) ?? ''
+  const ran = await $.process
+    .run(['sh', `${$.plugin.root}/scripts/install-extension.sh`, pid, EXTENSION_ID, vsix_url(version)], { timeoutMs: 180_000 })
+    .catch((e: unknown) => ({ exitCode: 1, stdout: '', stderr: e instanceof Error ? e.message : String(e) }))
+  $.ui.toast((ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'Installed.' : 'Could not install.'))
+  if (ran.exitCode === 0) {
+    await update($, offerExtension, () => false)
+    void link_up($)
+  }
+}
+
+let ownVersion: string | undefined
+async function plugin_version($: EngineInterface): Promise<string> {
+  if (ownVersion !== undefined) return ownVersion
+  try {
+    ownVersion = (JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))) as { version?: string }).version ?? ''
+  } catch {
+    ownVersion = ''
+  }
+  return ownVersion
 }
 
 // After a change; a burst of changes goes as one post.
@@ -949,7 +997,10 @@ export const register: Register = on => {
     await restore_once($)
     await migrate_ids($)
     void $.ui.open({ id: PANE, title: 'Conversation' })
+    // a reload keeps the pane's state but not the link; it is made again below
+    await update($, companion, () => ({ linked: false, extensionVersion: '' }))
     bridge_start($)
+    $.clock.after(OFFER_AFTER_MS, () => void maybe_offer($))
     if (CAPS.prPolling) {
       $.clock.every(POLL_MS, () => void poll_prs($))
     }
@@ -1419,8 +1470,50 @@ export const register: Register = on => {
     const sessionId = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
     const peer = CAPS.sessionIds && sessionId !== '' ? await peer_of($, sessionId, now) : { name: '', address: '' }
 
+    // The companion view (docs/companion.md): in VS Code, while it shows this session, this pane
+    // steps aside to one line; elsewhere, or on request, it stays whole
+    const link = await read($, companion)
+    const here = await read($, showHere)
+    const mine = await plugin_version($)
+    const mismatch =
+      link.linked && !same_release(mine, link.extensionVersion) ? (
+        <Text key="companion-mismatch" color="warning">
+          {`The LLM Manager extension is ${link.extensionVersion} and this plugin ${mine}: update the ${compare_versions(mine, link.extensionVersion) < 0 ? 'plugin' : 'extension'} so the two match.`}
+        </Text>
+      ) : undefined
+    if (e.surface === 'vscode' && link.linked && !here) {
+      return (
+        <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
+          <Text>This conversation's pane is in the LLM Manager view, in the right-hand sidebar.</Text>
+          {mismatch}
+          <Box flexDirection="row" gap={1}>
+            <Button key="show-here" variant="secondary" label="Show it here too" onPress={() => update($, showHere, () => true)} />
+          </Box>
+        </Box>
+      )
+    }
+    const offer =
+      e.surface === 'vscode' && !link.linked && (await read($, offerExtension)) ? (
+        <Box key="card-extension" flexDirection="column" gap={1} borderStyle="round" borderColor="suggestion" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+          <Text bold>Get the LLM Manager view for VS Code</Text>
+          <Text>A view in the right-hand sidebar with this pane's tree, decisions and notes, drawn with the editor's own look.</Text>
+          <Box flexDirection="row" gap={1}>
+            <Button key="extension-install" variant="primary" label="Install" onPress={() => install_extension($)} />
+            <Button key="extension-decline" variant="secondary" label="No thanks" onPress={() => decline_extension($)} />
+          </Box>
+        </Box>
+      ) : undefined
+
     return (
       <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
+        {offer}
+        {mismatch}
+        {e.surface === 'vscode' && link.linked && here && (
+          <Box key="companion-here" flexDirection="row" gap={1} alignItems="center">
+            <Text dimColor>Also in the LLM Manager view.</Text>
+            <Button key="show-only-there" plain dimColor label="Show it only there" onPress={() => update($, showHere, () => false)} />
+          </Box>
+        )}
         <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
           <Button key="sync-tasks" variant="secondary" label="Sync tasks" onPress={() => sync_tasks($)} />
           <Button key="summarize" variant="secondary" label="Summarize" onPress={() => summarize($)} />

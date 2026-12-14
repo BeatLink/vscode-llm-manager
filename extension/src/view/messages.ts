@@ -15,6 +15,8 @@ export type ToView = {
   home: string
   // the page's address for the file at / ; a picture's path is appended to it
   files: string
+  // set when the shown session's plugin and this extension aren't the same release
+  mismatch?: string
 }
 
 export type FromView =
