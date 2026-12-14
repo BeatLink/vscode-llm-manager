@@ -160,13 +160,14 @@ so a tab's label matches a listed title whole or by that cut form.
 - Each item is one linked chip: status icon (Material Design, bare glyphs with no ring: a dot for open,
   an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open decision,
   a running figure for work in progress), id (`T.3.6.5`, decisions `D.2.2`, notes `N.2`), title, then
-  ▶ ✓ ✕ on open tasks. Titles are all the same weight, top level included. A folded branch shows `+N`;
+  ▶ ✓ ✕ on open tasks, shown while the row is hovered. Titles are all the same weight, top level included. A folded branch shows `+N`;
   an item's note sits in its expanded details, under its title.
 - Only the status segment is coloured, lightly: blue for open and active work, yellow for anything
   waiting on the person (an open decision, or a branch holding one), purple for a task waiting on
   something outside (CI, a review), green for done, grey for dropped. The id, title and actions sit on
   `editor.background`, and every chip has the same thin hairline edge (as light as Halon's card hairline) whatever its state. The open
-  (expanded) row is marked only by its status segment turning the full colour with a white icon.
+  (expanded) row is marked by its status segment turning the full colour with a white icon, and its
+  details hang straight under it, the row's bottom edge shared as their top edge.
 - Rows run the full width: the chip stretches and its title takes the room, so ▶ ✓ ✕ line up on the
   right; rows are 32px apart and each level indents 26px.
 - Colours come from the editor's theme wherever it has one (`foreground`, `editor.background`,

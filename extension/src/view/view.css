@@ -7,6 +7,8 @@
   --line: var(--vscode-tree-indentGuidesStroke, var(--vscode-editorIndentGuide-background1, #8884));
   --muted: var(--vscode-descriptionForeground);
   --border: var(--vscode-widget-border, var(--vscode-panel-border, #8884));
+  /* the chips' and details' edge: as light as Halon's hairline */
+  --hairline: color-mix(in srgb, var(--vscode-foreground) 11%, var(--vscode-editor-background, #fff));
   /* waiting is yellow, not the theme's amber: a fill-and-edge yellow, and a darker one for icons and text */
   --yellow: #eab308;
   --yellow-ink: #a16207;
@@ -280,9 +282,9 @@ ul.tree ul.tree > li > .row > .leaf {
 .details {
   min-width: 0;
   overflow-wrap: break-word;
-  margin: 2px 0 6px 19px;
+  margin: 2px 0 6px 20px;
   padding: 6px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--vscode-editor-background);
 }
@@ -757,7 +759,7 @@ ul.notes .chip-group > .act {
   --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
   --chip-hue: var(--chip-neutral);
   --chip-fill: color-mix(in srgb, var(--chip-hue) 18%, var(--chip-ground));
-  --chip-edge: color-mix(in srgb, var(--vscode-foreground) 11%, var(--chip-ground));
+  --chip-edge: var(--hairline);
   --chip-icon: var(--chip-hue);
   color: var(--vscode-foreground);
   background: var(--chip-ground);
@@ -834,4 +836,21 @@ ul.notes .chip-group > .act {
   max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* an expanded row joins its details: the row's bottom edge is the details' top edge
+   (the chip is 22px tall, centred in the row) */
+.row.open > .chip-group {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.row.open + .details {
+  margin-top: calc((22px - var(--row)) / 2 - 1px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* ▶ ✓ ✕ show on hover (or keyboard focus); the title takes their room otherwise */
+.row:not(:hover):not(:focus-within) > .chip-group > .act {
+  display: none;
 }
