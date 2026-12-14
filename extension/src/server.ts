@@ -21,10 +21,28 @@ export type Session = {
   // the actions not yet taken; `base` is how many were taken before them
   actions: Action[]
   base: number
+  // actions the plugin has taken but not yet answered with a new pane, and since when: until that
+  // pane comes, the view keeps showing the clicks over the older one (else they look undone)
+  settling?: { count: number; since: number }
+  // how many actions (counted from the first ever) have been sent to the plugin
+  sent?: number
   waiters: Set<() => void>
 }
 
 const BODY_LIMIT = 16 * 1024 * 1024
+export const SETTLE_MS = 3000
+
+// The clicks the view should still show over the pane it has: those not yet taken, and those taken
+// but not yet answered by a new pane
+export function unsettled(s: Session, now = Date.now()): number {
+  const settling = s.settling !== undefined && now - s.settling.since < SETTLE_MS ? s.settling.count : 0
+  return unsent(s) + settling
+}
+
+// the clicks the plugin has not been sent yet: those waiting on it (it takes them between steps)
+export function unsent(s: Session): number {
+  return Math.max(0, s.base + s.actions.length - Math.max(s.sent ?? 0, s.base))
+}
 
 function alive(pid: number): boolean {
   try {
@@ -214,6 +232,7 @@ export class BridgeServer {
     if (seq <= s.seq) return [200, { v: PROTOCOL, kept: false }]
     s.seq = seq
     s.pane = msg.pane as PaneState
+    s.settling = undefined
     const items = s.pane?.tasks?.items?.length ?? 0
     const notes = s.pane?.tasks?.notes?.length ?? 0
     this.log(`state ${seq}: session ${s.id}, ${items} items, ${notes} notes`)
@@ -256,7 +275,15 @@ export class BridgeServer {
       const seen = Math.max(0, Math.min(after - s.base, s.actions.length))
       s.actions.splice(0, seen)
       s.base += seen
-      if (seen > 0) this.onChange(s)
+      // what goes out now is taken by the plugin; it stays held in the view until a newer pane comes
+      const fresh = s.base + s.actions.length - Math.max(s.sent ?? 0, s.base)
+      if (fresh > 0) {
+        s.sent = s.base + s.actions.length
+        s.settling = { count: (s.settling?.count ?? 0) + fresh, since: Date.now() }
+        this.onChange(s)
+        // a click that changes nothing sends no new pane; it stops counting after a while
+        setTimeout(() => this.onChange(s), SETTLE_MS + 50)
+      }
       return { v: PROTOCOL, next: s.base + s.actions.length, actions: [...s.actions] }
     }
 

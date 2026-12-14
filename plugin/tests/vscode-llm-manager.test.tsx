@@ -3,7 +3,8 @@ import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
-import { pane_act } from '../core/act.ts'
+import { pane_act, with_tasks } from '../core/act.ts'
+import { steps_of, track } from '../core/git.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -767,8 +768,8 @@ test('after a failed chain, steps with evidence are tracked and the rest are not
   })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T.1.1 \[open\] Worktree x \(worktree-x\)/)
-  expect(tree).toMatch(/    T.1\.1\.1 \[open\] Commit feat: real \(abc1234\)/)
+  expect(tree).toMatch(/  T.1.1 \[active\] Worktree x \(worktree-x\)/)
+  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Commit feat: real \(abc1234\)/)
   expect(tree).not.toMatch(/never ran/)
 })
 
@@ -1491,4 +1492,27 @@ test('a parent shows the highest-ranking status under it: pending decision, acti
     { op: 'add', parent: 'T.1', title: 'A', status: 'dropped' },
   ], 'claude').state
   expect(rolled(tree_of(gone.items)[0]!)).toBe('dropped')
+})
+
+test('Smart expand off leaves a new decision closed; the same answer twice is taken once', () => {
+  const host = { id: 'claude-code', agent: 'Claude', defaultAuthor: 'claude', capabilities: {} } as never
+  const empty = { tasks: { items: [], roots: 0, counters: {} }, expanded: [] }
+  const ask = (s: object) => with_tasks(s as never, t => apply(t, [{ op: 'add', kind: 'decision', title: 'Pick', options: ['A'] }], 'claude').state, host)
+  expect(ask({ ...empty, autoClose: false }).expanded).toEqual([])
+  const asked = ask(empty)
+  expect(asked.expanded).toEqual(['D.1'])
+
+  const once = pane_act(asked, { type: 'answer', id: 'D.1', text: 'A' }, host)
+  expect(once.effects).toHaveLength(1)
+  const twice = pane_act(once.saved, { type: 'answer', id: 'D.1', text: 'A' }, host)
+  expect(twice.effects).toEqual([])
+  expect(twice.saved.tasks.items[0]?.comments).toHaveLength(1)
+})
+
+test('a commit goes in as done, titled by its first line; one with no message or hash adds nothing', () => {
+  const start = apply({ items: [], roots: 0, counters: {} }, [{ op: 'add', title: 'Work', status: 'active' }], 'claude').state
+  const run = (command: string, output = '', facts: { hash?: string }[] = [{}]) => track(start, steps_of(command, '/r', '/h'), output, facts, false)
+  expect(pane_text(run('git commit -m "fix: one\n\nbody"', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit fix: one \(abc1234\)/)
+  expect(pane_text(run('git commit -F msg.txt', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit abc1234 \(abc1234\)/)
+  expect(run('git commit -F msg.txt').items).toHaveLength(1)
 })

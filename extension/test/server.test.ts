@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import { after, before, test } from 'node:test'
 
 import { PROTOCOL } from '../../plugin/core/protocol.ts'
-import { BridgeServer, private_folder } from '../src/server.ts'
+import { BridgeServer, SETTLE_MS, private_folder, unsent, unsettled } from '../src/server.ts'
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-bridge-'))
 const run = path.join(folder, 'run')
@@ -92,4 +92,28 @@ test('actions: a long poll answers when one is queued, holds otherwise, and each
   const next = await call('GET', '/actions?session=s2&after=1')
   assert.deepEqual(next.body, { v: PROTOCOL, next: 2, actions: [{ type: 'bar', name: 'sync' }] })
   assert.deepEqual(server.sessions.get('s2')?.actions, [{ type: 'bar', name: 'sync' }])
+})
+
+test('a click the plugin has taken is held until its new pane comes, so the view does not undo it', async () => {
+  await call('POST', '/hello', { v: PROTOCOL, session: 's9', pluginVersion: '', cwd: '/r' })
+  const s = () => server.sessions.get('s9')!
+
+  server.queue('s9', { type: 'fold', id: 'T.1', on: true })
+  assert.equal(unsettled(s()), 1)
+  assert.equal(unsent(s()), 1)
+  await call('GET', '/actions?session=s9&after=0')
+  // the plugin has it, and asks for the next ones before its new pane is posted
+  const polling = call('GET', '/actions?session=s9&after=1')
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(unsent(s()), 0, 'no longer waiting on the plugin')
+  assert.equal(unsettled(s()), 1, 'still held: no newer pane yet')
+
+  await call('POST', '/state', { v: PROTOCOL, session: 's9', seq: 1, pane: { tasks: { items: [] } } })
+  assert.equal(unsettled(s()), 0, 'the new pane settles it')
+
+  // a click that sends no pane stops being held after a while
+  server.queue('s9', { type: 'ref', id: 'T.1' })
+  await polling
+  assert.equal(unsettled(s()), 1)
+  assert.equal(unsettled(s(), Date.now() + SETTLE_MS + 1), 0)
 })

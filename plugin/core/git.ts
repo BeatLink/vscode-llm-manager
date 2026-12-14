@@ -149,19 +149,23 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
       const message = commit_message(step)
       const head = output.match(/^\[([^\]\s]+)[^\]]*?\s([0-9a-f]{7,})\]\s*(.*)$/m)
       const hash = fact.hash ?? head?.[2] ?? ''
-      const title = message !== '' ? message : (head?.[3] ?? 'Commit')
+      const subject = message !== '' ? message : (head?.[3] ?? '')
       const tree = worktree_in(items, command)
 
-      if (hasFailed && fact.hash === undefined) {
+      // nothing to show for it: no message we could read and no hash (it made no commit)
+      if ((hasFailed && fact.hash === undefined) || (subject === '' && hash === '')) {
         state = apply(state, ops).state
         continue
       }
 
+      // a commit is a record of work done, not work to do: it goes in as done, so nobody has to
+      // close it; its first line is its title (the hash when the message could not be read)
+      const first = subject.split('\n')[0]?.trim() ?? ''
       ops.push({
         op: 'add',
         ...under(tree?.id ?? focus),
-        title: `Commit ${title}`,
-        status: tree === undefined ? 'done' : 'open',
+        title: `Commit ${first !== '' ? first : hash}`,
+        status: 'done',
         note: hash,
       })
     } else if (gh >= 0 && w[gh + 1] === 'pr' && w[gh + 2] === 'create') {

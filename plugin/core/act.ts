@@ -67,7 +67,7 @@ export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: 
     next = { ...next, folded: auto_fold_ids(start, tasks.items, next.folded ?? [], true) }
   }
   // a decision just put to the person opens, so its question shows without a click
-  const asked = newly_asked(before, tasks.items)
+  const asked = (next.autoClose ?? true) ? newly_asked(before, tasks.items) : []
   if (asked.length > 0) next = { ...next, expanded: [...new Set([...next.expanded, ...asked])] }
   return next
 }
@@ -98,6 +98,8 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       const it = item(action.id)
       const reply = action.text.trim()
       if (it === undefined || reply === '') return none(saved)
+      // the same answer again (a click sent twice) changes nothing and tells the agent nothing
+      if (action.type === 'answer' && it.kind === 'decision' && is_closed(it.status) && it.note === reply) return none(saved)
       let next = saved
       // an answer settles a decision; a comment on one, settled or not, leaves its answer as it is
       if (it.kind === 'decision' && action.type === 'answer') {

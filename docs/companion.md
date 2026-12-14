@@ -158,15 +158,20 @@ so a tab's label matches a listed title whole or by that cut form.
   `~/` paths, found by the plugin's own `file_refs` and resolved against the session's working
   directory; web links open in the browser.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has Expand all,
-  Collapse all and Expand open. On Tasks, Expand open stays on (✓): it folds finished branches now and
-  as they finish (the plugin's auto-close); Expand all or Collapse all turns it off. Fold state lives in
-  the plugin, so the plugin pane and the view agree.
+  Collapse all and Expand open, each acting once. On Tasks, Smart expand (✓ when on; setting
+  `autoClose`) is the standing behaviour: while the agent works, a branch folds when it finishes and a
+  new decision opens; off, the tree stays as the person leaves it. Fold state lives in the plugin, so
+  the plugin pane and the view agree.
+- A click shows at once. The extension tells the view how many clicks the plugin hasn't been sent yet
+  (`queued`, shown as a line under the bar) and how many it should keep showing (`holding`: those plus
+  the ones the plugin has taken but not yet answered with a newer pane, for up to 3 s), so a pane that
+  comes in between doesn't undo the click.
 - A status filter (a dropdown of checkboxes: active, open, waiting, done, dropped) picks which rows the
   task tree shows; a row whose status is filtered out still shows while anything under it is shown. It
   is saved with the conversation (setting `hidden`); the plugin pane's Hide done follows it.
 - Auto-compact (on/off and its depth) sits in the Usage card under the context bar it frees.
-- The Tasks header is two lines. The first holds the title, with Expand all, Collapse all, Expand open
-  and the status filter right-aligned after it. The second holds the counts as linked badges, full width
+- The Tasks header is two lines. The first holds the title, with Expand all, Collapse all, Expand open,
+  Smart expand and the status filter right-aligned after it. The second holds the counts as linked badges, full width
   and of equal width: Active, Pending decision (open decisions), Waiting (on CI, a review or another outside event), Open and
   Done.
 - Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
