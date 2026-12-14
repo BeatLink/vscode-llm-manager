@@ -150,7 +150,7 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
   const shut = (pane.shutSections ?? []).includes(key)
   return h(
     'section',
-    { class: 'card' },
+    { class: 'card', 'data-card': key },
     h(
       'header',
       {},
@@ -508,7 +508,7 @@ function decisions_card(pane: PaneState): HTMLElement {
       {},
       h(
         'div',
-        { class: `row${open ? ' open' : ''}` },
+        { class: `row${open ? ' open' : ''}`, 'data-id': d.id },
         h('button', { class: 'chev', type: 'button', onclick: flip }, mdi(open ? mdiChevronDown : mdiChevronRight)),
         chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
       ),
@@ -925,6 +925,39 @@ function top_bar(pane: PaneState): HTMLElement {
   )
 }
 
+// What the reader looks at: the first row (or card) whose top is in view, and where it sits. Rows
+// added or removed above it (the agent working) would push it away; after a redraw it is put back.
+type Anchor = { selector: string; top: number }
+function view_anchor(): Anchor | undefined {
+  const rows = document.querySelectorAll<HTMLElement>('section[data-card] [data-id], section[data-card]')
+  // the first row in view; while reading inside a tall one (an open decision), the row above
+  let inside: HTMLElement | undefined
+  let el: HTMLElement | undefined
+  for (const r of rows) {
+    const top = r.getBoundingClientRect().top
+    if (top < 0) {
+      inside = r
+      continue
+    }
+    el = top <= window.innerHeight ? r : inside
+    break
+  }
+  el ??= inside
+  if (el === undefined) return undefined
+  const card = el.closest<HTMLElement>('section[data-card]')?.dataset.card
+  if (card === undefined) return undefined
+  const id = el.dataset.id
+  const scope = `section[data-card="${CSS.escape(card)}"]`
+  return { selector: id === undefined ? scope : `${scope} [data-id="${CSS.escape(id)}"]`, top: el.getBoundingClientRect().top }
+}
+function hold_anchor(anchor: Anchor | undefined): void {
+  if (anchor === undefined) return
+  const el = document.querySelector<HTMLElement>(anchor.selector)
+  if (el === null) return
+  const moved = el.getBoundingClientRect().top - anchor.top
+  if (Math.abs(moved) >= 1) window.scrollBy(0, moved)
+}
+
 function draw(): void {
   const root = document.getElementById('root')
   const m = last
@@ -935,6 +968,7 @@ function draw(): void {
   const focusKey = focused?.dataset?.key
   const caret = focused instanceof HTMLInputElement ? ([focused.selectionStart, focused.selectionEnd] as const) : undefined
   const scroll = window.scrollY
+  const anchor = view_anchor()
 
   if (m.sessions.length === 0) {
     root.replaceChildren(
@@ -953,10 +987,12 @@ function draw(): void {
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
-    again?.focus()
+    // put the caret back without scrolling to the box: the reader stays where they are
+    again?.focus({ preventScroll: true })
     if (again instanceof HTMLInputElement && caret !== undefined) again.setSelectionRange(caret[0], caret[1])
   }
   window.scrollTo(0, scroll)
+  hold_anchor(anchor)
   void draw_diagrams()
   keep_resume(m.pane)
 }
