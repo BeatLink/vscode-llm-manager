@@ -3,6 +3,7 @@ import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id } from '../core/tree.ts'
+import { pane_act } from '../core/act.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -1407,4 +1408,24 @@ test('a decision reads D.2.2 at its place; T.2.2 and d2.2 still find it', async 
   expect(out).toContain('T.1 [waiting] Plan\n  T.1.1 [open] Step\n  D.1.2 [decision, waiting] Which?')
   expect(await run($, [{ op: 'update', id: 'T.1.2', note: 'by place' }])).toMatch(/updated D.1\.2/)
   expect(await run($, [{ op: 'update', id: 'd1.2', status: 'done' }])).toMatch(/D.1\.2 \[decision, done\] Which\? \(by place\)/)
+})
+
+test('Lean mode is said in the conversation: on and off from the pane, and again after a compaction', async ($, on) => {
+  const host = { id: 'claude-code', agent: 'Claude', defaultAuthor: 'claude', capabilities: {} } as never
+  const saved = { tasks: { items: [], roots: 0, counters: {} }, expanded: [] } as never
+  const turned_on = pane_act(saved, { type: 'lean', on: true }, host)
+  expect(JSON.stringify(turned_on.effects)).toMatch(/Lean mode ON.*Work leaner/)
+  expect(JSON.stringify(pane_act(turned_on.saved, { type: 'lean', on: false }, host).effects)).toMatch(/Lean mode OFF.*work as usual/)
+
+  weekly_at_85(on)
+  shared_store(on, { 'usage-answers': { [WEEKLY]: 'Reduce token usage' } })
+  const rows = mock.session(on)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'hi', toolUses: [] }] }) as never)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  await $.session.compact({ trigger: 'precompute', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  expect(JSON.stringify(rows.appended())).not.toMatch(/still ON/)
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  expect(JSON.stringify(rows.appended())).toMatch(/Lean mode is still ON in the conversation pane\. Work leaner/)
 })

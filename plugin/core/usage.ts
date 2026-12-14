@@ -47,3 +47,14 @@ export function until(resetsAt: string | undefined, now: number): string {
 
   return days > 0 ? `resets in ${days}d ${hours}h` : hours > 0 ? `resets in ${hours}h ${minutes % 60}m` : `resets in ${minutes}m`
 }
+
+// Lean mode reaches the model as a message in the conversation, not the system prompt: a plugin
+// seated ahead of this one can send prompt.compose past its hook
+export function lean_message(on: boolean): string {
+  return on
+    ? `The person turned Lean mode ON in the conversation pane. ${LEAN_MODE_INSTRUCTION} This holds until they turn it off.`
+    : 'The person turned Lean mode OFF in the conversation pane: work as usual again.'
+}
+
+// After a compaction the summary may drop that message, so it is said again while Lean mode is on
+export const LEAN_MODE_REMINDER = `Lean mode is still ON in the conversation pane. ${LEAN_MODE_INSTRUCTION}`
