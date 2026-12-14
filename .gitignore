@@ -3,3 +3,4 @@ node_modules/
 .claude/
 extension/dist/
 *.vsix
+antigravity/dist/

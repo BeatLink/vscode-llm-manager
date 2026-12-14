@@ -42,6 +42,8 @@ import {
   PATH_ID,
   NOTE_ID,
   pane_text,
+  pane_act,
+  renames_between,
   renumber,
   pr_status,
   restored_pane_message,
@@ -156,6 +158,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     usage: await read($, usage),
     context: await read($, context),
     ...(id === '' ? {} : { session: { id, peerName: peer.name, peerAddress: peer.address } }),
+    host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
   }
 }
 
@@ -163,118 +166,59 @@ function set_in(list: string[], id: string, on: boolean): string[] {
   return on ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)
 }
 
-// A click in the companion view (docs/companion.md), done as the same click in this pane does it.
+// A click in the companion view (docs/companion.md): core's pane_act decides it, the same way the
+// Antigravity adapter does, and this carries out its effects.
 async function act($: EngineInterface, action: Action): Promise<void> {
-  const state = await read($, tasks)
-  const item = (id: string) => state.items.find(i => i.id === id)
-
-  switch (action.type) {
-    case 'answer':
-    case 'comment': {
-      const it = item(action.id)
-      if (it !== undefined) await answer($, it, action.text)
+  // an answer to a usage question also sets what the plugin does at the limit
+  if (action.type === 'answer' || action.type === 'comment') {
+    const it = (await read($, tasks)).items.find(i => i.id === action.id)
+    if (it !== undefined && CAPS.usageBars && (it.ref?.startsWith('usage:') === true || it.ref?.startsWith('reset:') === true)) {
+      await answer($, it, action.text)
       return
     }
-    case 'run': {
-      const it = item(action.id)
-      if (it !== undefined) await run_task($, it)
-      return
-    }
-    case 'done':
-    case 'drop':
-      if (item(action.id) !== undefined) await mark($, action.id, action.type === 'done' ? 'done' : 'dropped')
-      return
-    case 'fold':
-      await update($, folded, list => set_in(list, action.id, action.on))
-      return
-    case 'expand':
-      await update($, expanded, list => set_in(list, action.id, action.on))
-      return
-    case 'foldAll': {
-      const tree = tree_of(state.items)
-      if (action.section === 'tasks') {
-        const all = branches(tree)
-        const shut = action.mode === 'expand' ? [] : action.mode === 'collapse' ? all : all.filter(is_finished)
-        await update($, folded, () => shut.map(n => n.id))
-      } else {
-        const decisions = state.items.filter(i => i.kind === 'decision')
-        const show = action.mode === 'expand' ? decisions : action.mode === 'collapse' ? [] : decisions.filter(d => !is_closed(d.status))
-        const ids = new Set(decisions.map(d => d.id))
-        await update($, expanded, list => [...list.filter(id => !ids.has(id)), ...show.map(d => d.id)])
-      }
-      return
-    }
-    case 'shut':
-      await update($, shutSections, list => set_in(list, action.section, action.on))
-      return
-    case 'addTask':
-      await add_task($, action.text)
-      return
-    case 'addNote':
-      if (action.kind !== undefined) await update($, noteKind, () => action.kind as NoteKind)
-      await add_note($, action.text)
-      return
-    case 'removeNote':
-      await remove_note($, action.id)
-      return
-    case 'ref': {
-      const it = item(action.id)
-      const note = (state.notes ?? []).find(n => n.id === action.id)
-      const label = it?.title ?? note?.text.slice(0, 40)
-      if (label !== undefined) await $.prompt.fill({ text: `${action.id} (${label}) `, mode: 'insert' })
-      return
-    }
-    case 'bar':
-      if (action.name === 'sync') await sync_tasks($)
-      if (action.name === 'summarize') await summarize($)
-      if (action.name === 'proceed') await proceed($)
-      if (action.name === 'finalize') await finalize($)
-      if (action.name === 'delete') await delete_conversation($)
-      return
-    case 'compact':
-      await compact_now($)
-      return
-    case 'setting':
-      switch (action.key) {
-        case 'autoCompact':
-          await update($, autoCompact, () => action.value === true)
-          return
-        case 'autoClose':
-          await update($, autoClose, () => action.value === true)
-          return
-        case 'showDone':
-          await update($, showDone, () => action.value === true)
-          await update($, hiddenStatuses, () => (action.value === true ? [] : ['done', 'dropped']))
-          return
-        case 'hidden': {
-          const known = ['active', 'open', 'waiting', 'done', 'dropped']
-          const value = Array.isArray(action.value) ? action.value.filter(v => known.includes(v)) : []
-          await update($, hiddenStatuses, () => value)
-          // the plugin pane's Hide done follows the view's filter
-          await update($, showDone, () => !value.includes('done'))
-          return
-        }
-        case 'compactDepth':
-          if (COMPACT_DEPTHS.some(d => Number(d.value) === action.value)) await update($, compactDepth, () => action.value)
-          return
-        case 'threshold':
-          if (ASK_AT.includes(action.value)) await update($, threshold, () => action.value)
-          return
-        case 'weeklyThreshold':
-          if (ASK_AT.includes(action.value)) await update($, weeklyThreshold, () => action.value)
-          return
-        case 'noteKind':
-          if (action.value === 'note' || action.value === 'decision') await update($, noteKind, () => action.value)
-          return
-      }
-      return
-    case 'confirmDelete':
-      await delete_tasks($)
-      return
-    case 'keepDelete':
-      await keep_tasks($)
-      return
   }
+
+  const before = { ...(await saved_now($)), compactDue: await read($, compactDue) }
+  const { saved, effects } = pane_act(before, action, HOST)
+  await write_saved($, before, saved)
+
+  for (const effect of effects) {
+    switch (effect.type) {
+      case 'submit':
+        await $.prompt.submit({ text: effect.text })
+        break
+      case 'tell':
+        await tell($, effect.text)
+        break
+      case 'fill':
+        await $.prompt.fill({ text: effect.text, mode: 'insert' })
+        break
+      case 'compact':
+        await compact_now($)
+        break
+      case 'deleteConversation':
+        await delete_conversation($)
+        break
+    }
+  }
+}
+
+// Writes back each part of the pane pane_act changed.
+async function write_saved($: EngineInterface, before: Saved, after: Saved): Promise<void> {
+  if (after.tasks !== before.tasks) await update($, tasks, () => after.tasks)
+  if (after.expanded !== before.expanded) await update($, expanded, () => after.expanded)
+  if (after.folded !== before.folded) await update($, folded, () => after.folded ?? [])
+  if (after.showDone !== before.showDone) await update($, showDone, () => after.showDone)
+  if (after.hidden !== before.hidden) await update($, hiddenStatuses, () => after.hidden ?? [])
+  if (after.autoClose !== before.autoClose) await update($, autoClose, () => after.autoClose ?? true)
+  if (after.shutSections !== before.shutSections) await update($, shutSections, () => after.shutSections ?? [])
+  if (after.autoCompact !== before.autoCompact) await update($, autoCompact, () => after.autoCompact ?? false)
+  if (after.compactDepth !== before.compactDepth) await update($, compactDepth, () => after.compactDepth ?? 1)
+  if (after.compactDue !== before.compactDue) await update($, compactDue, () => after.compactDue ?? false)
+  if (after.threshold !== before.threshold && after.threshold !== undefined) await update($, threshold, () => after.threshold as number)
+  if (after.weeklyThreshold !== before.weeklyThreshold && after.weeklyThreshold !== undefined) await update($, weeklyThreshold, () => after.weeklyThreshold as number)
+  if (after.resumeAt !== before.resumeAt) await update($, resumeAt, () => after.resumeAt ?? 0)
+  if (after.noteKind !== before.noteKind && after.noteKind !== undefined) await update($, noteKind, () => after.noteKind as NoteKind)
 }
 
 // The companion link: look for the window now and every RETRY_MS while unlinked; once linked, post
@@ -471,18 +415,6 @@ async function compact_now($: EngineInterface): Promise<void> {
   } catch (e) {
     $.ui.toast(`Could not compact: ${e instanceof Error ? e.message : String(e)}`)
   }
-}
-
-// Ids follow position, so a change can renumber items: what the pane keeps by id (open rows, folds)
-// follows each item by its uid
-function renames_between(before: Item[], after: Item[]): Map<string, string> {
-  const now = new Map(after.flatMap(i => (i.uid === undefined ? [] : [[i.uid, i.id] as const])))
-  return new Map(
-    before.flatMap(i => {
-      const to = i.uid === undefined ? undefined : now.get(i.uid)
-      return to === undefined || to === i.id ? [] : [[i.id, to] as const]
-    }),
-  )
 }
 
 async function follow_renames($: EngineInterface, renames: ReadonlyMap<string, string>): Promise<void> {

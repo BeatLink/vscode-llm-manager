@@ -133,8 +133,8 @@ export const TOOL_DESCRIPTION = [
   'end of each task.',
 ].join(' ')
 
-export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean } = {}) {
-  const { opsRequired = true, includeSessionId = false } = options
+export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string } = {}) {
+  const { opsRequired = true, includeSessionId = false, author = 'claude' } = options
   const properties: Record<string, unknown> = {
     ops: {
       type: 'array',
@@ -175,7 +175,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           },
           by: {
             type: 'string',
-            enum: ['person', 'claude'],
+            enum: ['person', author],
             description:
               "update with comment: who said it. person records the person's answer or words given in the chat, quoted as said, so the pane shows them as theirs; absent, the comment is yours",
           },

@@ -5,6 +5,7 @@
 // messages both halves send and the pure rules both follow. The extension bundles it from here, so
 // the installed plugin and the extension build from the same text. No Node or engine imports.
 
+import type { HostCapabilities, HostId } from './capabilities.ts'
 import type { ContextFill, NoteKind, Saved, UsageWindow } from './types.ts'
 
 // The bridge's own version. Both halves refuse a message with another one; the plugin then keeps
@@ -22,7 +23,10 @@ export const RETRY_MS = 10_000
 // the Session card: this conversation's id and, where the host has one, its peer name and address
 export type SessionInfo = { id: string; peerName: string; peerAddress: string }
 
-export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo }
+// which agent the pane belongs to, so the view names it and shows only the controls its host has
+export type HostInfo = { id: HostId; agent: string; capabilities: HostCapabilities }
+
+export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo; host?: HostInfo }
 
 // The choices both panes offer for auto-compact's depth and the usage thresholds.
 export const COMPACT_DEPTHS = [
@@ -75,6 +79,12 @@ export type Action =
   | { type: 'compact' }
   | ({ type: 'setting' } & Setting)
   | { type: 'confirmDelete' | 'keepDelete' }
+  // hosts without auto-compact: the reminder banner put away
+  | { type: 'dismissCompact' }
+  // hosts without usage readings (Antigravity): lean mode, and a pause that resumes at a time
+  | { type: 'lean'; on: boolean }
+  | { type: 'pause'; at: number }
+  | { type: 'resume' | 'clearResume' }
 
 // GET /actions?session=<id>&after=<n> answers the actions after the n-th, and `next` to ask
 // after next time. An empty list means the hold ran out; the plugin asks again.

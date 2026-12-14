@@ -1,0 +1,12 @@
+{
+  "name": "vscode-llm-manager",
+  "displayName": "LLM Manager",
+  "version": "0.46.0",
+  "description": "The conversation's task tree, decisions, notes and session controls in a side pane, kept by the agent as it works. The same pane as the Claude Code plugin.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the LLM Manager pane and show the current task tree",
+    "Bring the LLM Manager task tree up to date with our progress",
+    "Finalize this conversation using the pane's checklist"
+  ]
+}

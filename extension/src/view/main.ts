@@ -39,6 +39,16 @@ function soon(change: (p: PaneState) => void, action: Action): void {
   send(action)
 }
 
+// the agent the pane belongs to, by name, and what its host can do
+function agent(pane: PaneState | undefined): string {
+  return pane?.host?.agent ?? 'Claude'
+}
+function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls'): boolean {
+  const caps = pane?.host?.capabilities
+  // a plugin from before hosts were named is Claude Code
+  return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' : caps[cap]
+}
+
 function set_in(list: string[] | undefined, id: string, on: boolean): string[] {
   const l = list ?? []
   return on ? (l.includes(id) ? l : [...l, id]) : l.filter(x => x !== id)
@@ -172,7 +182,7 @@ function comments(n: Item): HTMLElement | undefined {
     'ul',
     { class: 'thread' },
     list.map(c =>
-      h('li', { class: `by-${c.by}` }, h('span', { class: 'who' }, c.by === 'person' ? 'You' : c.by === 'agent' ? 'Agent' : 'Claude'), md(c.text, 'said', where())),
+      h('li', { class: `by-${c.by}` }, h('span', { class: 'who' }, c.by === 'person' ? 'You' : c.by === 'agent' ? agent(last?.pane) : 'Claude'), md(c.text, 'said', where())),
     ),
   )
 }
@@ -428,11 +438,11 @@ function tasks_card(pane: PaneState): HTMLElement {
       h(
         'div',
         { class: 'confirm' },
-        h('span', {}, `Claude asks to delete ${[...staged].join(', ')}, each with everything under it.`),
+        h('span', {}, `${agent(pane)} asks to delete ${[...staged].join(', ')}, each with everything under it.`),
         button('Delete', () => send({ type: 'confirmDelete' }), 'primary'),
         button('Keep', () => send({ type: 'keepDelete' })),
       ),
-    nodes.length === 0 ? h('p', { class: 'muted' }, 'No tasks yet; Claude adds them as the conversation goes.') : tree(pane, nodes, staged, true),
+    nodes.length === 0 ? h('p', { class: 'muted' }, `No tasks yet; ${agent(pane)} adds them as the conversation goes.`) : tree(pane, nodes, staged, true),
     entry('new-task', 'New task', 'Add', text => send({ type: 'addTask', text })),
   )
 }
@@ -532,12 +542,12 @@ function bar(percent: number): HTMLElement {
 }
 
 // Auto-compact sits with the context it frees
-function auto_compact(pane: PaneState): HTMLElement {
+function auto_compact(pane: PaneState, label = 'Auto-compact: '): HTMLElement {
   const on = pane.autoCompact !== false
   return h(
     'span',
     { class: 'auto-compact' },
-    setting_toggle('Auto-compact: ', on, 'autoCompact'),
+    setting_toggle(label, on, 'autoCompact'),
     on &&
       h(
         'label',
@@ -602,6 +612,116 @@ function usage_card(pane: PaneState, now: number): HTMLElement {
   return card(pane, 'usage', 'Usage', undefined, rows.length === 0 ? h('p', { class: 'muted' }, 'No usage reading yet; it arrives with the next response.') : rows)
 }
 
+// ---------------------------------------------------------------- hosts without usage readings
+
+// Antigravity tells no usage, so the person paces the agent: lean mode, and a pause that resumes at a
+// time. Auto-compact there is a reminder: the person runs /compact.
+const PAUSES = [30, 60, 120]
+
+function clock_time(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function in_time(at: number, now: number): string {
+  const mins = Math.max(0, Math.ceil((at - now) / 60_000))
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`
+}
+
+// the next time of day hh:mm comes round
+function next_at(hhmm: string, now: number): number | undefined {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim())
+  if (m === null || Number(m[1]) > 23 || Number(m[2]) > 59) return undefined
+  const at = new Date(now)
+  at.setHours(Number(m[1]), Number(m[2]), 0, 0)
+  if (at.getTime() <= now) at.setDate(at.getDate() + 1)
+  return at.getTime()
+}
+
+function compact_banner(pane: PaneState): HTMLElement[] {
+  if (!can(pane, 'compactReminder') || pane.compactDue !== true) return []
+  return [
+    h(
+      'div',
+      { class: 'bar-buttons confirm' },
+      h('span', {}, 'A task closed at the auto-compact depth: run /compact in the chat to free context.'),
+      button('Dismiss', () => soon(p => (p.compactDue = false), { type: 'dismissCompact' })),
+    ),
+  ]
+}
+
+function session_card(pane: PaneState, now: number): HTMLElement {
+  const lean = pane.leanMode === true
+  const at = pane.resumeAt ?? 0
+  const rows: HTMLElement[] = []
+  if (can(pane, 'manualUsageControls')) {
+    rows.push(
+      h(
+        'div',
+        { class: 'session-row' },
+        h('span', { class: 'label' }, 'Lean mode'),
+        link_button(lean ? '✓ On' : 'Off', () => soon(p => (p.leanMode = !lean), { type: 'lean', on: !lean }), 'Shorter replies, fewer tool calls, no subagents', lean ? 'ghost on' : 'ghost'),
+      ),
+    )
+    rows.push(
+      at > now
+        ? h(
+            'div',
+            { class: 'session-row' },
+            h('span', { class: 'label' }, 'Paused'),
+            h('span', {}, `resumes at ${clock_time(at)} (in ${in_time(at, now)})`),
+            button('Resume now', () => soon(p => (p.resumeAt = 0), { type: 'resume' }), 'primary'),
+            button('Cancel', () => soon(p => (p.resumeAt = 0), { type: 'clearResume' })),
+          )
+        : h(
+            'div',
+            { class: 'session-row' },
+            h('span', { class: 'label' }, 'Pause'),
+            h(
+              'span',
+              { class: 'tools' },
+              PAUSES.map(mins =>
+                link_button(mins >= 60 ? `${mins / 60}h` : `${mins}m`, () => {
+                  const until_ = Date.now() + mins * 60_000
+                  soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
+                }, `Stop after this step and resume in ${mins} minutes`),
+              ),
+            ),
+            entry('resume-at', 'or until hh:mm', 'Pause', text => {
+              const until_ = next_at(text, Date.now())
+              if (until_ !== undefined) soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
+            }),
+          ),
+    )
+  }
+  if (can(pane, 'compactReminder')) {
+    rows.push(h('div', { class: 'session-row' }, h('span', { class: 'label' }, 'Compact'), auto_compact(pane, 'Remind me to compact: ')))
+  }
+  return card(pane, 'usage', 'Session', undefined, rows)
+}
+
+// A pause resumes the conversation when its time comes, once, from the open pane.
+let resumeTimer: ReturnType<typeof setTimeout> | undefined
+let resumedAt = 0
+function keep_resume(pane: PaneState): void {
+  if (resumeTimer !== undefined) clearTimeout(resumeTimer)
+  resumeTimer = undefined
+  const at = pane.resumeAt ?? 0
+  if (!can(pane, 'manualUsageControls') || at <= 0) return
+  const wait = at - Date.now()
+  if (wait <= 0) {
+    if (resumedAt !== at) {
+      resumedAt = at
+      soon(p => (p.resumeAt = 0), { type: 'resume' })
+    }
+    return
+  }
+  // wake at least each minute, so the countdown stays current
+  resumeTimer = setTimeout(() => {
+    if (last !== undefined) last = { ...last, now: Date.now() }
+    draw()
+  }, Math.min(wait + 250, 60_000))
+}
+
 // ---------------------------------------------------------------- the page
 
 const VIA: Record<ToView['via'], string> = {
@@ -626,12 +746,12 @@ function header(m: ToView): HTMLElement {
   return h('div', { class: 'top' }, pick, m.via !== 'none' && h('span', { class: 'via' }, `Shown: ${VIA[m.via]}`))
 }
 
-function top_bar(): HTMLElement {
+function top_bar(pane: PaneState): HTMLElement {
   if (askingDelete) {
     return h(
       'div',
       { class: 'bar-buttons confirm' },
-      h('span', {}, 'Delete this conversation? Its tab closes and its transcript goes to the trash.'),
+      h('span', {}, pane.host?.id === 'antigravity' ? 'Delete this conversation? Antigravity deletes it and its pane.' : 'Delete this conversation? Its tab closes and its transcript goes to the trash.'),
       button('Delete', () => {
         askingDelete = false
         send({ type: 'bar', name: 'delete' })
@@ -646,9 +766,9 @@ function top_bar(): HTMLElement {
   return h(
     'div',
     { class: 'bar-buttons' },
-    button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', 'Ask Claude to bring the task tree up to date'),
+    button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', `Ask ${agent(pane)} to bring the task tree up to date`),
     button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
-    button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', 'Carry out the next step Claude recommended'),
+    button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', `Carry out the next step ${agent(pane)} recommended`),
     button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
     button('Delete', () => {
       askingDelete = true
@@ -681,7 +801,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), usage_card(m.pane, m.now))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), can(m.pane, 'usageBars') ? usage_card(m.pane, m.now) : session_card(m.pane, m.now))
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
@@ -690,6 +810,7 @@ function draw(): void {
   }
   window.scrollTo(0, scroll)
   void draw_diagrams()
+  keep_resume(m.pane)
 }
 
 // Links open through the extension: in the editor for a file, the browser for a web address.

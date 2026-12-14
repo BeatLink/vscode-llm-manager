@@ -1101,3 +1101,26 @@ details.filter[open] > summary::after {
   width: 14px;
   height: 14px;
 }
+
+/* ---------------------------------------------------------------- the Session card, for hosts without usage
+   readings: a label, then its controls, on one line each */
+.session-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0;
+  min-height: 26px;
+}
+.session-row > .label {
+  flex: 0 0 6.5em;
+  color: var(--muted);
+}
+.session-row .entry {
+  margin: 0;
+  flex: 0 1 16em;
+}
+.session-row .tools {
+  display: flex;
+  gap: 8px;
+}

@@ -1,0 +1,91 @@
+/* The view's VS Code theme variables, filled from the MCP App host's own (--color-*, --font-*), with
+   VS Code's Light+ and Dark+ values where the host gives none. */
+
+:root {
+  --vscode-font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  --vscode-font-size: var(--font-text-md-size, 13px);
+  --vscode-editor-font-family: var(--font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
+  --vscode-foreground: var(--color-text-primary, #3b3b3b);
+  --vscode-descriptionForeground: var(--color-text-secondary, #717171);
+  --vscode-errorForeground: var(--color-text-danger, #e51400);
+  --vscode-textLink-foreground: var(--color-text-info, #006ab1);
+  --vscode-editor-background: var(--color-background-primary, #ffffff);
+  --vscode-sideBar-background: var(--color-background-primary, #f8f8f8);
+  --vscode-textCodeBlock-background: var(--color-background-secondary, #f0f0f0);
+  --vscode-textBlockQuote-border: var(--color-border-secondary, #e5e5e5);
+  --vscode-widget-border: var(--color-border-primary, #e5e5e5);
+  --vscode-panel-border: var(--color-border-primary, #e5e5e5);
+  --vscode-focusBorder: var(--color-ring-primary, #005fb8);
+  --vscode-list-hoverBackground: var(--color-background-secondary, #f2f2f2);
+  --vscode-toolbar-hoverBackground: var(--color-background-tertiary, #e5e5e5);
+  --vscode-input-background: var(--color-background-primary, #ffffff);
+  --vscode-input-foreground: var(--color-text-primary, #3b3b3b);
+  --vscode-input-border: var(--color-border-primary, #cecece);
+  --vscode-input-placeholderForeground: var(--color-text-tertiary, #767676);
+  --vscode-inputValidation-errorBorder: var(--color-border-danger, #be1100);
+  --vscode-dropdown-background: var(--color-background-primary, #ffffff);
+  --vscode-dropdown-foreground: var(--color-text-primary, #3b3b3b);
+  --vscode-dropdown-border: var(--color-border-primary, #cecece);
+  --vscode-button-background: var(--color-background-info, #005fb8);
+  --vscode-button-foreground: var(--color-text-inverse, #ffffff);
+  --vscode-button-hoverBackground: var(--color-background-info, #0258a8);
+  --vscode-button-border: transparent;
+  --vscode-button-secondaryBackground: var(--color-background-secondary, #e5e5e5);
+  --vscode-button-secondaryForeground: var(--color-text-primary, #3b3b3b);
+  --vscode-button-secondaryHoverBackground: var(--color-background-tertiary, #cccccc);
+  --vscode-progressBar-background: var(--color-background-info, #005fb8);
+  --vscode-tree-indentGuidesStroke: var(--color-border-secondary, #a5a5a5);
+  --vscode-charts-blue: #1a85ff;
+  --vscode-charts-green: #388a34;
+  --vscode-charts-red: #e51400;
+  --vscode-charts-orange: #d18616;
+  --vscode-charts-purple: #652d90;
+}
+
+:root[data-theme='dark'] {
+  --vscode-foreground: var(--color-text-primary, #cccccc);
+  --vscode-descriptionForeground: var(--color-text-secondary, #9d9d9d);
+  --vscode-errorForeground: var(--color-text-danger, #f85149);
+  --vscode-textLink-foreground: var(--color-text-info, #4daafc);
+  --vscode-editor-background: var(--color-background-primary, #1f1f1f);
+  --vscode-sideBar-background: var(--color-background-primary, #181818);
+  --vscode-textCodeBlock-background: var(--color-background-secondary, #2b2b2b);
+  --vscode-textBlockQuote-border: var(--color-border-secondary, #616161);
+  --vscode-widget-border: var(--color-border-primary, #313131);
+  --vscode-panel-border: var(--color-border-primary, #2b2b2b);
+  --vscode-focusBorder: var(--color-ring-primary, #0078d4);
+  --vscode-list-hoverBackground: var(--color-background-secondary, #2a2d2e);
+  --vscode-toolbar-hoverBackground: var(--color-background-tertiary, #5a5d5e50);
+  --vscode-input-background: var(--color-background-secondary, #313131);
+  --vscode-input-foreground: var(--color-text-primary, #cccccc);
+  --vscode-input-border: var(--color-border-primary, #3c3c3c);
+  --vscode-input-placeholderForeground: var(--color-text-tertiary, #989898);
+  --vscode-dropdown-background: var(--color-background-secondary, #313131);
+  --vscode-dropdown-foreground: var(--color-text-primary, #cccccc);
+  --vscode-dropdown-border: var(--color-border-primary, #3c3c3c);
+  --vscode-button-background: var(--color-background-info, #0078d4);
+  --vscode-button-hoverBackground: var(--color-background-info, #026ec1);
+  --vscode-button-secondaryBackground: var(--color-background-secondary, #313131);
+  --vscode-button-secondaryForeground: var(--color-text-primary, #cccccc);
+  --vscode-button-secondaryHoverBackground: var(--color-background-tertiary, #3c3c3c);
+  --vscode-progressBar-background: var(--color-background-info, #0078d4);
+  --vscode-tree-indentGuidesStroke: var(--color-border-secondary, #585858);
+  --vscode-charts-blue: #3794ff;
+  --vscode-charts-green: #89d185;
+  --vscode-charts-red: #f14c4c;
+  --vscode-charts-orange: #d18616;
+  --vscode-charts-purple: #b180d7;
+}
+
+#toast {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  font-size: 0.9em;
+  z-index: 10;
+}

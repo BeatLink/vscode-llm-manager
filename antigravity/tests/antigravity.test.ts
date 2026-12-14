@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+
+import { RESUME_PROMPT, SYNC_PROMPT } from '../../plugin/core/index.ts'
+import { FileStore } from '../server/file-store.ts'
+import { PaneService } from '../server/pane.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const dirs: string[] = []
+function temp(): string {
+  const d = mkdtempSync(join(tmpdir(), 'llm-manager-agy-'))
+  dirs.push(d)
+  return d
+}
+after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })))
+
+async function seeded(deleted: string[] = []) {
+  const store = new FileStore(temp())
+  const service = new PaneService(store, async id => {
+    deleted.push(id)
+    return true
+  })
+  await service.tasks(
+    [
+      { op: 'add', title: 'Build the adapter', status: 'active' },
+      { op: 'add', parent: 'T.1', kind: 'decision', title: 'Where does the store live?', options: ['Its own file', 'Shared'] },
+      { op: 'add', parent: 'T.1', title: 'Write the tests' },
+      { op: 'note', text: 'Uses MCP Apps', kind: 'note' },
+    ],
+    'c1',
+  )
+  return { store, service }
+}
+
+describe('PaneService', () => {
+  it('keeps the tree with path ids and tells the page it is Antigravity', async () => {
+    const store = new FileStore(temp())
+    const service = new PaneService(store)
+    const res = await service.tasks([{ op: 'add', title: 'One' }, { op: 'add', parent: 'T.1', kind: 'decision', title: 'Two?', options: ['a'] }, { op: 'note', text: 'n' }], 'c1')
+    assert.match(res.text, /added T\.1\nadded D\.1\.1\nadded N\.1/)
+    assert.equal(res.snapshot.sessionId, 'c1')
+    assert.equal(res.snapshot.pane.host?.id, 'antigravity')
+    assert.equal(res.snapshot.pane.host?.agent, 'Agent')
+    assert.equal(res.snapshot.pane.host?.capabilities.usageBars, false)
+    assert.equal(res.snapshot.pane.host?.capabilities.manualUsageControls, true)
+    assert.deepEqual(res.snapshot.sessions.map(s => s.id), ['c1'])
+  })
+
+  it('answers a decision through core: settled, commented, and sent as a message', async () => {
+    const { service } = await seeded()
+    const out = await service.act({ type: 'answer', id: 'D.1.1', text: 'Its own file' }, 'c1')
+    assert.deepEqual(out.effects, [{ type: 'submit', text: 'D.1.1 (Where does the store live?): Its own file' }])
+    const d = out.snapshot.pane.tasks.items.find(i => i.id === 'D.1.1')
+    assert.equal(d?.status, 'done')
+    assert.equal(d?.note, 'Its own file')
+    assert.deepEqual(d?.comments, [{ by: 'person', text: 'Its own file' }])
+  })
+
+  it('tells the agent what the person did, with its next tasks call', async () => {
+    const { service } = await seeded()
+    const out = await service.act({ type: 'done', id: 'T.1.2' }, 'c1')
+    assert.deepEqual(out.effects, [])
+    const read = await service.tasks([], 'c1')
+    assert.match(read.text, /The person marked T\.1\.2 \(Write the tests\) done in the conversation pane\./)
+    assert.doesNotMatch((await service.tasks([], 'c1')).text, /The person marked/)
+  })
+
+  it('comes due for a compact when a task closes at the depth, and the banner goes away', async () => {
+    const { service } = await seeded()
+    await service.act({ type: 'setting', key: 'autoCompact', value: true }, 'c1')
+    await service.act({ type: 'setting', key: 'compactDepth', value: 1 }, 'c1')
+    const closed = await service.act({ type: 'done', id: 'T.1' }, 'c1')
+    assert.equal(closed.snapshot.pane.compactDue, true)
+    const away = await service.act({ type: 'dismissCompact' }, 'c1')
+    assert.equal(away.snapshot.pane.compactDue, false)
+    const asked = await service.act({ type: 'compact' }, 'c1')
+    assert.equal(asked.effects[0]?.type, 'toast')
+  })
+
+  it('paces the agent: lean mode, a pause, and its resume', async () => {
+    const { service } = await seeded()
+    const lean = await service.act({ type: 'lean', on: true }, 'c1')
+    assert.equal(lean.snapshot.pane.leanMode, true)
+    assert.match((await service.tasks([], 'c1')).text, /Lean mode ON/)
+
+    const at = Date.now() + 3_600_000
+    const paused = await service.act({ type: 'pause', at }, 'c1')
+    assert.equal(paused.snapshot.pane.resumeAt, at)
+    assert.equal(paused.effects[0]?.type, 'submit')
+    assert.match(paused.effects[0]?.type === 'submit' ? paused.effects[0].text : '', /stop; the pane will resume/)
+
+    const resumed = await service.act({ type: 'resume' }, 'c1')
+    assert.equal(resumed.snapshot.pane.resumeAt, 0)
+    assert.deepEqual(resumed.effects, [{ type: 'submit', text: RESUME_PROMPT }])
+
+    await service.act({ type: 'pause', at }, 'c1')
+    assert.deepEqual((await service.act({ type: 'clearResume' }, 'c1')).effects, [])
+  })
+
+  it('folds, filters, refers and runs the bar buttons as the Claude Code plugin does', async () => {
+    const { service } = await seeded()
+    assert.deepEqual((await service.act({ type: 'fold', id: 'T.1', on: true }, 'c1')).snapshot.pane.folded, ['T.1'])
+    const hidden = await service.act({ type: 'setting', key: 'hidden', value: ['done', 'bogus'] }, 'c1')
+    assert.deepEqual(hidden.snapshot.pane.hidden, ['done'])
+    assert.equal(hidden.snapshot.pane.showDone, false)
+    assert.deepEqual((await service.act({ type: 'ref', id: 'T.1' }, 'c1')).effects, [{ type: 'fill', text: 'T.1 (Build the adapter) ' }])
+    assert.deepEqual((await service.act({ type: 'bar', name: 'sync' }, 'c1')).effects, [{ type: 'submit', text: SYNC_PROMPT }])
+    const fin = await service.act({ type: 'bar', name: 'finalize' }, 'c1')
+    assert.deepEqual(fin.effects, [{ type: 'submit', text: 'Finalize this conversation now.' }])
+    assert.match((await service.tasks([], 'c1')).text, /# Finalize/)
+  })
+
+  it('renumbers after a confirmed delete, and the open rows follow their items', async () => {
+    const { service } = await seeded()
+    await service.act({ type: 'expand', id: 'T.1.2', on: true }, 'c1')
+    await service.tasks([{ op: 'delete', ids: ['D.1.1'] }], 'c1')
+    const done = await service.act({ type: 'confirmDelete' }, 'c1')
+    assert.deepEqual(done.snapshot.pane.tasks.items.map(i => i.id), ['T.1', 'T.1.1'])
+    assert.deepEqual(done.snapshot.pane.expanded, ['T.1.1'])
+  })
+
+  it('deletes the conversation in Antigravity and forgets its pane', async () => {
+    const deleted: string[] = []
+    const { service } = await seeded(deleted)
+    const out = await service.act({ type: 'bar', name: 'delete' }, 'c1')
+    assert.deepEqual(deleted, ['c1'])
+    assert.deepEqual(out.effects, [{ type: 'toast', text: 'Deleted the conversation.' }])
+    assert.deepEqual(out.snapshot.sessions.map(s => s.id).filter(id => id === 'c1'), out.snapshot.sessionId === 'c1' ? ['c1'] : [])
+    assert.equal(out.snapshot.pane.tasks.items.length, 0)
+  })
+
+  it("gives a pane from the old Conversation plugin today's ids, open rows included", async () => {
+    const dir = temp()
+    const store = new FileStore(dir)
+    await store.set('session:old', {
+      tasks: {
+        items: [
+          { id: 'a', parent: null, kind: 'task', title: 'Old', description: '', status: 'open', note: '', options: [] },
+          { id: 'a1', parent: 'a', kind: 'decision', title: 'Old choice', description: '', status: 'waiting', note: '', options: ['x'] },
+        ],
+        roots: 1,
+        counters: {},
+        notes: [{ id: 'n1', kind: 'note', text: 'kept' }],
+      },
+      expanded: ['a1'],
+      showDone: true,
+    })
+    await store.set('saved', ['old'])
+    const snap = await new PaneService(store).snapshot('old')
+    assert.deepEqual(snap.pane.tasks.items.map(i => i.id), ['T.1', 'D.1.1'])
+    assert.deepEqual(snap.pane.tasks.notes?.map(n => n.id), ['N.1'])
+    assert.deepEqual(snap.pane.expanded, ['D.1.1'])
+  })
+})
+
+describe('the built plugin', () => {
+  execFileSync('node', [join(ROOT, 'scripts/build.mjs')], { stdio: 'ignore' })
+
+  it('serves the tasks tool, the page and its two app tools, and carries the old panes over', async () => {
+    const plugins = temp()
+    mkdirSync(join(plugins, 'conversation'))
+    writeFileSync(join(plugins, 'conversation', 'store.json'), JSON.stringify({ saved: ['c0'], 'session:c0': { tasks: { items: [], roots: 0, counters: {} }, expanded: [], showDone: true, title: 'carried' } }))
+    const client = new Client({ name: 'test', version: '1' })
+    await client.connect(new StdioClientTransport({ command: 'node', args: [join(ROOT, 'dist/server.mjs'), '--data-dir', join(plugins, 'vscode-llm-manager')] }))
+    try {
+      const tools = (await client.listTools()).tools.map(t => t.name).sort()
+      assert.deepEqual(tools, ['pane_act', 'pane_state', 'tasks'])
+      const res = (await client.callTool({ name: 'tasks', arguments: { ops: [{ op: 'add', title: 'Hello' }], sessionId: 'c1' } })) as { content: { text: string }[] }
+      assert.match(res.content[0]?.text ?? '', /added T\.1/)
+      const state = (await client.callTool({ name: 'pane_state', arguments: { sessionId: 'c1' } })) as { structuredContent: { sessions: { id: string; label: string }[] } }
+      assert.deepEqual(state.structuredContent.sessions.map(s => s.label), ['Hello', 'carried'])
+      const page = await client.readResource({ uri: 'ui://vscode-llm-manager/app.html' })
+      assert.match(String((page.contents[0] as { text?: string }).text), /acquireVsCodeApi/)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('hooks: names the session at its start and briefs subagents', () => {
+    const data = temp()
+    const run = (input: object) => JSON.parse(execFileSync('node', [join(ROOT, 'dist/hook.mjs')], { input: JSON.stringify(input), env: { ...process.env, PLUGIN_DATA: data } }).toString())
+    const start = run({ hookEventName: 'SessionStart', conversationId: 'c9' })
+    assert.match(start.injectSteps[0].systemMessage.systemMessage, /\[LLM Manager\] Session ID: c9/)
+    const brief = run({ hookEventName: 'PreToolUse', conversationId: 'c9', toolCall: { name: 'invoke_subagent', args: { Prompt: 'Do it', TypeName: 'self' } } })
+    assert.equal(brief.decision, 'allow')
+    assert.match(brief.overwrite.Prompt, /task tree[\s\S]*Do it$/)
+    assert.equal(JSON.parse(readFileSync(join(data, 'store.json'), 'utf8'))['active:session'].sessionId, 'c9')
+  })
+})
