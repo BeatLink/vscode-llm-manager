@@ -3,6 +3,9 @@
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import type { Via } from '../select.ts'
 
+// the person's own stylesheet, laid over the built-in one; '' for none
+export type CssToView = { type: 'css'; text: string }
+
 export type ToView = {
   type: 'show'
   sessions: { id: string; label: string }[]

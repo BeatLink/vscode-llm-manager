@@ -2,7 +2,7 @@
   "name": "vscode-llm-manager",
   "displayName": "LLM Manager",
   "description": "The Conversation pane for Claude Code, beside your conversation: task tree, decisions, notes and usage",
-  "version": "0.42.3",
+  "version": "0.43.0",
   "publisher": "beatlink",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -34,6 +34,11 @@
         "command": "vscode-llm-manager.sendAction",
         "title": "Send an action to the last active session (debug)",
         "category": "LLM Manager"
+      },
+      {
+        "command": "vscode-llm-manager.editCss",
+        "title": "Edit the view's custom CSS",
+        "category": "LLM Manager"
       }
     ],
     "viewsContainers": {
@@ -53,6 +58,16 @@
           "name": "Conversation"
         }
       ]
+    },
+    "configuration": {
+      "title": "LLM Manager",
+      "properties": {
+        "vscode-llm-manager.customCss": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A stylesheet laid over the view's built-in one; a rule there wins and applies as soon as the file is saved. Empty: `$XDG_CONFIG_HOME/vscode-llm-manager/view.css` (usually `~/.config/vscode-llm-manager/view.css`). *LLM Manager: Edit the view's custom CSS* opens it."
+        }
+      }
     }
   },
   "scripts": {

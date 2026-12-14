@@ -2,6 +2,7 @@
 // its clicks to that conversation's plugin as actions.
 
 import { randomBytes } from 'node:crypto'
+import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
@@ -11,7 +12,7 @@ import { choose, session_for_label } from './select.ts'
 import type { Choice } from './select.ts'
 import type { BridgeServer, Session } from './server.ts'
 import type { TabList } from './tabs.ts'
-import type { ToView, FromView } from './view/messages.ts'
+import type { CssToView, ToView, FromView } from './view/messages.ts'
 
 export const VIEW_ID = 'vscode-llm-manager.view'
 
@@ -60,7 +61,10 @@ export class PaneView implements vscode.WebviewViewProvider {
   }
 
   private receive(m: FromView): void {
-    if (m.type === 'ready') this.refresh()
+    if (m.type === 'ready') {
+      this.refresh()
+      this.sendCss()
+    }
     if (m.type === 'open') void open_target(m.target)
     if (m.type === 'act') {
       const session = this.choice.session
@@ -72,6 +76,18 @@ export class PaneView implements vscode.WebviewViewProvider {
       this.picked = { session: m.session, tabKey: tab_key(vscode.window.tabGroups.activeTabGroup.activeTab) }
       this.refresh()
     }
+  }
+
+  // The person's own stylesheet (see user_css_file), sent whole; the page lays it over the built-in one.
+  sendCss(): void {
+    let text = ''
+    try {
+      text = fs.readFileSync(user_css_file(), 'utf8')
+    } catch {
+      // no stylesheet of their own: the built-in look
+    }
+    const message: CssToView = { type: 'css', text }
+    void this.view?.webview.postMessage(message)
   }
 
   // Redraws soon; a burst of changes is one redraw.
@@ -182,6 +198,47 @@ async function open_target(target: string): Promise<void> {
   } catch {
     void vscode.window.showWarningMessage(`Not found: ${file}`)
   }
+}
+
+// Where the person's own stylesheet lives: the vscode-llm-manager.customCss setting, else
+// $XDG_CONFIG_HOME/vscode-llm-manager/view.css. Edited there, it applies at once, with no rebuild.
+export function user_css_file(): string {
+  const set = vscode.workspace.getConfiguration('vscode-llm-manager').get<string>('customCss', '').trim()
+  if (set !== '') return set.startsWith('~/') ? path.join(os.homedir(), set.slice(2)) : set
+  const config = process.env.XDG_CONFIG_HOME !== undefined && process.env.XDG_CONFIG_HOME !== '' ? process.env.XDG_CONFIG_HOME : path.join(os.homedir(), '.config')
+  return path.join(config, 'vscode-llm-manager', 'view.css')
+}
+
+const CSS_TEMPLATE = `/* Your own styles for the LLM Manager view, laid over the built-in ones: a rule here wins.
+   Saved, it applies at once. The built-in stylesheet is dist/view.css in the extension; its
+   classes include .card, .row, .title.t-live (open work), .title.t-waiting, .title.t-closed,
+   .details, .chip, .usage and .bar. VS Code's theme colours are var(--vscode-…). */
+`
+
+// Watches the person's stylesheet (polled, so creating or replacing the file is seen too) and
+// opens it for editing on request.
+export function watch_css(view: PaneView): vscode.Disposable[] {
+  let file = user_css_file()
+  const listen = () => fs.watchFile(file, { interval: 1000 }, () => view.sendCss())
+  listen()
+  return [
+    { dispose: () => fs.unwatchFile(file) },
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (!e.affectsConfiguration('vscode-llm-manager.customCss')) return
+      fs.unwatchFile(file)
+      file = user_css_file()
+      listen()
+      view.sendCss()
+    }),
+    vscode.commands.registerCommand('vscode-llm-manager.editCss', async () => {
+      const target = user_css_file()
+      if (!fs.existsSync(target)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, CSS_TEMPLATE)
+      }
+      await vscode.window.showTextDocument(vscode.Uri.file(target))
+    }),
+  ]
 }
 
 export function watch_tabs(view: PaneView): vscode.Disposable[] {

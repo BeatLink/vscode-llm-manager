@@ -157,6 +157,12 @@ so a tab's label matches a listed title whole or by that cut form.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
+- Rows look as in the plugin pane: open and active work as a blue chip, work waiting (or holding a
+  decision) yellow, finished work an outlined muted chip; ▶ ✓ ✕ beside every open item; a folded
+  branch shows `+N`; an item's note sits in its expanded details, under its title.
+- A stylesheet of the person's own (`$XDG_CONFIG_HOME/vscode-llm-manager/view.css`, or the
+  `vscode-llm-manager.customCss` setting) is laid over the built-in one and reloaded live when saved,
+  so the look can change without reinstalling the extension.
 - The tree drawn with CSS, its lines exact; the editor's theme colours through VS Code's CSS
   variables, so light and dark both work.
 

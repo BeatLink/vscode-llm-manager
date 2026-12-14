@@ -11,7 +11,7 @@ import type { Action } from '../../plugin/core/protocol.ts'
 import { BridgeServer } from './server.ts'
 import { check_plugin } from './install.ts'
 import { TabList } from './tabs.ts'
-import { PaneView, VIEW_ID, watch_tabs } from './view.ts'
+import { PaneView, VIEW_ID, watch_css, watch_tabs } from './view.ts'
 
 let server: BridgeServer | undefined
 
@@ -51,6 +51,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, view, { webviewOptions: { retainContextWhenHidden: true } }),
     ...watch_tabs(view),
+    ...watch_css(view),
     vscode.workspace.onDidChangeWorkspaceFolders(() => bridge.setFolders(workspace_folders())),
 
     vscode.commands.registerCommand('vscode-llm-manager.showSessions', () => {
