@@ -35,6 +35,9 @@ npm run build      # dist/extension.js
 To try it, start VS Code or VSCodium with `--extensionDevelopmentPath=<clone>/extension`. The
 **LLM Manager** output channel logs each session that connects and what it sends; the command
 *LLM Manager: Show connected Claude Code sessions* lists them.
+The view is the **LLM Manager** tab in the right-hand sidebar. Its page is `src/view/main.ts` and
+`src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; after `npm run build`,
+*Developer: Reload Webviews* loads a change without restarting.
 
 ## Trying a change
 

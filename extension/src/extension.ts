@@ -1,13 +1,16 @@
-// The companion extension (docs/companion.md). Stage 2: it serves the bridge socket for this
-// window and logs what the plugin sends to the "LLM Manager" output channel. The view comes in
-// stage 3.
+// The companion extension (docs/companion.md): it serves the bridge socket for this window, logs
+// what the plugin sends to the "LLM Manager" output channel, and draws the chosen conversation's
+// pane in a view in the right-hand sidebar (read only for now).
 
 import * as os from 'node:os'
+import * as path from 'node:path'
 import * as vscode from 'vscode'
 
 import { run_folder } from '../../plugin/core/protocol.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { BridgeServer } from './server.ts'
+import { TabList } from './tabs.ts'
+import { PaneView, VIEW_ID, watch_tabs } from './view.ts'
 
 let server: BridgeServer | undefined
 
@@ -35,7 +38,15 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   }
   server = bridge
 
+  // the window's workspace state, where Claude Code keeps its tab list: beside this extension's own
+  // workspace storage folder
+  const stateFile = ctx.storageUri === undefined ? undefined : path.join(path.dirname(ctx.storageUri.fsPath), 'state.vscdb')
+  const view = new PaneView(ctx.extensionUri, bridge, new TabList(stateFile, line => out.info(line)))
+  bridge.onChange = () => view.refresh()
+
   ctx.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(VIEW_ID, view, { webviewOptions: { retainContextWhenHidden: true } }),
+    ...watch_tabs(view),
     vscode.workspace.onDidChangeWorkspaceFolders(() => bridge.setFolders(workspace_folders())),
 
     vscode.commands.registerCommand('vscode-llm-manager.showSessions', () => {
