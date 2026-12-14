@@ -169,6 +169,8 @@ so a tab's label matches a listed title whole or by that cut form.
 - An expanded row becomes the header of its details card: a faint fill and a hairline frame that the
   details continue below; the details drop their own copy of the title and give the description, note,
   thread and reply box room to breathe.
+- Entry boxes (new task, add a note, a comment or answer) are linked controls: the text box and its
+  button (and the note kind before it) share edges and one height.
 - Every horizontal line (the branch, a leaf's stub) is drawn the same way and lands on the same pixel
   row at any font size; each level indents 16px.
 - Colours come from the editor's theme wherever it has one (`foreground`, `editor.background`,

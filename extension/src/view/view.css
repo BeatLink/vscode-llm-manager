@@ -948,3 +948,30 @@ ul.tree ul.tree > li > .row > .leaf {
 .row.open + .details > .details-title + * {
   margin-top: 0;
 }
+
+/* ---------------------------------------------------------------- linked entry boxes: the text box and
+   its button (and the note kind before it) are one control, the same height, sharing their edges */
+.entry {
+  gap: 0;
+  align-items: stretch;
+}
+.entry input[type='text'] {
+  box-sizing: border-box;
+  height: auto;
+  border-radius: 2px 0 0 2px;
+}
+.entry .btn {
+  border-radius: 0 2px 2px 0;
+  margin: 0;
+}
+.note-add {
+  gap: 0;
+  align-items: stretch;
+}
+.note-add select {
+  border-radius: 2px 0 0 2px;
+  border-right: 0;
+}
+.note-add .entry input[type='text'] {
+  border-radius: 0;
+}
