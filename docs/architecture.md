@@ -1,7 +1,7 @@
 # How it works
 
 The plugin is a Claude Code hooks module: one TypeScript module that registers hooks on the engine's
-events, a `tasks` tool, and a pane it draws. Everything that does not need the engine lives in `core/`
+events, a `tasks` tool, and a pane it draws. It lives in `plugin/`; the paths below are relative to it. Everything that does not need the engine lives in `core/`
 as plain functions, so it is tested without a session.
 
 ```mermaid
@@ -32,7 +32,7 @@ graph LR
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
 | `types/index.d.ts` | The plugin's state contract, checked by `claude plugin validate`. |
-| `tests/conversation.test.tsx` | The test suite, run with `claude plugin test`. |
+| `tests/vscode-llm-manager.test.tsx` | The test suite, run with `claude plugin test`. |
 
 ## State
 

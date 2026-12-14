@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "vscode-llm-manager",
-      "source": "./",
+      "source": "./plugin",
       "description": "A pane beside your Claude Code conversation: a live task tree, decisions, notes, and usage bars"
     }
   ]

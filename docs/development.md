@@ -3,16 +3,16 @@
 ## Layout
 
 See [How it works](architecture.md) for what each file holds. Logic that does not need the engine
-goes in `core/` as plain, tested functions; `hooks/register.tsx` wires it to the engine and draws the
+goes in `plugin/core/` as plain, tested functions; `plugin/hooks/register.tsx` wires it to the engine and draws the
 pane.
 
 ## Checks
 
-From the plugin folder:
+From the repo root:
 
 ```sh
-claude plugin test .       # the test suite (tests/conversation.test.tsx)
-claude plugin validate .   # the manifest, the hooks module and the state contract
+claude plugin test plugin       # the test suite (plugin/tests/vscode-llm-manager.test.tsx)
+claude plugin validate plugin   # the manifest, the hooks module and the state contract
 ```
 
 The tests mount the pane on each surface with sample data, press its buttons and read what Claude is
@@ -24,11 +24,11 @@ sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.s
 Install from a local marketplace that points at your working copy:
 
 ```
-/plugin marketplace add /path/to/the/marketplace/folder
+/plugin marketplace add /path/to/your/clone
 /plugin install vscode-llm-manager@<marketplace>
 ```
 
-After an edit, bump the version in `.claude-plugin/plugin.json`, then:
+After an edit, bump the version in `plugin/.claude-plugin/plugin.json`, then:
 
 ```
 claude plugin marketplace update <marketplace>
@@ -48,8 +48,8 @@ variables start over.
 
 ## Releasing
 
-1. Bump the version in `.claude-plugin/plugin.json`.
+1. Bump the version in `plugin/.claude-plugin/plugin.json`.
 2. Run the checks above.
-3. Tag the release: `claude plugin tag .` creates a `vscode-llm-manager--v<version>` tag after checking the
+3. Tag the release: `claude plugin tag plugin` creates a `vscode-llm-manager--v<version>` tag after checking the
    manifest and the marketplace entry agree.
 4. Push the commit and the tag; users get it with `/plugin update vscode-llm-manager@<marketplace>`.
