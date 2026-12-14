@@ -101,6 +101,28 @@ The extension in turn offers to install the plugin when it's missing, and both s
 versions don't match. It needs Linux or macOS. See [the companion design](docs/companion.md) for how
 the two talk.
 
+### Antigravity
+
+The same pane works in Antigravity: the [`antigravity/`](antigravity) folder is an Antigravity plugin
+built on the Claude Code plugin's core and the VS Code extension's view. Its MCP server keeps the task
+tree with the same `tasks` tool, and its page (in Antigravity's side pane and global view) is the
+LLM Manager view, with Antigravity's own controls where Claude Code shows usage: **Lean mode**, a
+**Pause** that resumes the conversation at a time, and a reminder to `/compact` when a task closes.
+Clicks in either pane are decided by the same code, so they behave alike.
+
+To install it, with Node 20 or later:
+
+```
+cd antigravity
+npm ci
+npm run install:local
+```
+
+This builds it and copies it into `~/.gemini/config/plugins/vscode-llm-manager`; restart Antigravity.
+Panes kept by the older Conversation plugin come along the first time it starts.
+`npm run build -- --preview` also writes `dist/preview.html`, the page in a stand-in host with a
+sample conversation, to try it in a browser.
+
 ## Using the pane
 
 ### Tasks

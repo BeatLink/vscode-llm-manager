@@ -32,8 +32,10 @@ One repo, one version number for both halves:
 vscode-llm-manager/
 ├── .claude-plugin/marketplace.json   source: ./plugin
 ├── plugin/                            the plugin
-│   └── core/protocol.ts               the bridge's messages and rules, bundled by the extension
+│   ├── core/protocol.ts               the bridge's messages and rules, bundled by the extension
+│   └── core/act.ts                    pane_act: what each click in a pane does, for every host
 ├── extension/                         the VS Code extension
+├── antigravity/                       the Antigravity plugin: MCP server, hooks, and the view as an MCP App
 └── docs/
 ```
 
@@ -220,6 +222,32 @@ extension is gone or the window closed), when a terminal or the desktop app atta
 person runs `/pane`, which toggles it (the pane then carries *Show it only there*). In VS Code with
 another surface attached, the VS Code copy shrinks to one line pointing to the view, with *Show it
 here too*.
+
+## Antigravity
+
+Antigravity has no hooks modules or engine to draw a pane, so its half is an MCP server
+(`antigravity/server/`), command hooks (`antigravity/hooks/`) and an MCP App page. Three rules keep it
+the same pane as Claude Code's:
+
+- **One reducer.** Every view `Action` goes through core's `pane_act(saved, action, host)`, which
+  answers the new saved pane and the effects for the host to carry out: `submit` (a message the agent
+  acts on now), `tell` (a note it reads with its next turn), `fill`, `compact`, `deleteConversation`.
+  The Claude Code plugin runs them with `$.prompt`, `$.session` and its own compact and delete; the
+  Antigravity server queues `tell` for its `PreInvocation` hook and the next `tasks` answer, and hands
+  `submit` and `fill` to the page, which sends them with the MCP App's `ui/message` and
+  `ui/update-model-context`. Only usage-question answers stay in the Claude Code plugin.
+- **One view.** The page is `extension/src/view/main.ts` unchanged, bundled with
+  `antigravity/ui/bridge.ts`, which defines `acquireVsCodeApi` over the MCP App: `ready` and `pick`
+  read the `pane_state` tool, `act` calls `pane_act`, `open` asks the host to open the link.
+  `ui/host.css` fills the view's `--vscode-*` variables from the host's `--color-*` ones.
+- **One host profile.** `PaneState.host` names the agent and its capabilities (core's
+  `HostProfile`). The view names the agent from it, and where `usageBars` is off it shows a Session
+  card instead of Usage: Lean mode, a Pause that resumes at a time (the open page sends `resume` when
+  it comes), and, with `compactReminder`, a reminder toggle and a banner when a task closes at the
+  depth. A plugin from before `host` existed is drawn as Claude Code.
+
+Antigravity's store is a JSON file in the plugin's data folder; panes from the older Conversation
+plugin (`plugin_data/conversation`) are copied over on first start and get today's ids on load.
 
 ## Stages
 

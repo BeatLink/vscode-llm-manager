@@ -1,0 +1,126 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "title": "Show the forecast for a city",
+   "status": "done"
+  },
+  {
+   "op": "add",
+   "parent": "t1",
+   "title": "Fetch from the forecast API",
+   "status": "done",
+   "note": "a1b2c3d"
+  },
+  {
+   "op": "add",
+   "parent": "t1",
+   "title": "Forecast card component",
+   "status": "done",
+   "note": "b7e21f0"
+  },
+  {
+   "op": "add",
+   "title": "Cache forecasts so the card loads instantly",
+   "status": "active",
+   "description": "Every visit waits about two seconds for the API. Cache each city's forecast so the card shows at once.\n\n![Before: the card waits on the API](docs/shots/before.png)\n\n![After: served from the cache](docs/shots/after.png)"
+  },
+  {
+   "op": "add",
+   "parent": "t2",
+   "title": "Cache in memory with a 10 minute TTL",
+   "status": "done",
+   "note": "e4f5a6b"
+  },
+  {
+   "op": "add",
+   "parent": "t2",
+   "title": "Where should cached forecasts live?",
+   "options": [
+    "Memory, per server process",
+    "Redis",
+    "Browser localStorage"
+   ],
+   "explanation": "The cache works in memory today. Before more servers are added, it needs a home that survives restarts and is shared.\n\n| Option | Survives restart | Shared by servers | New dependency |\n|---|---|---|---|\n| Memory | no | no | none |\n| Redis | yes | yes | a Redis service |\n| localStorage | yes, per browser | n/a | none |\n\n```mermaid\ngraph LR\n  B[Browser] --> S1[Server 1]\n  B --> S2[Server 2]\n  S1 --> R[(Redis)]\n  S2 --> R\n  R -. miss .-> API[Forecast API]\n```\n\nI recommend **Redis**: one cache for every server, kept across deploys, and it stays well under the API's rate limit."
+  },
+  {
+   "op": "add",
+   "parent": "t2",
+   "title": "Show \"cached N min ago\" on the card",
+   "status": "active"
+  },
+  {
+   "op": "add",
+   "parent": "t2",
+   "title": "PR #12 Cache forecasts",
+   "status": "waiting",
+   "note": "CI running, review required"
+  },
+  {
+   "op": "add",
+   "parent": "t2.1",
+   "title": "Expire entries after 10 minutes",
+   "status": "done"
+  },
+  {
+   "op": "add",
+   "parent": "t2.1",
+   "title": "Evict the oldest past 500 cities",
+   "status": "done"
+  },
+  {
+   "op": "add",
+   "parent": "t2.3",
+   "title": "Dim the age text",
+   "status": "active"
+  },
+  {
+   "op": "add",
+   "title": "Add a \u00b0C / \u00b0F toggle"
+  },
+  {
+   "op": "add",
+   "parent": "t3",
+   "title": "Which unit should show by default?",
+   "options": [
+    "Celsius",
+    "Fahrenheit",
+    "Follow the browser locale"
+   ],
+   "explanation": "Most visitors are outside the US, but a fixed default surprises someone either way."
+  },
+  {
+   "op": "add",
+   "parent": "t3",
+   "title": "Toggle in the card header"
+  },
+  {
+   "op": "update",
+   "id": "t3.1",
+   "status": "done",
+   "note": "Follow the browser locale",
+   "comment": "Follow the browser locale",
+   "by": "person"
+  },
+  {
+   "op": "update",
+   "id": "t2.3",
+   "comment": "make the age subtle, grey text under the temperature",
+   "by": "person"
+  },
+  {
+   "op": "update",
+   "id": "t2.3",
+   "comment": "Done: it is dim text under the temperature, as in the after shot."
+  },
+  {
+   "op": "note",
+   "text": "The API allows 60 calls a minute per key; the call is in [forecast.ts](src/forecast.ts#L2)."
+  },
+  {
+   "op": "note",
+   "kind": "decision",
+   "text": "Forecasts are cached for 10 minutes: fresh enough for weather, and well under the rate limit."
+  }
+ ]
+}

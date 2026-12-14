@@ -1,0 +1,28 @@
+{
+  "name": "vscode-llm-manager-antigravity",
+  "version": "0.46.0",
+  "private": true,
+  "description": "The LLM Manager pane for Antigravity: an MCP server and app on the Claude Code plugin's core and the VS Code extension's view",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "install:local": "npm run build && node scripts/install.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "@mdi/js": "^7.4.47",
+    "dompurify": "^3.5.1",
+    "marked": "^15.0.12",
+    "mermaid": "^11.17.2"
+  }
+}
