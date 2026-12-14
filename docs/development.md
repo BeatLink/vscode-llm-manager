@@ -71,7 +71,8 @@ variables start over.
 The plugin and the extension share one version: `plugin/.claude-plugin/plugin.json` and
 `extension/package.json` always say the same (a test checks it).
 
-1. Bump both versions.
+1. Bump both versions. If `extension/package-lock.json` changed, refresh `npmDepsHash` in `flake.nix`
+   (`nix run nixpkgs#prefetch-npm-deps -- extension/package-lock.json`) and check `nix build .#vscode-extension`.
 2. Run the checks above, for both halves.
 3. Package the extension: `cd extension && npm run package` writes
    `vscode-llm-manager-<version>.vsix` at the repo root.

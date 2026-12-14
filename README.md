@@ -72,6 +72,22 @@ a conversation, the pane in that conversation steps aside to one line.
 Getting it:
 
 - **From the pane:** in VS Code, the pane offers to install the extension (*Install* or *No thanks*).
+- **With Nix:** the repo is a flake with the extension as `packages.<system>.vscode-extension`. With
+  home-manager, add the input and put it in your editor's extensions:
+
+  ```nix
+  inputs.vscode-llm-manager = {
+    url = "github:BeatLink/vscode-llm-manager";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+  # …
+  programs.vscodium.profiles.default.extensions = [
+    inputs.vscode-llm-manager.packages.${pkgs.stdenv.hostPlatform.system}.vscode-extension
+  ];
+  ```
+
+  With extensions managed this way the editor can't install any itself, so the pane's *Install*
+  button says to add it here instead.
 - **By hand:** download `vscode-llm-manager-<version>.vsix` from the
   [releases](https://github.com/BeatLink/vscode-llm-manager/releases) and run
   `codium --install-extension vscode-llm-manager-<version>.vsix` (or `code …`), or use *Extensions:

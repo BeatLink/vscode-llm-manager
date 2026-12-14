@@ -21,6 +21,18 @@ if [ -z "$cli" ]; then
 fi
 if [ -z "$cli" ]; then echo "No VS Code command line was found to install with."; exit 2; fi
 
+# An editor whose extensions come from Nix (home-manager with mutableExtensionsDir = false) keeps them
+# in a read-only folder: nothing can be installed there, the extension belongs in the configuration.
+case "$(basename "$cli")" in
+  codium*) dir="$HOME/.vscode-oss/extensions" ;;
+  code-insiders*) dir="$HOME/.vscode-insiders/extensions" ;;
+  *) dir="$HOME/.vscode/extensions" ;;
+esac
+if [ -e "$dir" ] && [ ! -w "$dir" ]; then
+  echo "Your editor's extensions are managed by Nix ($dir is read-only). Add the extension to your configuration instead: the flake output github:BeatLink/vscode-llm-manager#vscode-extension."
+  exit 3
+fi
+
 if "$cli" --install-extension "$id" --force >/dev/null 2>&1; then
   echo "Installed the LLM Manager extension from the marketplace."; exit 0
 fi
