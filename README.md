@@ -108,8 +108,8 @@ the two talk.
 <img src="docs/images/overview.png" alt="The task tree and an open decision" width="440" align="right">
 
 Each request you make becomes a top-level task, and the steps Claude takes nest under it. Every item
-has an id that reads as its place in the tree: `t1` is the first task, `t3.2` the second step of the
-third, `t3.2.1` a step under that. Refer to items by id in your messages ("skip t3.2"). Ids follow the
+has an id that reads as its place in the tree: `T.1` is the first task, `T.3.2` the second step of the
+third, `T.3.2.1` a step under that. Refer to items by id in your messages ("skip T.3.2"). Ids follow the
 tree, so when an item is moved or deleted the ids after it shift, and Claude is told every change.
 
 | Icon | Meaning |

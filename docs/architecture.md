@@ -47,7 +47,7 @@ every conversation shares one answer per limit.
 ## Ids
 
 Items sit in one array; siblings are ordered as the array holds them. After every op, `renumber()`
-walks the tree and gives each item the id of its place (`t3.6.5`). Each item also carries a hidden
+walks the tree and gives each item the id of its place (`T.3.6.5`). Each item also carries a hidden
 `uid` that never changes, which is how the pane keeps open rows and folds on the right items across a
 renumber, and how a rename map is built. The map rewrites `parent` links, a pending delete, and the
 ids mentioned in pane texts, and the tool answer lists the renames. A pane saved before path ids

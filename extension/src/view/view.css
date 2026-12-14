@@ -2,11 +2,24 @@
 
 :root {
   --gap: 6px;
-  --row: 26px;
-  --indent: 18px;
+  --row: 32px;
+  --indent: 26px;
   --line: var(--vscode-tree-indentGuidesStroke, var(--vscode-editorIndentGuide-background1, #8884));
   --muted: var(--vscode-descriptionForeground);
   --border: var(--vscode-widget-border, var(--vscode-panel-border, #8884));
+  /* the chips' and details' edge: as light as Halon's hairline */
+  --hairline: color-mix(in srgb, var(--vscode-foreground) 11%, var(--vscode-editor-background, #fff));
+  /* waiting is yellow, not the theme's amber: a fill-and-edge yellow, and a darker one for icons and text */
+  --yellow: #eab308;
+  --yellow-ink: #a16207;
+}
+/* waiting on something outside (CI, a review): the theme's green */
+:root {
+  --external: var(--vscode-charts-purple, #9333ea);
+}
+body.vscode-dark,
+body.vscode-high-contrast {
+  --yellow-ink: #facc15;
 }
 
 html,
@@ -128,7 +141,8 @@ select:focus-visible {
 /* ---------------------------------------------------------------- status colours */
 
 .s-active { color: var(--vscode-charts-blue, #1a85ff); }
-.s-waiting { color: var(--vscode-charts-yellow, #b89500); }
+.s-waiting { color: var(--yellow-ink); }
+.s-external { color: var(--external); }
 .s-open { color: var(--vscode-foreground); }
 .s-done { color: var(--vscode-charts-green, #388a34); }
 .s-dropped { color: var(--muted); }
@@ -170,9 +184,7 @@ select:focus-visible {
   padding: 1px 8px;
   color: inherit;
 }
-.row.top-row .title {
-  font-weight: 600;
-}
+
 
 /* the title and ▶ ✓ ✕ as one split button, coloured by where the item stands */
 .chip-group {
@@ -200,34 +212,11 @@ select:focus-visible {
 .chip-group > .act:hover {
   opacity: 1;
 }
-/* open and active work: the editor's primary button */
-.chip-group.t-live {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-}
-/* waiting on someone, or holding a decision */
-.chip-group.t-waiting {
-  color: #1f1f1f;
-  background: #e8b931;
-}
-.chip-group.t-staged {
-  color: var(--vscode-errorForeground);
-  border-color: var(--vscode-errorForeground);
-}
 .chip-group.t-staged > .title {
   text-decoration: line-through;
 }
-/* finished work: outlined and muted */
-.chip-group.t-closed,
-.chip-group.t-dropped {
-  color: var(--muted);
-  border-color: var(--border);
-}
 .chip-group.t-dropped > .title {
   text-decoration: line-through;
-}
-.row.open .chip-group {
-  box-shadow: 0 0 0 1px var(--vscode-focusBorder);
 }
 .row .more {
   color: var(--muted);
@@ -259,7 +248,7 @@ ul.tree ul.tree {
 }
 ul.tree ul.tree > li {
   position: relative;
-  padding-left: 14px;
+  padding-left: var(--indent);
 }
 /* the branch: down from the top to the row's middle, then across */
 ul.tree ul.tree > li::before {
@@ -267,7 +256,7 @@ ul.tree ul.tree > li::before {
   position: absolute;
   left: 0;
   top: 0;
-  width: 11px;
+  width: calc(var(--indent) - 3px);
   height: calc(var(--row) / 2);
   border-left: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -293,9 +282,9 @@ ul.tree ul.tree > li > .row > .leaf {
 .details {
   min-width: 0;
   overflow-wrap: break-word;
-  margin: 2px 0 6px 19px;
+  margin: 2px 0 6px 20px;
   padding: 6px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--vscode-editor-background);
 }
@@ -647,7 +636,7 @@ ul.notes .id {
 }
 
 .warn {
-  color: var(--vscode-editorWarning-foreground, #b89500);
+  color: var(--yellow-ink);
   margin: 0 0 8px;
 }
 
@@ -659,10 +648,13 @@ ul.notes .id {
   font-size: 0.92em;
 }
 .details-note.waiting {
-  color: var(--vscode-editorWarning-foreground, #b89500);
+  color: var(--yellow-ink);
+}
+.details-note.external {
+  color: var(--external);
 }
 .details.asking {
-  border-color: var(--vscode-charts-yellow, #b89500);
+  border-color: var(--yellow);
 }
 .card > .body {
   padding: 2px 10px 10px;
@@ -683,4 +675,182 @@ ul.notes .act {
 ul.notes .act:hover {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground);
+}
+
+/* status and id are the chip's first segments */
+.chip-group > .icon,
+.chip-group > .id,
+.chip-group > .kind {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  color: inherit;
+  border-right: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.chip-group > .icon {
+  width: auto;
+  min-width: 1.6em;
+  justify-content: center;
+}
+.chip-group > .id {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.88em;
+  opacity: 0.9;
+}
+.chip-group > .id:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  text-decoration: none;
+}
+.chip-group > .kind {
+  font-size: 0.85em;
+}
+ul.notes li {
+  display: block;
+}
+ul.notes .chip-group {
+  margin-bottom: 4px;
+}
+ul.notes .chip-group > .act {
+  width: 1.9em;
+  border-radius: 0;
+}
+
+/* ---------------------------------------------------------------- icons */
+
+.mdi {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  flex: 0 0 auto;
+  display: block;
+}
+.counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.counts .mdi,
+.fold .mdi,
+.chev .mdi {
+  width: 15px;
+  height: 15px;
+}
+.row .chev,
+.card > header .fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.chip-group > .icon,
+.chip-group > .act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------------------------------------------------------------- chips, in the editor's theme:
+   the theme's text colour on the editor background, a neutral grey edge for every state, and the
+   status hue filling only the status icon's segment (full strength, icon white, on the open row). Light, dark and
+   high contrast themes all follow. */
+
+.chip-group {
+  --chip-ground: var(--vscode-editor-background, #fff);
+  --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
+  --chip-hue: var(--chip-neutral);
+  --chip-fill: color-mix(in srgb, var(--chip-hue) 18%, var(--chip-ground));
+  --chip-edge: var(--hairline);
+  --chip-icon: var(--chip-hue);
+  color: var(--vscode-foreground);
+  background: var(--chip-ground);
+  border: 1px solid var(--chip-edge);
+}
+/* only the status segment carries the colour; the id, title and actions stay on the light ground */
+.chip-group > .icon,
+.chip-group.t-note > .kind,
+.chip-group.t-note-decision > .kind {
+  background: var(--chip-fill);
+}
+.chip-group > .icon,
+.chip-group > .id,
+.chip-group > .kind {
+  border-right: 1px solid var(--chip-edge);
+}
+.chip-group > .act {
+  border-left: 1px solid var(--chip-edge);
+  color: inherit;
+  opacity: 1;
+}
+.chip-group > .icon {
+  color: var(--chip-icon);
+}
+.chip-group > .title:hover,
+.chip-group > .act:hover,
+.chip-group > .id:hover {
+  background: color-mix(in srgb, var(--chip-edge) 22%, transparent);
+}
+/* open and active work */
+.chip-group.t-live {
+  --chip-hue: var(--vscode-charts-blue, #2563eb);
+}
+/* waiting on someone, or holding a decision */
+.chip-group.t-waiting {
+  --chip-hue: var(--yellow);
+  --chip-icon: var(--yellow-ink);
+}
+/* finished: the check in the theme's green */
+.chip-group.t-closed {
+  --chip-hue: var(--vscode-charts-green, #047857);
+}
+.chip-group.t-dropped {
+  --chip-hue: var(--vscode-descriptionForeground);
+  color: var(--vscode-descriptionForeground);
+}
+/* waiting on something outside: CI, a review, a deploy */
+.chip-group.t-external {
+  --chip-hue: var(--external);
+}
+/* Claude asks to delete it */
+.chip-group.t-staged {
+  --chip-hue: var(--vscode-charts-red, var(--vscode-errorForeground, #dc2626));
+}
+.chip-group.t-note-decision {
+  --chip-hue: var(--yellow);
+}
+/* the open row: its status segment in the full colour, the icon white; the edge does not change */
+.row.open .chip-group > .icon {
+  background: var(--chip-hue);
+  color: #fff;
+}
+
+
+/* a row runs the full width: its chip stretches, the title takes the room, so ▶ ✓ ✕ line up on the right */
+.row > .chip-group {
+  flex: 1 1 auto;
+}
+.row > .chip-group > .title {
+  flex: 1 1 auto;
+}
+.row > .answer {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* an expanded row joins its details: the row's bottom edge is the details' top edge
+   (the chip is 22px tall, centred in the row) */
+.row.open > .chip-group {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.row.open + .details {
+  margin-top: calc((22px - var(--row)) / 2 - 1px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* ▶ ✓ ✕ show on hover (or keyboard focus); the title takes their room otherwise */
+.row:not(:hover):not(:focus-within) > .chip-group > .act {
+  display: none;
 }

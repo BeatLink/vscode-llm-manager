@@ -19,7 +19,10 @@ export const RUN_FOLDER = 'vscode-llm-manager'
 export const POLL_HOLD_MS = 25_000
 export const RETRY_MS = 10_000
 
-export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill }
+// the Session card: this conversation's id and, where the host has one, its peer name and address
+export type SessionInfo = { id: string; peerName: string; peerAddress: string }
+
+export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo }
 
 // The choices both panes offer for auto-compact's depth and the usage thresholds.
 export const COMPACT_DEPTHS = [

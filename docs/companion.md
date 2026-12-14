@@ -157,9 +157,23 @@ so a tab's label matches a listed title whole or by that cut form.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
-- Rows look as in the plugin pane: open and active work as a blue chip, work waiting (or holding a
-  decision) yellow, finished work an outlined muted chip; ▶ ✓ ✕ joined to every open item's chip as a split button; a folded
-  branch shows `+N`; an item's note sits in its expanded details, under its title.
+- Each item is one linked chip: status icon (Material Design, bare glyphs with no ring: a dot for open,
+  an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open decision,
+  a running figure for work in progress), id (`T.3.6.5`, decisions `D.2.2`, notes `N.2`), title, then
+  ▶ ✓ ✕ on open tasks, shown while the row is hovered. Titles are all the same weight, top level included. A folded branch shows `+N`;
+  an item's note sits in its expanded details, under its title.
+- Only the status segment is coloured, lightly: blue for open and active work, yellow for anything
+  waiting on the person (an open decision, or a branch holding one), purple for a task waiting on
+  something outside (CI, a review), green for done, grey for dropped. The id, title and actions sit on
+  `editor.background`, and every chip has the same thin hairline edge (as light as Halon's card hairline) whatever its state. The open
+  (expanded) row is marked by its status segment turning the full colour with a white icon, and its
+  details hang straight under it, the row's bottom edge shared as their top edge.
+- Rows run the full width: the chip stretches and its title takes the room, so ▶ ✓ ✕ line up on the
+  right; rows are 32px apart and each level indents 26px.
+- Colours come from the editor's theme wherever it has one (`foreground`, `editor.background`,
+  `charts.blue`, `charts.green`, `charts.purple`, `charts.red`); waiting on the person is a true yellow,
+  not the theme's amber. No other colour is fixed in the stylesheet except as a fallback, so light, dark
+  and high-contrast themes all follow.
 - A stylesheet of the person's own (`$XDG_CONFIG_HOME/vscode-llm-manager/view.css`, or the
   `vscode-llm-manager.customCss` setting) is laid over the built-in one and reloaded live when saved,
   so the look can change without reinstalling the extension.
