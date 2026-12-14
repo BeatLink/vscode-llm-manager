@@ -936,6 +936,68 @@ test('usage bars show each window and crossing the threshold asks once, with hal
   expect(sent[1]).toMatch(/usage limit has reset/)
 })
 
+test('a stop that is not a usage limit arms no resume, nor one whose window already reset', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('classic.StopFailure', () => ({}))
+  mock.store(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  mock.session(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: {},
+      rateLimits: [
+        { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-12-05T00:00:00Z' },
+        { kind: 'five_hour', percentUsed: 100, resetsAt: '2026-12-01T12:00:00Z' },
+      ],
+    },
+  }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  await $.classic.StopFailure({ error: 'overloaded' } as never)
+  await clock.advance(3 * 60 * 60 * 1000)
+  expect(sent.some(t => /pause is over/.test(t))).toBe(false)
+
+  await $.classic.StopFailure({ error: 'rate_limit' } as never)
+  await clock.advance(10 * 60 * 1000)
+  expect(sent.some(t => /pause is over/.test(t))).toBe(false)
+})
+
+test('a turn stopped at a usage limit resumes on its own a minute after the full window resets', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('classic.StopFailure', () => ({}))
+  mock.store(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  mock.session(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: {},
+      rateLimits: [
+        { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-12-05T00:00:00Z' },
+        { kind: 'five_hour', percentUsed: 100, resetsAt: '2026-12-01T12:00:00Z' },
+      ],
+    },
+  }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  await $.classic.StopFailure({ error: 'rate_limit' } as never)
+  await clock.advance(2 * 60 * 60 * 1000)
+  expect(sent.some(t => /pause is over/.test(t))).toBe(false)
+  await clock.advance(60 * 1000)
+  expect(sent.filter(t => /pause is over/.test(t)).length).toBe(1)
+})
+
 test('the Compact button in the usage section compacts at once', async ($, on) => {
   quiet(on)
   const compacted: unknown[] = []

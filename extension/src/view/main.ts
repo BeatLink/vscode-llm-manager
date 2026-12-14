@@ -43,7 +43,7 @@ function soon(change: (p: PaneState) => void, action: Action): void {
 function agent(pane: PaneState | undefined): string {
   return pane?.host?.agent ?? 'Claude'
 }
-function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls'): boolean {
+function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls' | 'scheduledResume'): boolean {
   const caps = pane?.host?.capabilities
   // a plugin from before hosts were named is Claude Code
   return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' : caps[cap]
@@ -609,7 +609,15 @@ function usage_card(pane: PaneState, now: number): HTMLElement {
       ),
     )
   }
-  return card(pane, 'usage', 'Usage', undefined, rows.length === 0 ? h('p', { class: 'muted' }, 'No usage reading yet; it arrives with the next response.') : rows)
+  const pacing = pacing_rows(pane, now)
+  return card(
+    pane,
+    'usage',
+    'Usage',
+    undefined,
+    rows.length === 0 ? h('p', { class: 'muted' }, 'No usage reading yet; it arrives with the next response.') : rows,
+    pacing.length > 0 && h('div', { class: 'pacing' }, pacing),
+  )
 }
 
 // ---------------------------------------------------------------- hosts without usage readings
@@ -649,50 +657,63 @@ function compact_banner(pane: PaneState): HTMLElement[] {
   ]
 }
 
-function session_card(pane: PaneState, now: number): HTMLElement {
+// Lean mode and a pause that resumes at a time: in the Session card, or under the usage bars.
+function pacing_rows(pane: PaneState, now: number): HTMLElement[] {
+  if (!can(pane, 'manualUsageControls')) return []
   const lean = pane.leanMode === true
   const at = pane.resumeAt ?? 0
-  const rows: HTMLElement[] = []
-  if (can(pane, 'manualUsageControls')) {
+  const rows: HTMLElement[] = [
+    h(
+      'div',
+      { class: 'session-row' },
+      h('span', { class: 'label' }, 'Lean mode'),
+      link_button(lean ? '✓ On' : 'Off', () => soon(p => (p.leanMode = !lean), { type: 'lean', on: !lean }), 'Shorter replies, fewer tool calls, no subagents', lean ? 'ghost on' : 'ghost'),
+    ),
+    at > now
+      ? h(
+          'div',
+          { class: 'session-row' },
+          h('span', { class: 'label' }, 'Paused'),
+          h('span', {}, `resumes at ${clock_time(at)} (in ${in_time(at, now)})`),
+          button('Resume now', () => soon(p => (p.resumeAt = 0), { type: 'resume' }), 'primary'),
+          button('Cancel', () => soon(p => (p.resumeAt = 0), { type: 'clearResume' })),
+        )
+      : h(
+          'div',
+          { class: 'session-row' },
+          h('span', { class: 'label' }, 'Pause'),
+          h(
+            'span',
+            { class: 'tools' },
+            PAUSES.map(mins =>
+              link_button(mins >= 60 ? `${mins / 60}h` : `${mins}m`, () => {
+                const until_ = Date.now() + mins * 60_000
+                soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
+              }, `Stop after this step and resume in ${mins} minutes`),
+            ),
+          ),
+          entry('resume-at', 'or until hh:mm', 'Pause', text => {
+            const until_ = next_at(text, Date.now())
+            if (until_ !== undefined) soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
+          }),
+        ),
+  ]
+  if (can(pane, 'usageBars')) {
+    const on = pane.autoResume !== false
     rows.push(
       h(
         'div',
         { class: 'session-row' },
-        h('span', { class: 'label' }, 'Lean mode'),
-        link_button(lean ? '✓ On' : 'Off', () => soon(p => (p.leanMode = !lean), { type: 'lean', on: !lean }), 'Shorter replies, fewer tool calls, no subagents', lean ? 'ghost on' : 'ghost'),
+        h('span', { class: 'label' }, 'At a limit'),
+        link_button(on ? '✓ Resume when it resets' : 'Wait for me', () => soon(p => (p.autoResume = !on), { type: 'setting', key: 'autoResume', value: !on }), 'When a turn stops at a usage limit, resume the conversation when the limit resets', on ? 'ghost on' : 'ghost'),
       ),
     )
-    rows.push(
-      at > now
-        ? h(
-            'div',
-            { class: 'session-row' },
-            h('span', { class: 'label' }, 'Paused'),
-            h('span', {}, `resumes at ${clock_time(at)} (in ${in_time(at, now)})`),
-            button('Resume now', () => soon(p => (p.resumeAt = 0), { type: 'resume' }), 'primary'),
-            button('Cancel', () => soon(p => (p.resumeAt = 0), { type: 'clearResume' })),
-          )
-        : h(
-            'div',
-            { class: 'session-row' },
-            h('span', { class: 'label' }, 'Pause'),
-            h(
-              'span',
-              { class: 'tools' },
-              PAUSES.map(mins =>
-                link_button(mins >= 60 ? `${mins / 60}h` : `${mins}m`, () => {
-                  const until_ = Date.now() + mins * 60_000
-                  soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
-                }, `Stop after this step and resume in ${mins} minutes`),
-              ),
-            ),
-            entry('resume-at', 'or until hh:mm', 'Pause', text => {
-              const until_ = next_at(text, Date.now())
-              if (until_ !== undefined) soon(p => (p.resumeAt = until_), { type: 'pause', at: until_ })
-            }),
-          ),
-    )
   }
+  return rows
+}
+
+function session_card(pane: PaneState, now: number): HTMLElement {
+  const rows = pacing_rows(pane, now)
   if (can(pane, 'compactReminder')) {
     rows.push(h('div', { class: 'session-row' }, h('span', { class: 'label' }, 'Compact'), auto_compact(pane, 'Remind me to compact: ')))
   }
@@ -706,7 +727,8 @@ function keep_resume(pane: PaneState): void {
   if (resumeTimer !== undefined) clearTimeout(resumeTimer)
   resumeTimer = undefined
   const at = pane.resumeAt ?? 0
-  if (!can(pane, 'manualUsageControls') || at <= 0) return
+  // a host that times the resume itself (Claude Code) needs no open page for it
+  if (!can(pane, 'manualUsageControls') || can(pane, 'scheduledResume') || at <= 0) return
   const wait = at - Date.now()
   if (wait <= 0) {
     if (resumedAt !== at) {

@@ -39,7 +39,7 @@ export const ASK_AT = [50, 70, 80, 90, 95]
 
 // The settings the view can change, and the value each takes.
 export type Setting =
-  | { key: 'autoCompact' | 'autoClose' | 'showDone'; value: boolean }
+  | { key: 'autoCompact' | 'autoClose' | 'showDone' | 'autoResume'; value: boolean }
   // the item statuses the view's task tree leaves out
   | { key: 'hidden'; value: string[] }
   | { key: 'compactDepth' | 'threshold' | 'weeklyThreshold'; value: number }

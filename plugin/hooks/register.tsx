@@ -92,6 +92,8 @@ const weeklyThreshold = atom({ plugin: 'vscode-llm-manager', key: 'weeklyThresho
 const context = atom({ plugin: 'vscode-llm-manager', key: 'context' } as const, { window: 0 } as ContextFill)
 const asked = atom({ plugin: 'vscode-llm-manager', key: 'asked' } as const, [] as string[])
 const resumeAt = atom({ plugin: 'vscode-llm-manager', key: 'resumeAt' } as const, 0)
+const leanMode = atom({ plugin: 'vscode-llm-manager', key: 'leanMode' } as const, false)
+const autoResume = atom({ plugin: 'vscode-llm-manager', key: 'autoResume' } as const, true)
 const noteKind = atom({ plugin: 'vscode-llm-manager', key: 'noteKind' } as const, 'note' as NoteKind)
 const companion = atom({ plugin: 'vscode-llm-manager', key: 'companion' } as const, { linked: false, extensionVersion: '' })
 const showHere = atom({ plugin: 'vscode-llm-manager', key: 'showHere' } as const, false)
@@ -141,6 +143,8 @@ async function saved_now($: EngineInterface): Promise<Saved> {
     weeklyThreshold: await read($, weeklyThreshold),
     asked: await read($, asked),
     resumeAt: await read($, resumeAt),
+    leanMode: await read($, leanMode),
+    autoResume: await read($, autoResume),
     noteKind: await read($, noteKind),
   }
 }
@@ -217,7 +221,12 @@ async function write_saved($: EngineInterface, before: Saved, after: Saved): Pro
   if (after.compactDue !== before.compactDue) await update($, compactDue, () => after.compactDue ?? false)
   if (after.threshold !== before.threshold && after.threshold !== undefined) await update($, threshold, () => after.threshold as number)
   if (after.weeklyThreshold !== before.weeklyThreshold && after.weeklyThreshold !== undefined) await update($, weeklyThreshold, () => after.weeklyThreshold as number)
-  if (after.resumeAt !== before.resumeAt) await update($, resumeAt, () => after.resumeAt ?? 0)
+  if (after.resumeAt !== before.resumeAt) {
+    await update($, resumeAt, () => after.resumeAt ?? 0)
+    if ((after.resumeAt ?? 0) > 0) arm_resume($, after.resumeAt ?? 0, await $.clock.now())
+  }
+  if (after.leanMode !== before.leanMode) await update($, leanMode, () => after.leanMode === true)
+  if (after.autoResume !== before.autoResume) await update($, autoResume, () => after.autoResume !== false)
   if (after.noteKind !== before.noteKind && after.noteKind !== undefined) await update($, noteKind, () => after.noteKind as NoteKind)
 }
 
@@ -382,6 +391,8 @@ async function restore($: EngineInterface): Promise<boolean> {
   await update($, weeklyThreshold, () => saved.weeklyThreshold ?? saved.threshold ?? 80)
   await update($, asked, () => saved.asked ?? [])
   await update($, resumeAt, () => saved.resumeAt ?? 0)
+  await update($, leanMode, () => saved.leanMode ?? false)
+  await update($, autoResume, () => saved.autoResume ?? true)
 
   await migrate_ids($)
   await tell($, restored_pane_message(await read($, tasks)))
@@ -614,15 +625,39 @@ async function store_answer($: EngineInterface, ref: string, reply: string): Pro
   await $.store.set(ANSWERS, Object.fromEntries([...kept, [ref, reply]]))
 }
 
+// Resumes the conversation at `at`, unless the pause was cancelled or moved by then.
 function arm_resume($: EngineInterface, at: number, now: number): void {
   $.clock.after(Math.max(0, at - now), () => {
-    void update($, resumeAt, () => 0)
-    void $.prompt.submit({ text: RESUME_PROMPT })
+    void (async () => {
+      if ((await read($, resumeAt)) !== at) return
+      await update($, resumeAt, () => 0)
+      await save($)
+      await $.prompt.submit({ text: RESUME_PROMPT })
+    })()
   })
+}
+
+// A turn stopped at a usage limit: resume when the window that ran out resets (the fullest one,
+// else the one resetting soonest), a minute after, unless the person turned it off or paused longer.
+async function resume_after_limit($: EngineInterface): Promise<void> {
+  if (!(await read($, autoResume))) return
+  const now = await $.clock.now()
+  const ahead = (await read($, usage)).filter(w => w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
+  if (ahead.length === 0) return
+  const full = ahead.filter(w => w.percentUsed >= 100)
+  const pick = (full.length > 0 ? full : ahead).sort((a, b) => Date.parse(a.resetsAt ?? '') - Date.parse(b.resetsAt ?? ''))[0]
+  if (pick?.resetsAt === undefined) return
+  const at = Date.parse(pick.resetsAt) + 60_000
+  if ((await read($, resumeAt)) >= at) return
+  await update($, resumeAt, () => at)
+  await save($)
+  arm_resume($, at, now)
+  $.ui.toast(`${usage_label(pick.kind)} limit reached: resuming at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)
 }
 
 async function usage_reply($: EngineInterface, item: Item, reply: string): Promise<string> {
   if (reply === USAGE_OPTIONS[0]) {
+    await update($, leanMode, () => true)
     return `${reply}. ${LEAN_MODE_INSTRUCTION}`
   }
 
@@ -958,6 +993,19 @@ async function tell($: EngineInterface, text: string): Promise<void> {
 // ---------------------------------------------------------------- hooks
 
 export const register: Register = on => {
+  // a stop at a usage limit resumes on its own when the limit resets
+  on('classic.StopFailure', async ($, e, next) => {
+    if (CAPS.usageBars && e.error === 'rate_limit') await resume_after_limit($)
+    return next(e)
+  })
+
+  // lean mode, while on, is part of the system prompt
+  on('prompt.compose', async ($, e, next) => {
+    const out = await next(e)
+    if (!(await read($, leanMode).catch(() => false))) return out
+    return { sections: [...out.sections, { id: 'vscode-llm-manager:lean', text: `Lean mode is on in the conversation pane. ${LEAN_MODE_INSTRUCTION}`, scope: 'session' as const }] }
+  })
+
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA, isDeferred: false })
     if (CAPS.deleteConversation) {

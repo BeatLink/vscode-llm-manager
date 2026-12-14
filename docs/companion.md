@@ -242,10 +242,14 @@ the same pane as Claude Code's:
   read the `pane_state` tool, `act` calls `pane_act`, `open` asks the host to open the link.
   `ui/host.css` fills the view's `--vscode-*` variables from the host's `--color-*` ones.
 - **One host profile.** `PaneState.host` names the agent and its capabilities (core's
-  `HostProfile`). The view names the agent from it, and where `usageBars` is off it shows a Session
-  card instead of Usage: Lean mode, a Pause that resumes at a time (the open page sends `resume` when
-  it comes), and, with `compactReminder`, a reminder toggle and a banner when a task closes at the
-  depth. A plugin from before `host` existed is drawn as Claude Code.
+  `HostProfile`). The view names the agent from it. With `manualUsageControls` it shows the pacing
+  rows: Lean mode and a Pause that resumes at a time, under the usage bars on Claude Code and in a
+  Session card where `usageBars` is off. A host with `scheduledResume` (Claude Code: `$.clock.after`)
+  times the resume itself; elsewhere the open page sends `resume` when it comes. Claude Code also
+  resumes after a turn stops with `rate_limit` (`classic.StopFailure`), a minute after the full
+  window resets, while the `autoResume` setting is on, and puts lean mode in the system prompt
+  (`prompt.compose`). With `compactReminder` the view shows a reminder toggle and a banner when a task
+  closes at the depth. A plugin from before `host` existed is drawn as Claude Code, without pacing.
 
 Antigravity's store is a JSON file in the plugin's data folder; panes from the older Conversation
 plugin (`plugin_data/conversation`) are copied over on first start and get today's ids on load.

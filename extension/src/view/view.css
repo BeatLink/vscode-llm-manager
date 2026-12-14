@@ -1124,3 +1124,18 @@ details.filter[open] > summary::after {
   display: flex;
   gap: 8px;
 }
+
+/* pacing under the usage bars: set apart by a hairline */
+.pacing {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+/* under the bars, the labels take the bars' column so the controls line up with them */
+.pacing .session-row {
+  gap: 4px 8px;
+}
+.pacing .session-row > .label {
+  flex-basis: 5.5em;
+  white-space: nowrap;
+}
