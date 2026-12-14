@@ -1,164 +1,126 @@
-// The webview's page: draws the pane the extension sends. Stage 3 is read only, but for folding,
-// which the page keeps itself until stage 4 sends folds to the plugin.
+// The webview's page: draws the pane the extension sends, and turns each click into an action the
+// plugin applies (docs/companion.md). The plugin holds all state, folds included; a fold or a setting
+// is drawn at once here and confirmed by the next pane the plugin sends.
 
-import DOMPurify from 'dompurify'
-import { marked } from 'marked'
-
-import { absolute, file_refs, open_href, opened } from '../../../plugin/core/media.ts'
-import { DECISION_ICON, ICON, branches, count, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
-import { until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
-import type { Item, Node, Note } from '../../../plugin/core/types.ts'
-import type { PaneState } from '../../../plugin/core/protocol.ts'
+import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
+import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
+import { DECISION_ICON, ICON, awaits_decision, branches, count, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
+import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
+import type { Item, Node, NoteKind } from '../../../plugin/core/types.ts'
+import { draw_diagrams, link_target, md } from './markdown.ts'
+import type { Where } from './markdown.ts'
 import type { FromView, ToView } from './messages.ts'
 
-declare function acquireVsCodeApi(): { postMessage(m: FromView): void; getState(): unknown; setState(s: unknown): void }
+declare function acquireVsCodeApi(): { postMessage(m: FromView): void }
 const vscode = acquireVsCodeApi()
 
-// ---------------------------------------------------------------- the page's own state
-
-type Folds = { folded: string[]; open: string[]; shut: string[] }
-type Kept = { folds: Record<string, Folds> }
-
-const kept: Kept = ((): Kept => {
-  const s = vscode.getState() as Kept | undefined
-  return s !== undefined && typeof s === 'object' && s.folds !== undefined ? s : { folds: {} }
-})()
-
 let last: ToView | undefined
+// what the person has typed in each box, kept across redraws
+const drafts = new Map<string, string>()
+let askingDelete = false
 
-function folds_of(session: string, pane: PaneState): Folds {
-  let f = kept.folds[session]
-  if (f === undefined) {
-    // first sight of this conversation: start from the plugin pane's folds
-    f = { folded: [...(pane.folded ?? [])], open: [...(pane.expanded ?? [])], shut: [...(pane.shutSections ?? [])] }
-    kept.folds[session] = f
+function where(): Where | undefined {
+  return last === undefined ? undefined : { cwd: last.cwd, home: last.home }
+}
+
+function send(action: Action): void {
+  vscode.postMessage({ type: 'act', action })
+}
+
+// Folds, cards and settings change in the page at once; the plugin's next pane confirms them.
+function soon(change: (p: PaneState) => void, action: Action): void {
+  if (last?.pane !== undefined) {
+    change(last.pane)
+    draw()
   }
-  return f
+  send(action)
 }
 
-function save(): void {
-  vscode.setState(kept)
-}
-
-function toggle(list: string[], id: string): void {
-  const i = list.indexOf(id)
-  if (i >= 0) list.splice(i, 1)
-  else list.push(id)
-  save()
-  draw()
+function set_in(list: string[] | undefined, id: string, on: boolean): string[] {
+  const l = list ?? []
+  return on ? (l.includes(id) ? l : [...l, id]) : l.filter(x => x !== id)
 }
 
 // ---------------------------------------------------------------- elements
 
 type Child = string | false | undefined | null | HTMLElement | Child[]
+type Attr = string | number | boolean | undefined | ((e: Event) => void)
 
-function h(tag: string, attrs: Record<string, string | ((e: Event) => void) | boolean | undefined> = {}, ...children: Child[]): HTMLElement {
+function h(tag: string, attrs: Record<string, Attr> = {}, ...children: Child[]): HTMLElement {
   const el = document.createElement(tag)
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === false) continue
     if (typeof v === 'function') el.addEventListener(k.replace(/^on/, ''), v)
     else if (v === true) el.setAttribute(k, '')
-    else el.setAttribute(k, v)
+    else el.setAttribute(k, String(v))
   }
   const add = (c: Child): void => {
     if (c === undefined || c === null || c === false) return
     if (Array.isArray(c)) c.forEach(add)
     else if (typeof c === 'string') el.append(document.createTextNode(c))
-    else if (c instanceof HTMLElement) el.append(c)
+    else el.append(c)
   }
   children.forEach(add)
   return el
 }
 
-// ---------------------------------------------------------------- markdown
-
-type Mermaid = {
-  initialize(config: Record<string, unknown>): void
-  render(id: string, text: string): Promise<{ svg: string }>
-}
-const diagrams = (globalThis as { mermaid?: Mermaid }).mermaid
-const drawn = new Map<string, string>()
-let diagramTheme = ''
-let diagramCount = 0
-
-function dark(): boolean {
-  return document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
+function link_button(label: string, onclick: () => void, title?: string, cls = 'ghost'): HTMLElement {
+  return h('button', { class: cls, type: 'button', onclick, title }, label)
 }
 
-// Pane text as markdown: file paths it names become links that open them, the HTML is sanitized,
-// and ```mermaid fences become diagrams.
-function text_block(text: string, cls = 'prose'): HTMLElement | undefined {
-  if (text.trim() === '') return undefined
-  const linked = last === undefined ? text : file_refs(text, last.cwd, last.home, f => `[${f.label.replace(/[[\]]/g, '\\$&')}](${open_href(f)})`).text
-  const el = h('div', { class: `${cls} md` })
-  el.innerHTML = DOMPurify.sanitize(marked.parse(linked, { gfm: true, breaks: true, async: false }) as string)
-  // a picture by path is shown as a link to it until pictures are drawn in the page (stage 5)
-  for (const img of [...el.querySelectorAll('img')]) {
-    const src = img.getAttribute('src') ?? ''
-    if (/^(https:|data:image\/)/i.test(src) || last === undefined) continue
-    const a = h('a', { href: open_href({ label: '', path: absolute(decodeURI(src.replace(/^file:\/\//, '')), last.cwd, last.home) }) }, `🖼 ${img.getAttribute('alt') || src}`)
-    img.replaceWith(a)
-  }
-  for (const code of [...el.querySelectorAll('pre > code.language-mermaid')]) {
-    const box = h('div', { class: 'diagram' })
-    box.dataset.src = code.textContent ?? ''
-    code.parentElement?.replaceWith(box)
-  }
-  return el
+function button(label: string, onclick: () => void, kind: 'primary' | 'secondary' = 'secondary', title?: string): HTMLElement {
+  return h('button', { class: `btn ${kind}`, type: 'button', onclick, title }, label)
 }
 
-// Draws the diagrams on the page; each source is drawn once per theme and kept.
-async function draw_diagrams(): Promise<void> {
-  if (diagrams === undefined) return
-  const theme = dark() ? 'dark' : 'default'
-  if (theme !== diagramTheme) {
-    diagrams.initialize({ startOnLoad: false, securityLevel: 'strict', theme, fontFamily: 'var(--vscode-font-family)' })
-    diagramTheme = theme
-    drawn.clear()
+// A one-line box with its send button; its text survives redraws, Enter sends.
+function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void): HTMLElement {
+  const input = h('input', { type: 'text', placeholder, 'data-key': key, 'aria-label': placeholder }) as HTMLInputElement
+  input.value = drafts.get(key) ?? ''
+  const go = () => {
+    const text = input.value.trim()
+    if (text === '') return
+    drafts.delete(key)
+    input.value = ''
+    onsend(text)
   }
-  for (const box of [...document.querySelectorAll<HTMLElement>('.diagram:not(.done)')]) {
-    const src = box.dataset.src ?? ''
-    let svg = drawn.get(src)
-    if (svg === undefined) {
-      try {
-        svg = (await diagrams.render(`d${++diagramCount}`, src)).svg
-      } catch (e) {
-        svg = ''
-        box.replaceChildren(h('pre', { class: 'diagram-error' }, `Diagram could not be drawn: ${(e as Error).message}\n\n${src}`))
-      }
-      drawn.set(src, svg)
+  input.addEventListener('input', () => drafts.set(key, input.value))
+  input.addEventListener('keydown', e => {
+    if ((e as KeyboardEvent).key === 'Enter') {
+      e.preventDefault()
+      go()
     }
-    if (svg !== '') box.innerHTML = svg
-    box.classList.add('done')
-  }
+  })
+  return h('div', { class: 'entry' }, input, button(label, go, 'primary'))
 }
 
-// Links open through the extension: in the editor for a file, the browser for a web address.
-document.addEventListener('click', e => {
-  const a = (e.target as Element | null)?.closest?.('a[href]')
-  if (a === null || a === undefined) return
-  e.preventDefault()
-  const href = a.getAttribute('href') ?? ''
-  const file = opened(href)
-  if (file !== undefined) vscode.postMessage({ type: 'open', target: file })
-  else if (/^https?:\/\//i.test(href)) vscode.postMessage({ type: 'open', target: href })
-})
-
-function button(label: string, onclick: () => void, title?: string): HTMLElement {
-  return h('button', { class: 'ghost', type: 'button', onclick, title }, label)
+function select(key: string, value: string, options: { value: string; label: string }[], onpick: (value: string) => void, label: string): HTMLElement {
+  return h(
+    'select',
+    { 'data-key': key, 'aria-label': label, onchange: (e: Event) => onpick((e.target as HTMLSelectElement).value) },
+    options.map(o => h('option', { value: o.value, selected: o.value === value }, o.label)),
+  )
 }
 
 // ---------------------------------------------------------------- sections
 
-function card(f: Folds, key: string, title: string, tools: HTMLElement | undefined, ...body: Child[]): HTMLElement {
-  const shut = f.shut.includes(key)
+function card(pane: PaneState, key: string, title: string, tools: Child, ...body: Child[]): HTMLElement {
+  const shut = (pane.shutSections ?? []).includes(key)
   return h(
     'section',
     { class: 'card' },
     h(
       'header',
       {},
-      h('button', { class: 'fold', type: 'button', onclick: () => toggle(f.shut, key), 'aria-expanded': shut ? 'false' : 'true' }, shut ? '▸' : '▾'),
+      h(
+        'button',
+        {
+          class: 'fold',
+          type: 'button',
+          'aria-expanded': shut ? 'false' : 'true',
+          onclick: () => soon(p => (p.shutSections = set_in(p.shutSections, key, !shut)), { type: 'shut', section: key, on: !shut }),
+        },
+        shut ? '▸' : '▾',
+      ),
       h('h2', {}, title),
       !shut && tools,
     ),
@@ -176,56 +138,105 @@ function comments(n: Item): HTMLElement | undefined {
   return h(
     'ul',
     { class: 'thread' },
-    list.map(c => h('li', { class: `by-${c.by}` }, h('span', { class: 'who' }, c.by === 'person' ? 'You' : c.by === 'agent' ? 'Agent' : 'Claude'), text_block(c.text, 'said'))),
+    list.map(c =>
+      h('li', { class: `by-${c.by}` }, h('span', { class: 'who' }, c.by === 'person' ? 'You' : c.by === 'agent' ? 'Agent' : 'Claude'), md(c.text, 'said', where())),
+    ),
   )
 }
 
-function options(n: Item): HTMLElement | undefined {
+function settled_options(n: Item): HTMLElement | undefined {
   if (n.options.length === 0) return undefined
-  const settled = is_closed(n.status)
   return h(
     'div',
     { class: 'options' },
     n.options.map(o => {
-      const picked = settled && n.note.trim() === o.trim()
-      return h('span', { class: `chip${picked ? ' picked' : ''}${settled && !picked ? ' passed' : ''}` }, picked ? `✓ ${o}` : o)
+      const picked = n.note.trim() === o.trim()
+      return h('span', { class: `chip${picked ? ' picked' : ' passed'}` }, picked ? `✓ ${o}` : o)
     }),
   )
 }
 
-function details(n: Item): HTMLElement {
+// Where the person answers: a decision's options and its own-words box, or a task's comment box.
+function reply(n: Item, where_: string): HTMLElement {
+  const open = n.kind === 'decision' && !is_closed(n.status)
+  return h(
+    'div',
+    { class: 'reply' },
+    open &&
+      n.options.length > 0 &&
+      h(
+        'div',
+        { class: 'options' },
+        n.options.map((o, i) => button(o, () => send({ type: 'answer', id: n.id, text: o }), i === 0 ? 'primary' : 'secondary')),
+      ),
+    entry(`reply-${where_}-${n.id}`, open ? 'Or answer in your own words' : `Comment on ${n.id}`, 'Send', text =>
+      send({ type: open ? 'answer' : 'comment', id: n.id, text }),
+    ),
+  )
+}
+
+function details(n: Item, where_: string): HTMLElement {
   return h(
     'div',
     { class: 'details' },
-    text_block(n.description),
-    n.kind === 'decision' && text_block(n.explanation ?? ''),
-    n.kind === 'decision' && options(n),
+    md(n.description, 'prose', where()),
+    n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
+    n.kind === 'decision' && is_closed(n.status) && settled_options(n),
     comments(n),
-    n.description.trim() === '' && (n.explanation ?? '').trim() === '' && (n.comments ?? []).length === 0 && n.options.length === 0
-      ? h('div', { class: 'muted' }, 'No details.')
-      : undefined,
+    reply(n, where_),
   )
 }
 
-function row(f: Folds, n: Node): HTMLElement {
+function row_actions(n: Node): HTMLElement | undefined {
+  if (is_closed(n.status)) return undefined
+  return h(
+    'span',
+    { class: 'acts' },
+    link_button('▶', () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
+    link_button('✓', () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
+    link_button('✕', () => send({ type: 'drop', id: n.id }), `Drop ${n.id}`, 'act'),
+  )
+}
+
+function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement {
   const branch = n.children.length > 0
-  const folded = f.folded.includes(n.id)
-  const open = f.open.includes(n.id)
+  const folded = (pane.folded ?? []).includes(n.id)
+  const open = (pane.expanded ?? []).includes(n.id)
+  const tone = staged.has(n.id) ? ' staged' : is_closed(n.status) ? ' closed' : awaits_decision(n) ? ' asks' : ''
   return h(
     'div',
-    { class: `row${open ? ' open' : ''}`, 'data-id': n.id },
+    { class: `row${open ? ' open' : ''}${tone}`, 'data-id': n.id },
     branch
-      ? h('button', { class: 'chev', type: 'button', title: folded ? 'Show its items' : 'Hide its items', onclick: () => toggle(f.folded, n.id) }, folded ? '▸' : '▾')
+      ? h(
+          'button',
+          {
+            class: 'chev',
+            type: 'button',
+            title: folded ? 'Show its items' : 'Hide its items',
+            onclick: () => soon(p => (p.folded = set_in(p.folded, n.id, !folded)), { type: 'fold', id: n.id, on: !folded }),
+          },
+          folded ? '▸' : '▾',
+        )
       : h('span', { class: 'leaf' }),
     status_icon(n),
-    h('span', { class: 'id' }, n.id),
-    h('button', { class: 'title', type: 'button', title: open ? 'Hide details' : 'Show details', onclick: () => toggle(f.open, n.id) }, n.title),
+    link_button(n.id, () => send({ type: 'ref', id: n.id }), `Put ${n.id} in the prompt`, 'id'),
+    h(
+      'button',
+      {
+        class: 'title',
+        type: 'button',
+        title: open ? 'Hide details' : 'Show details',
+        onclick: () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open }),
+      },
+      n.title,
+    ),
     n.note.trim() !== '' && h('span', { class: 'note' }, n.note),
+    row_actions(n),
   )
 }
 
-function tree(f: Folds, nodes: Node[], showDone: boolean, top: boolean): HTMLElement {
-  const shown = showDone ? nodes : nodes.filter(n => !is_finished(n))
+function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: boolean): HTMLElement {
+  const shown = pane.showDone !== false ? nodes : nodes.filter(n => !is_finished(n))
   return h(
     'ul',
     { class: top ? 'tree roots' : 'tree' },
@@ -233,41 +244,34 @@ function tree(f: Folds, nodes: Node[], showDone: boolean, top: boolean): HTMLEle
       h(
         'li',
         {},
-        row(f, n),
-        f.open.includes(n.id) && details(n),
-        n.children.length > 0 && !f.folded.includes(n.id) && tree(f, n.children, showDone, false),
+        row(pane, n, staged),
+        (pane.expanded ?? []).includes(n.id) && details(n, 'tree'),
+        n.children.length > 0 && !(pane.folded ?? []).includes(n.id) && tree(pane, n.children, staged, false),
       ),
     ),
   )
 }
 
-function fold_tools(f: Folds, all: string[], openOnes: string[], list: 'folded' | 'open'): HTMLElement {
-  // `folded` lists what is shut, `open` what is open: the same three buttons set either
-  const set = (ids: string[]) => {
-    if (list === 'folded') f.folded = all.filter(id => !ids.includes(id))
-    else f.open = [...new Set([...f.open.filter(id => !all.includes(id)), ...ids])]
-    save()
-    draw()
+function fold_tools(section: 'tasks' | 'decisions', apply: (mode: 'expand' | 'collapse' | 'open') => void): HTMLElement {
+  const go = (mode: 'expand' | 'collapse' | 'open') => () => {
+    apply(mode)
+    send({ type: 'foldAll', section, mode })
   }
-  return h(
-    'div',
-    { class: 'tools' },
-    button('Expand all', () => set(all)),
-    button('Collapse all', () => set([])),
-    button('Expand open', () => set(openOnes)),
-  )
+  return h('div', { class: 'tools' }, link_button('Expand all', go('expand')), link_button('Collapse all', go('collapse')), link_button('Expand open', go('open')))
 }
 
-function tasks_card(f: Folds, pane: PaneState): HTMLElement {
+function setting_toggle(label: string, on: boolean, key: 'autoCompact' | 'autoClose' | 'showDone', show: [string, string] = ['on', 'off']): HTMLElement {
+  return link_button(`${label}${on ? show[0] : show[1]}`, () => soon(p => (p[key] = !on), { type: 'setting', key, value: !on }))
+}
+
+function tasks_card(pane: PaneState): HTMLElement {
   const nodes = tree_of(pane.tasks.items)
-  const showDone = pane.showDone !== false
   const all = branches(nodes)
-  const tools = fold_tools(
-    f,
-    all.map(n => n.id),
-    all.filter(n => !is_finished(n)).map(n => n.id),
-    'folded',
-  )
+  const staged = new Set(pane.tasks.pendingDelete ?? [])
+  const tools = fold_tools('tasks', mode => {
+    pane.folded = mode === 'expand' ? [] : mode === 'collapse' ? all.map(n => n.id) : all.filter(is_finished).map(n => n.id)
+    draw()
+  })
   const counts = h(
     'div',
     { class: 'counts' },
@@ -276,47 +280,73 @@ function tasks_card(f: Folds, pane: PaneState): HTMLElement {
     h('span', { class: 's-open' }, `${ICON.open} ${count(nodes, 'open')} open`),
     h('span', { class: 's-done' }, `${ICON.done} ${count(nodes, 'done')} done`),
   )
+  const autoCompact = pane.autoCompact !== false
+  const settings = h(
+    'div',
+    { class: 'settings' },
+    setting_toggle('Auto-compact: ', autoCompact, 'autoCompact'),
+    autoCompact &&
+      h(
+        'label',
+        { class: 'inline' },
+        'after ',
+        select('compact-depth', String(pane.compactDepth ?? 1), COMPACT_DEPTHS, v => soon(p => (p.compactDepth = Number(v)), { type: 'setting', key: 'compactDepth', value: Number(v) }), 'Auto-compact after'),
+      ),
+    setting_toggle('Auto-close: ', pane.autoClose !== false, 'autoClose'),
+    setting_toggle('', pane.showDone !== false, 'showDone', ['Hide done', 'Show done']),
+  )
   return card(
-    f,
+    pane,
     'tasks',
     'Tasks',
     tools,
     counts,
-    nodes.length === 0 ? h('p', { class: 'muted' }, 'No tasks yet; Claude adds them as the conversation goes.') : tree(f, nodes, showDone, true),
+    settings,
+    staged.size > 0 &&
+      h(
+        'div',
+        { class: 'confirm' },
+        h('span', {}, `Claude asks to delete ${[...staged].join(', ')}, each with everything under it.`),
+        button('Delete', () => send({ type: 'confirmDelete' }), 'primary'),
+        button('Keep', () => send({ type: 'keepDelete' })),
+      ),
+    nodes.length === 0 ? h('p', { class: 'muted' }, 'No tasks yet; Claude adds them as the conversation goes.') : tree(pane, nodes, staged, true),
+    entry('new-task', 'New task', 'Add', text => send({ type: 'addTask', text })),
   )
 }
 
-function decisions_card(f: Folds, pane: PaneState): HTMLElement {
+function decisions_card(pane: PaneState): HTMLElement {
   const all = pane.tasks.items.filter(i => i.kind === 'decision')
   const waiting = all.filter(i => !is_closed(i.status))
   const settled = all.filter(i => is_closed(i.status))
   const item = (d: Item) => {
-    const open = f.open.includes(d.id)
+    const open = (pane.expanded ?? []).includes(d.id)
+    const flip = () => soon(p => (p.expanded = set_in(p.expanded, d.id, !open)), { type: 'expand', id: d.id, on: !open })
     return h(
       'li',
       {},
       h(
         'div',
-        { class: `row${open ? ' open' : ''}` },
-        h('button', { class: 'chev', type: 'button', onclick: () => toggle(f.open, d.id) }, open ? '▾' : '▸'),
+        { class: `row${open ? ' open' : ''}${is_closed(d.status) ? ' closed' : ' asks'}` },
+        h('button', { class: 'chev', type: 'button', onclick: flip }, open ? '▾' : '▸'),
         status_icon(d),
-        h('span', { class: 'id' }, d.id),
-        h('button', { class: 'title', type: 'button', onclick: () => toggle(f.open, d.id) }, d.title),
+        link_button(d.id, () => send({ type: 'ref', id: d.id }), `Put ${d.id} in the prompt`, 'id'),
+        h('button', { class: 'title', type: 'button', onclick: flip }, d.title),
         is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'note' }, d.note),
       ),
-      open && details(d),
+      open && details(d, 'list'),
     )
   }
-  const tools = fold_tools(
-    f,
-    all.map(d => d.id),
-    waiting.map(d => d.id),
-    'open',
-  )
+  const ids = new Set(all.map(d => d.id))
+  const tools = fold_tools('decisions', mode => {
+    const show = mode === 'expand' ? all : mode === 'collapse' ? [] : waiting
+    pane.expanded = [...(pane.expanded ?? []).filter(id => !ids.has(id)), ...show.map(d => d.id)]
+    draw()
+  })
   return card(
-    f,
+    pane,
     'decisions',
-    'Decisions',
+    `Decisions${all.length > 0 ? ` (${waiting.length} open · ${settled.length} settled)` : ''}`,
     tools,
     all.length === 0
       ? h('p', { class: 'muted' }, 'No decisions yet.')
@@ -329,10 +359,11 @@ function decisions_card(f: Folds, pane: PaneState): HTMLElement {
   )
 }
 
-function notes_card(f: Folds, pane: PaneState): HTMLElement {
-  const notes: Note[] = pane.tasks.notes ?? []
+function notes_card(pane: PaneState): HTMLElement {
+  const notes = pane.tasks.notes ?? []
+  const kind: NoteKind = pane.noteKind ?? 'note'
   return card(
-    f,
+    pane,
     'notes',
     'Notes',
     undefined,
@@ -341,8 +372,31 @@ function notes_card(f: Folds, pane: PaneState): HTMLElement {
       : h(
           'ul',
           { class: 'notes' },
-          notes.map(n => h('li', { class: `note-${n.kind}` }, h('span', { class: 'id' }, n.id), n.kind === 'decision' && h('span', { class: 'badge' }, 'decision'), text_block(n.text))),
+          notes.map(n =>
+            h(
+              'li',
+              { class: `note-${n.kind}` },
+              link_button(n.id, () => send({ type: 'ref', id: n.id }), `Put ${n.id} in the prompt`, 'id'),
+              h('div', { class: 'note-body' }, n.kind === 'decision' && h('span', { class: 'badge' }, 'decision'), md(n.text, 'prose', where())),
+              link_button('✕', () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act'),
+            ),
+          ),
         ),
+    h(
+      'div',
+      { class: 'note-add' },
+      select(
+        'note-kind',
+        kind,
+        [
+          { value: 'note', label: 'Note' },
+          { value: 'decision', label: 'Decision' },
+        ],
+        v => soon(p => (p.noteKind = v as NoteKind), { type: 'setting', key: 'noteKind', value: v as NoteKind }),
+        'Kind of note',
+      ),
+      entry('new-note', 'Add a note', 'Add', text => send({ type: 'addNote', text, kind })),
+    ),
   )
 }
 
@@ -353,7 +407,7 @@ function bar(percent: number): HTMLElement {
   return h('div', { class: `bar${p >= 80 ? ' hot' : ''}` }, fill)
 }
 
-function usage_card(f: Folds, pane: PaneState, now: number): HTMLElement {
+function usage_card(pane: PaneState, now: number): HTMLElement {
   const ctx = pane.context
   const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
   const rows: HTMLElement[] = []
@@ -366,11 +420,19 @@ function usage_card(f: Folds, pane: PaneState, now: number): HTMLElement {
         h('span', { class: 'label' }, 'Context'),
         bar(pct),
         h('span', { class: 'pct' }, `${Math.round(pct)}%`),
+        button('Compact', () => send({ type: 'compact' }), 'secondary', 'Compact the conversation now'),
         h('span', { class: 'when' }, ctx.tokens !== undefined ? `${kilo(ctx.tokens)} / ${kilo(ctx.window)} tokens` : ''),
       ),
     )
   }
+  const asked = new Set<string>()
   for (const w of [...(pane.usage ?? [])].sort((a, b) => usage_order(a.kind) - usage_order(b.kind))) {
+    const which = threshold_kind(w.kind)
+    // one Ask-at per kind of window, on the first of its rows
+    const first = !asked.has(which)
+    asked.add(which)
+    const key = which === 'weekly' ? 'weeklyThreshold' : 'threshold'
+    const value = which === 'weekly' ? (pane.weeklyThreshold ?? pane.threshold ?? 80) : (pane.threshold ?? 80)
     rows.push(
       h(
         'div',
@@ -378,11 +440,20 @@ function usage_card(f: Folds, pane: PaneState, now: number): HTMLElement {
         h('span', { class: 'label' }, usage_label(w.kind)),
         bar(w.percentUsed),
         h('span', { class: 'pct' }, `${Math.round(w.percentUsed)}%`),
+        first
+          ? select(
+              `ask-${which}`,
+              String(value),
+              ASK_AT.map(p => ({ value: String(p), label: `Ask ${p}%` })),
+              v => soon(p => (p[key] = Number(v)), { type: 'setting', key, value: Number(v) }),
+              `Ask at, ${which}`,
+            )
+          : h('span', {}),
         h('span', { class: 'when' }, until(w.resetsAt, now)),
       ),
     )
   }
-  return card(f, 'usage', 'Usage', undefined, rows.length === 0 ? h('p', { class: 'muted' }, 'No usage reading yet; it arrives with the next response.') : rows)
+  return card(pane, 'usage', 'Usage', undefined, rows.length === 0 ? h('p', { class: 'muted' }, 'No usage reading yet; it arrives with the next response.') : rows)
 }
 
 // ---------------------------------------------------------------- the page
@@ -396,22 +467,60 @@ const VIA: Record<ToView['via'], string> = {
 }
 
 function header(m: ToView): HTMLElement {
-  const select = h(
+  const pick = h(
     'select',
     {
       'aria-label': 'Conversation',
+      'data-key': 'conversation',
       onchange: (e: Event) => vscode.postMessage({ type: 'pick', session: (e.target as HTMLSelectElement).value }),
     },
     m.current === undefined && h('option', { value: '', selected: true, disabled: true }, 'Choose a conversation…'),
     m.sessions.map(s => h('option', { value: s.id, selected: s.id === m.current }, s.label)),
   )
-  return h('div', { class: 'top' }, select, m.via !== 'none' && h('span', { class: 'via' }, `Shown: ${VIA[m.via]}`))
+  return h('div', { class: 'top' }, pick, m.via !== 'none' && h('span', { class: 'via' }, `Shown: ${VIA[m.via]}`))
+}
+
+function top_bar(): HTMLElement {
+  if (askingDelete) {
+    return h(
+      'div',
+      { class: 'bar-buttons confirm' },
+      h('span', {}, 'Delete this conversation? Its tab closes and its transcript goes to the trash.'),
+      button('Delete', () => {
+        askingDelete = false
+        send({ type: 'bar', name: 'delete' })
+        draw()
+      }, 'primary'),
+      button('Cancel', () => {
+        askingDelete = false
+        draw()
+      }),
+    )
+  }
+  return h(
+    'div',
+    { class: 'bar-buttons' },
+    button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', 'Ask Claude to bring the task tree up to date'),
+    button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
+    button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', 'Carry out the next step Claude recommended'),
+    button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
+    button('Delete', () => {
+      askingDelete = true
+      draw()
+    }),
+  )
 }
 
 function draw(): void {
   const root = document.getElementById('root')
   const m = last
   if (root === null || m === undefined) return
+
+  // keep the focused box and its caret across the redraw
+  const focused = document.activeElement as HTMLElement | null
+  const focusKey = focused?.dataset?.key
+  const caret = focused instanceof HTMLInputElement ? ([focused.selectionStart, focused.selectionEnd] as const) : undefined
+  const scroll = window.scrollY
 
   if (m.sessions.length === 0) {
     root.replaceChildren(
@@ -426,13 +535,29 @@ function draw(): void {
     return
   }
 
-  const f = folds_of(m.current, m.pane)
-  root.replaceChildren(header(m), tasks_card(f, m.pane), decisions_card(f, m.pane), notes_card(f, m.pane), usage_card(f, m.pane, m.now))
+  root.replaceChildren(header(m), top_bar(), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), usage_card(m.pane, m.now))
+
+  if (focusKey !== undefined) {
+    const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
+    again?.focus()
+    if (again instanceof HTMLInputElement && caret !== undefined) again.setSelectionRange(caret[0], caret[1])
+  }
+  window.scrollTo(0, scroll)
   void draw_diagrams()
 }
 
+// Links open through the extension: in the editor for a file, the browser for a web address.
+document.addEventListener('click', e => {
+  const a = (e.target as Element | null)?.closest?.('a[href]')
+  if (a === null || a === undefined) return
+  e.preventDefault()
+  const target = link_target(a.getAttribute('href') ?? '')
+  if (target !== undefined) vscode.postMessage({ type: 'open', target })
+})
+
 window.addEventListener('message', (e: MessageEvent<ToView>) => {
   if (e.data?.type !== 'show') return
+  if (e.data.current !== last?.current) askingDelete = false
   last = e.data
   draw()
 })

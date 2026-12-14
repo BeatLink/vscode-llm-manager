@@ -1,5 +1,5 @@
-// The view in the right-hand sidebar: a webview that draws the chosen conversation's pane.
-// Stage 3 is read only; the page's folds are its own until stage 4 sends them to the plugin.
+// The view in the right-hand sidebar: a webview that draws the chosen conversation's pane and sends
+// its clicks to that conversation's plugin as actions.
 
 import { randomBytes } from 'node:crypto'
 import * as os from 'node:os'
@@ -56,6 +56,12 @@ export class PaneView implements vscode.WebviewViewProvider {
   private receive(m: FromView): void {
     if (m.type === 'ready') this.refresh()
     if (m.type === 'open') void open_target(m.target)
+    if (m.type === 'act') {
+      const session = this.choice.session
+      if (session === undefined || !this.bridge.queue(session, m.action)) {
+        void vscode.window.showWarningMessage('That conversation is no longer connected.')
+      }
+    }
     if (m.type === 'pick') {
       this.picked = { session: m.session, tabKey: tab_key(vscode.window.tabGroups.activeTabGroup.activeTab) }
       this.refresh()

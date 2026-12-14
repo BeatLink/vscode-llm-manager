@@ -83,17 +83,23 @@ Actions:
 
 | `type` | Fields | The plugin does |
 |---|---|---|
-| `answer` | `id, text` | What a decision's option or the reply box does today |
-| `comment` | `id, text` | Adds the person's comment to an item |
+| `answer` | `id, text` | What a decision's option or the reply box does: settles a decision, sends the words to Claude |
+| `comment` | `id, text` | A task's comment box: records the person's words and sends them to Claude |
 | `run`, `done`, `drop` | `id` | ▶, ✓, ✕ on a row |
-| `fold`, `expand` | `id` | Folds or opens a row, task or decision (kept in the pane's state) |
+| `fold`, `expand` | `id, on` | Shows or hides a row's children (`fold`) or its details (`expand`); `on` says which way, so a repeated click can't flip it back |
 | `foldAll` | `section`: `tasks` or `decisions`; `mode`: `expand`, `collapse` or `open` | Expand all, Collapse all, Expand open, per section |
-| `addTask`, `addNote`, `removeNote` | `text` / `id` | As the boxes and ✕ do |
-| `bar` | `name`: `sync`, `summarize`, `proceed`, `finalize`, `delete` | The top bar's buttons |
+| `shut` | `section, on` | Shuts or opens a card (Tasks, Decisions, Notes, Usage) |
+| `addTask` | `text` | The New task box |
+| `addNote` | `text, kind?` | The Add a note box, as a note or a decision |
+| `removeNote` | `id` | A note's ✕ |
+| `ref` | `id` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
+| `bar` | `name`: `sync`, `summarize`, `proceed`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
 | `compact` | | Compact now |
-| `setting` | `key, value` | Auto-compact, depth, auto-close, thresholds |
-| `openFile` | `path, line?` | Opens a file in the editor (the extension can also do this itself) |
-| `confirmDelete`, `keepDelete` | | The delete card's answers |
+| `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
+| `confirmDelete`, `keepDelete` | | The answers to Claude's request to delete items |
+
+Links in the view (files and web addresses) are opened by the extension itself and never reach the
+plugin.
 
 The plugin is the only writer of state: the webview shows what the last `/state` said, and a click
 becomes an action the plugin applies and answers with a new `/state`.
@@ -176,7 +182,8 @@ Either half offers to install the other, once, with a confirm:
    that serves the socket and logs what arrives. Done in 0.37.0.
 3. A read-only view: the tree, decisions, notes, usage. Done in 0.38.0: texts are shown as written
    (markdown arrives in stage 5) and folds are kept by the page until stage 4 sends them to the plugin.
-4. Every control, as actions.
+4. Every control, as actions. Done in 0.40.0: folds, cards and settings show at once in the view
+   and are confirmed by the next `/state`.
 5. Markdown, mermaid, pictures and file links in the page. Markdown, mermaid and links done in
    0.39.0, ahead of stage 4; pictures by path show as links to them until this stage.
 6. The install offers both ways, the version check, the plugin pane stepping aside.

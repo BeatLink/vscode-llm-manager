@@ -284,7 +284,7 @@ ul.tree ul.tree > li > .row > .leaf {
 
 ul.notes li {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 2px 8px;
   padding: 4px 0;
   border-top: 1px solid var(--border);
@@ -297,24 +297,23 @@ ul.notes .id {
   font-family: var(--vscode-editor-font-family);
   font-size: 0.9em;
 }
+ul.notes .note-body {
+  min-width: 0;
+}
 ul.notes .badge {
-  grid-column: 2;
-  justify-self: start;
+  display: inline-block;
   font-size: 0.8em;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 6px;
   color: var(--muted);
 }
-ul.notes .prose {
-  grid-column: 2;
-}
 
 /* ---------------------------------------------------------------- usage */
 
 .usage {
   display: grid;
-  grid-template-columns: 6.5em 1fr 3em;
+  grid-template-columns: 5.5em 1fr 2.8em 6.5em;
   grid-template-rows: auto auto;
   align-items: center;
   gap: 0 8px;
@@ -324,7 +323,7 @@ ul.notes .prose {
   text-align: right;
 }
 .usage .when {
-  grid-column: 2 / 4;
+  grid-column: 2 / 5;
   color: var(--muted);
   font-size: 0.85em;
   text-align: right;
@@ -435,4 +434,170 @@ ul.notes .prose {
   color: var(--vscode-errorForeground);
   white-space: pre-wrap;
   font-size: 0.85em;
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.btn {
+  font-size: 0.92em;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  white-space: nowrap;
+}
+.btn.primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+.btn.primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+.btn.secondary {
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  border-color: var(--vscode-button-border, var(--border));
+}
+.btn.secondary:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+select,
+input[type='text'] {
+  font: inherit;
+  font-size: 0.92em;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 2px;
+  padding: 2px 4px;
+  min-width: 0;
+}
+select {
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border-color: var(--vscode-dropdown-border, var(--border));
+}
+input[type='text']::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+input[type='text']:focus,
+select:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.bar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.bar-buttons.confirm span {
+  flex: 1 1 100%;
+}
+
+.entry {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+.entry input {
+  flex: 1 1 auto;
+}
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-bottom: 4px;
+}
+.settings .ghost {
+  color: var(--muted);
+  padding: 1px 2px;
+}
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 6px 8px;
+  margin: 4px 0;
+  border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+  border-radius: 4px;
+}
+.confirm span {
+  flex: 1 1 12em;
+}
+
+.reply .options {
+  margin-top: 2px;
+}
+
+/* the row's id puts it in the prompt; ▶ ✓ ✕ show on hover or focus */
+.row .id:hover {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+}
+.row .acts {
+  flex: 0 0 auto;
+  display: none;
+  gap: 2px;
+  margin-left: auto;
+}
+.row:hover .acts,
+.row:focus-within .acts {
+  display: inline-flex;
+}
+.act {
+  color: var(--muted);
+  width: 1.4em;
+  text-align: center;
+  border-radius: 3px;
+}
+.act:hover {
+  color: var(--vscode-foreground);
+  background: var(--vscode-toolbar-hoverBackground);
+}
+.row.asks .title {
+  color: var(--vscode-charts-yellow, #b89500);
+}
+.row.closed .title {
+  color: var(--muted);
+}
+.row.staged .title {
+  color: var(--vscode-errorForeground);
+  text-decoration: line-through;
+}
+
+ul.notes .act {
+  align-self: start;
+}
+ul.notes .id {
+  align-self: start;
+}
+.note-add {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+}
+.note-add .entry {
+  flex: 1 1 auto;
+  margin-top: 0;
+}
+.note-add select {
+  margin-top: 0;
+}
+.usage .btn,
+.usage select {
+  justify-self: stretch;
 }
