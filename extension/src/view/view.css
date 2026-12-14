@@ -200,28 +200,8 @@ select:focus-visible {
 .chip-group > .act:hover {
   opacity: 1;
 }
-/* open and active work: the editor's primary button */
-.chip-group.t-live {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-}
-/* waiting on someone, or holding a decision */
-.chip-group.t-waiting {
-  color: #1f1f1f;
-  background: #e8b931;
-}
-.chip-group.t-staged {
-  color: var(--vscode-errorForeground);
-  border-color: var(--vscode-errorForeground);
-}
 .chip-group.t-staged > .title {
   text-decoration: line-through;
-}
-/* finished work: outlined and muted */
-.chip-group.t-closed,
-.chip-group.t-dropped {
-  color: var(--muted);
-  border-color: var(--border);
 }
 .chip-group.t-dropped > .title {
   text-decoration: line-through;
@@ -713,19 +693,6 @@ ul.notes .act:hover {
 .chip-group > .kind {
   font-size: 0.85em;
 }
-/* finished items keep their status colour on the icon */
-.chip-group.t-closed > .icon.s-done {
-  color: var(--vscode-charts-green, #388a34);
-}
-/* notes: an outlined chip, decisions noted in the editor's link colour */
-.chip-group.t-note {
-  color: var(--muted);
-  border-color: var(--border);
-}
-.chip-group.t-note-decision {
-  color: var(--vscode-textLink-foreground);
-  border-color: var(--vscode-textLink-foreground);
-}
 ul.notes li {
   display: block;
 }
@@ -735,4 +702,112 @@ ul.notes .chip-group {
 ul.notes .chip-group > .act {
   width: 1.9em;
   border-radius: 0;
+}
+
+/* ---------------------------------------------------------------- icons */
+
+.mdi {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  flex: 0 0 auto;
+  display: block;
+}
+.counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.counts .mdi,
+.fold .mdi,
+.chev .mdi {
+  width: 15px;
+  height: 15px;
+}
+.row .chev,
+.card > header .fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.chip-group > .icon,
+.chip-group > .act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------------------------------------------------------------- pastel chips: black text, a strong
+   border, a light fill of the same hue; the parts split by the border colour */
+
+.chip-group {
+  --chip-fill: #f3f4f6;
+  --chip-edge: #9ca3af;
+  --chip-icon: #4b5563;
+  color: #111;
+  background: var(--chip-fill);
+  border: 1px solid var(--chip-edge);
+}
+.chip-group > .icon,
+.chip-group > .id,
+.chip-group > .kind {
+  border-right: 1px solid var(--chip-edge);
+}
+.chip-group > .act {
+  border-left: 1px solid var(--chip-edge);
+  color: #111;
+  opacity: 1;
+}
+.chip-group > .icon {
+  color: var(--chip-icon);
+}
+.chip-group > .title:hover,
+.chip-group > .act:hover,
+.chip-group > .id:hover {
+  background: color-mix(in srgb, var(--chip-edge) 22%, transparent);
+}
+/* open and active work */
+.chip-group.t-live {
+  --chip-fill: #dbeafe;
+  --chip-edge: #60a5fa;
+  --chip-icon: #2563eb;
+}
+/* waiting on someone, or holding a decision */
+.chip-group.t-waiting {
+  --chip-fill: #fef9c3;
+  --chip-edge: #e5c100;
+  --chip-icon: #a16207;
+}
+/* finished: grey, the check still green */
+.chip-group.t-closed {
+  --chip-fill: #f3f4f6;
+  --chip-edge: #a1a1aa;
+  --chip-icon: #16a34a;
+  color: #374151;
+}
+.chip-group.t-dropped {
+  --chip-fill: #f3f4f6;
+  --chip-edge: #a1a1aa;
+  --chip-icon: #6b7280;
+  color: #6b7280;
+}
+/* Claude asks to delete it */
+.chip-group.t-staged {
+  --chip-fill: #fee2e2;
+  --chip-edge: #f87171;
+  --chip-icon: #dc2626;
+}
+.chip-group.t-note {
+  --chip-fill: #f3f4f6;
+  --chip-edge: #a1a1aa;
+}
+.chip-group.t-note-decision {
+  --chip-fill: #ede9fe;
+  --chip-edge: #a78bfa;
+}
+.row.open .chip-group {
+  box-shadow: 0 0 0 1px var(--chip-edge);
+}
+.row.top-row .chip-group > .title {
+  font-weight: 600;
 }

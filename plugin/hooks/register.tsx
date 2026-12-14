@@ -147,7 +147,14 @@ async function save($: EngineInterface): Promise<void> {
 
 // What the companion extension's view draws: the saved pane, and the usage and context it shows.
 async function pane_state($: EngineInterface): Promise<PaneState> {
-  return { ...(await saved_now($)), usage: await read($, usage), context: await read($, context) }
+  const id = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
+  const peer = id !== '' ? await peer_of($, id, await $.clock.now()).catch(() => ({ name: '', address: '' })) : { name: '', address: '' }
+  return {
+    ...(await saved_now($)),
+    usage: await read($, usage),
+    context: await read($, context),
+    ...(id === '' ? {} : { session: { id, peerName: peer.name, peerAddress: peer.address } }),
+  }
 }
 
 function set_in(list: string[], id: string, on: boolean): string[] {

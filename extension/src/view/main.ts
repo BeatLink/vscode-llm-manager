@@ -4,9 +4,10 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { DECISION_ICON, ICON, awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
+import { mdiCheck, mdiCheckCircle, mdiChevronDown, mdiChevronRight, mdiCircle, mdiCircleOutline, mdiClockOutline, mdiClose, mdiCloseCircleOutline, mdiHelpCircleOutline, mdiPlay } from '@mdi/js'
+import { awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
-import type { Item, Node, NoteKind } from '../../../plugin/core/types.ts'
+import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import type { Where } from './markdown.ts'
 import type { CssToView, FromView, ToView } from './messages.ts'
@@ -43,7 +44,7 @@ function set_in(list: string[] | undefined, id: string, on: boolean): string[] {
 
 // ---------------------------------------------------------------- elements
 
-type Child = string | false | undefined | null | HTMLElement | Child[]
+type Child = string | false | undefined | null | Element | Child[]
 type Attr = string | number | boolean | undefined | ((e: Event) => void)
 
 function h(tag: string, attrs: Record<string, Attr> = {}, ...children: Child[]): HTMLElement {
@@ -62,6 +63,31 @@ function h(tag: string, attrs: Record<string, Attr> = {}, ...children: Child[]):
   }
   children.forEach(add)
   return el
+}
+
+// A Material Design icon (Pictogrammers' set, Apache-2.0), drawn as an inline SVG in the text's colour.
+function mdi(path: string, cls = 'mdi'): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('class', cls)
+  svg.setAttribute('aria-hidden', 'true')
+  const p = document.createElementNS(NS, 'path')
+  p.setAttribute('d', path)
+  svg.append(p)
+  return svg
+}
+
+const STATUS_ICON: Record<ItemStatus, string> = {
+  active: mdiCircle,
+  open: mdiCircleOutline,
+  waiting: mdiClockOutline,
+  done: mdiCheckCircle,
+  dropped: mdiCloseCircleOutline,
+}
+
+function icon_button(path: string, onclick: () => void, title: string, cls: string): HTMLElement {
+  return h('button', { class: cls, type: 'button', onclick, title, 'aria-label': title }, mdi(path))
 }
 
 function link_button(label: string, onclick: () => void, title?: string, cls = 'ghost'): HTMLElement {
@@ -119,7 +145,7 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
           'aria-expanded': shut ? 'false' : 'true',
           onclick: () => soon(p => (p.shutSections = set_in(p.shutSections, key, !shut)), { type: 'shut', section: key, on: !shut }),
         },
-        shut ? '▸' : '▾',
+        mdi(shut ? mdiChevronRight : mdiChevronDown),
       ),
       h('h2', {}, title),
       !shut && tools,
@@ -129,7 +155,8 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
 }
 
 function status_icon(n: Item): HTMLElement {
-  return h('span', { class: `icon s-${n.status}`, title: n.status }, n.kind === 'decision' && !is_closed(n.status) ? DECISION_ICON : ICON[n.status])
+  const open_decision = n.kind === 'decision' && !is_closed(n.status)
+  return h('span', { class: `icon s-${open_decision ? 'decision' : n.status}`, title: open_decision ? 'decision' : n.status }, mdi(open_decision ? mdiHelpCircleOutline : STATUS_ICON[n.status]))
 }
 
 function comments(n: Item): HTMLElement | undefined {
@@ -203,9 +230,9 @@ function details(n: Item, where_: string): HTMLElement {
 function row_actions(n: Node): HTMLElement[] {
   if (is_closed(n.status)) return []
   return [
-    link_button('▶', () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
-    link_button('✓', () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
-    link_button('✕', () => send({ type: 'drop', id: n.id }), `Drop ${n.id}`, 'act'),
+    icon_button(mdiPlay, () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
+    icon_button(mdiCheck, () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
+    icon_button(mdiClose, () => send({ type: 'drop', id: n.id }), `Drop ${n.id}`, 'act'),
   ]
 }
 
@@ -235,7 +262,7 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
             title: folded ? 'Show its items' : 'Hide its items',
             onclick: () => soon(p => (p.folded = set_in(p.folded, n.id, !folded)), { type: 'fold', id: n.id, on: !folded }),
           },
-          folded ? '▸' : '▾',
+          mdi(folded ? mdiChevronRight : mdiChevronDown),
         )
       : h('span', { class: 'leaf' }),
     chip(
@@ -297,10 +324,10 @@ function tasks_card(pane: PaneState): HTMLElement {
   const counts = h(
     'div',
     { class: 'counts' },
-    h('span', { class: 's-active' }, `${ICON.active} ${count(nodes, 'active')} active`),
-    h('span', { class: 's-waiting' }, `${ICON.waiting} ${count(nodes, 'waiting')} waiting`),
-    h('span', { class: 's-open' }, `${ICON.open} ${count(nodes, 'open')} open`),
-    h('span', { class: 's-done' }, `${ICON.done} ${count(nodes, 'done')} done`),
+    h('span', { class: 's-active' }, mdi(STATUS_ICON.active), ` ${count(nodes, 'active')} active`),
+    h('span', { class: 's-waiting' }, mdi(STATUS_ICON.waiting), ` ${count(nodes, 'waiting')} waiting`),
+    h('span', { class: 's-open' }, mdi(STATUS_ICON.open), ` ${count(nodes, 'open')} open`),
+    h('span', { class: 's-done' }, mdi(STATUS_ICON.done), ` ${count(nodes, 'done')} done`),
   )
   const autoCompact = pane.autoCompact !== false
   const settings = h(
@@ -350,7 +377,7 @@ function decisions_card(pane: PaneState): HTMLElement {
       h(
         'div',
         { class: `row${open ? ' open' : ''}` },
-        h('button', { class: 'chev', type: 'button', onclick: flip }, open ? '▾' : '▸'),
+        h('button', { class: 'chev', type: 'button', onclick: flip }, mdi(open ? mdiChevronDown : mdiChevronRight)),
         chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
         is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'answer' }, `→ ${d.note}`),
       ),
@@ -400,7 +427,7 @@ function notes_card(pane: PaneState): HTMLElement {
                 n.kind === 'decision' ? 'note-decision' : 'note',
                 [id_segment(n.id), h('span', { class: 'kind' }, n.kind === 'decision' ? 'decision' : 'note')],
                 undefined,
-                [link_button('✕', () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act')],
+                [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act')],
               ),
               h('div', { class: 'note-body' }, md(n.text, 'prose', where())),
             ),
