@@ -13,6 +13,8 @@ export interface HostCapabilities {
   promptFill: 'direct' | 'context-pill'
   deleteConversation: boolean
   sessionIds: boolean
+  // the host times a pause's resume itself, so an open page doesn't have to
+  scheduledResume: boolean
 }
 
 export interface HostProfile {
@@ -32,7 +34,7 @@ export const CLAUDE_CODE_HOST: HostProfile = {
   questionToolName: 'AskUserQuestion',
   capabilities: {
     usageBars: true,
-    manualUsageControls: false,
+    manualUsageControls: true,
     autoCompact: true,
     compactReminder: false,
     subagentBriefing: true,
@@ -41,6 +43,7 @@ export const CLAUDE_CODE_HOST: HostProfile = {
     promptFill: 'direct',
     deleteConversation: true,
     sessionIds: true,
+    scheduledResume: true,
   },
 }
 
@@ -61,5 +64,6 @@ export const ANTIGRAVITY_HOST: HostProfile = {
     promptFill: 'context-pill',
     deleteConversation: true,
     sessionIds: false,
+    scheduledResume: false,
   },
 }

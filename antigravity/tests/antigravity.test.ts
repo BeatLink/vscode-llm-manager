@@ -174,7 +174,7 @@ describe('the built plugin', () => {
       assert.deepEqual(tools, ['pane_act', 'pane_state', 'tasks'])
       const res = (await client.callTool({ name: 'tasks', arguments: { ops: [{ op: 'add', title: 'Hello' }], sessionId: 'c1' } })) as { content: { text: string }[] }
       assert.match(res.content[0]?.text ?? '', /added T\.1/)
-      const state = (await client.callTool({ name: 'pane_state', arguments: { sessionId: 'c1' } })) as { structuredContent: { sessions: { id: string; label: string }[] } }
+      const state = (await client.callTool({ name: 'pane_state', arguments: { sessionId: 'c1' } })) as unknown as { structuredContent: { sessions: { id: string; label: string }[] } }
       assert.deepEqual(state.structuredContent.sessions.map(s => s.label), ['Hello', 'carried'])
       const page = await client.readResource({ uri: 'ui://vscode-llm-manager/app.html' })
       assert.match(String((page.contents[0] as { text?: string }).text), /acquireVsCodeApi/)

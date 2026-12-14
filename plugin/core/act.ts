@@ -210,6 +210,8 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
           return none({ ...saved, autoCompact: action.value === true, ...(action.value === true ? {} : { compactDue: false }) })
         case 'autoClose':
           return none({ ...saved, autoClose: action.value === true })
+        case 'autoResume':
+          return none({ ...saved, autoResume: action.value === true })
         case 'showDone':
           return none({ ...saved, showDone: action.value === true, hidden: action.value === true ? [] : ['done', 'dropped'] })
         case 'hidden': {

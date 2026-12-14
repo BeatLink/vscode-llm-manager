@@ -105,6 +105,8 @@ export type Saved = {
   weeklyThreshold?: number
   asked?: string[]
   resumeAt?: number
+  // resume on its own when a turn stops at a usage limit (Claude Code); absent: on
+  autoResume?: boolean
   // optional metadata for session browsing (Antigravity global view)
   updatedAt?: number
   workspace?: string

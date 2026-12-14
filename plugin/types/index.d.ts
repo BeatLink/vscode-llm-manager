@@ -59,6 +59,9 @@ declare module 'claude-code' {
       context: ContextFill
       asked: string[]
       resumeAt: number
+      // the agent works leaner while on; resumes on its own after a rate-limit stop while autoResume is on
+      leanMode: boolean
+      autoResume: boolean
       autoCompact: boolean
       compactDepth: number
       compactDue: boolean

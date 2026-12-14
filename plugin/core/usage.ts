@@ -5,7 +5,7 @@ export const LEAN_MODE_INSTRUCTION =
   'Work leaner from here: shorter replies, fewer and narrower tool calls and reads, no subagents or wide searches, and finish the current task before starting another.'
 
 export const RESUME_PROMPT =
-  'The usage limit has reset. Resume the work in the conversation pane where it stopped.'
+  'The pause is over (the usage limit has reset, or the time the person set has come). Resume the work in the conversation pane where it stopped.'
 
 export function pause_prompt(resumeAtMs: number): string {
   const timeLabel = new Date(resumeAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

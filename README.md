@@ -216,6 +216,15 @@ When a limit passes its threshold, a decision asks how to go on: reduce token us
 automatically at the reset, or stop and wait for you. Your answer is remembered for that window, so
 other conversations don't ask again.
 
+Under the bars, in the VS Code view, you pace Claude yourself:
+
+- **Lean mode**: shorter replies, fewer and narrower tool calls, no subagents, until you turn it off.
+- **Pause** for 30 minutes, an hour, two hours, or until a time you type (`hh:mm`): Claude finishes
+  the step in progress and stops, and the plugin resumes the conversation when the time comes, even
+  with the view closed. **Resume now** and **Cancel** while it waits.
+- **At a limit**: when a turn stops because a usage limit ran out, the conversation resumes on its own
+  a minute after that limit resets (on by default; turn it to *Wait for me* to resume by hand).
+
 ### The buttons along the top
 
 | Button | What it does |
