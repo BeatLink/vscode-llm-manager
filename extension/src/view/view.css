@@ -1051,3 +1051,53 @@ details.filter[open] > summary::after {
 .filter-menu label:hover {
   background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 6%, transparent));
 }
+
+/* ---------------------------------------------------------------- the Tasks header: title, then the fold
+   controls and the status filter, a gap, then the counts as linked badges of one width */
+.card > header:has(.tasks-head) h2 {
+  flex: 0 0 auto;
+}
+.tasks-head {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: 10px;
+}
+.tasks-head .controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.card > header > .counts {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 4px 0 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  overflow: hidden;
+  font-size: 0.85em;
+}
+.card > header > .counts .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 10px;
+  white-space: nowrap;
+  background: var(--vscode-editor-background);
+}
+.card > header > .counts .badge + .badge {
+  border-left: 1px solid var(--hairline);
+}
+.card > header > .counts .badge b {
+  font-weight: 600;
+}
+.card > header > .counts .badge .word {
+  color: var(--vscode-foreground);
+}
+.card > header > .counts .mdi {
+  width: 14px;
+  height: 14px;
+}

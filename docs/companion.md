@@ -162,6 +162,10 @@ so a tab's label matches a listed title whole or by that cut form.
   task tree shows; a row whose status is filtered out still shows while anything under it is shown. It
   is saved with the conversation (setting `hidden`); the plugin pane's Hide done follows it.
 - Auto-compact (on/off and its depth) sits in the Usage card under the context bar it frees.
+- The Tasks header is two lines. The first holds the title, with Expand all, Collapse all, Expand open
+  and the status filter right-aligned after it. The second holds the counts as linked badges, full width
+  and of equal width: Active, Pending decision (open decisions), Waiting (on CI, a review or another outside event), Open and
+  Done.
 - Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
   for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open
   decision, a running figure for work in progress), the full id, smaller and lighter than the title (T.1.3.2, D.2.2; a click puts it in the
