@@ -110,5 +110,8 @@ The plugin, the extension and the Antigravity plugin share one version: `plugin/
    gh release create v<version> vscode-llm-manager-<version>.vsix --title "vscode-llm-manager <version>" --notes "…"
    ```
 
+   Publishing the release starts `.github/workflows/open-vsx.yml`, which sends the same `.vsix` to
+   Open VSX (namespace `beatlink`) with the `OVSX_PAT` repository secret. Run it by hand for a tag
+   with `gh workflow run open-vsx.yml -f tag=v<version>`.
 5. Users get the plugin with `/plugin update vscode-llm-manager@vscode-llm-manager`; the extension
-   from the release (and its marketplace, once published there).
+   from the release or from Open VSX (`beatlink.vscode-llm-manager`).
