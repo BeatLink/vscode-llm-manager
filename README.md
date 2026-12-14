@@ -279,6 +279,7 @@ link by `https` URL, which are downloaded to be shown.
 
 ## More
 
+- [Changelog](CHANGELOG.md): what each release changed.
 - [How it works](docs/architecture.md): the modules, the store, ids, rendering.
 - [Tool and message reference](docs/reference.md): the `tasks` tool Claude uses, and what the pane
   tells Claude.
