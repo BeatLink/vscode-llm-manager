@@ -20,7 +20,7 @@ const drafts = new Map<string, string>()
 let askingDelete = false
 
 function where(): Where | undefined {
-  return last === undefined ? undefined : { cwd: last.cwd, home: last.home }
+  return last === undefined ? undefined : { cwd: last.cwd, home: last.home, files: last.files }
 }
 
 function send(action: Action): void {

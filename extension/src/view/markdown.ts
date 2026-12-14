@@ -4,9 +4,9 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 
-import { absolute, file_refs, open_href, opened } from '../../../plugin/core/media.ts'
+import { absolute, file_refs, is_picture, open_href, opened } from '../../../plugin/core/media.ts'
 
-export type Where = { cwd: string; home: string }
+export type Where = { cwd: string; home: string; files: string }
 
 type Mermaid = {
   initialize(config: Record<string, unknown>): void
@@ -23,18 +23,39 @@ function dark(): boolean {
 
 export function md(text: string, cls: string, where: Where | undefined): HTMLElement | undefined {
   if (text.trim() === '') return undefined
-  const linked = where === undefined ? text : file_refs(text, where.cwd, where.home, f => `[${f.label.replace(/[[\]]/g, '\\$&')}](${open_href(f)})`).text
+  // a picture path becomes the picture, any other file a link that opens it
+  const label = (s: string) => s.replace(/[[\]]/g, '\\$&')
+  const linked =
+    where === undefined
+      ? text
+      : file_refs(text, where.cwd, where.home, f => (is_picture(f.path) && f.line === undefined ? `![${label(f.label)}](${encodeURI(f.path)})` : `[${label(f.label)}](${open_href(f)})`)).text
   const el = document.createElement('div')
   el.className = `${cls} md`
   el.innerHTML = DOMPurify.sanitize(marked.parse(linked, { gfm: true, breaks: true, async: false }) as string)
 
-  // a picture by path is shown as a link to it until pictures are drawn in the page (stage 5)
+  // a picture by path is drawn from the extension's file address, and opens in the editor when
+  // pressed; one that can't be drawn says so and stays a link
   for (const img of [...el.querySelectorAll('img')]) {
     const src = img.getAttribute('src') ?? ''
     if (/^(https:|data:image\/)/i.test(src) || where === undefined) continue
+    let path: string
+    try {
+      path = absolute(decodeURI(src.replace(/^file:\/\//, '')), where.cwd, where.home)
+    } catch {
+      continue
+    }
     const a = document.createElement('a')
-    a.href = open_href({ label: '', path: absolute(decodeURI(src.replace(/^file:\/\//, '')), where.cwd, where.home) })
-    a.textContent = `🖼 ${img.getAttribute('alt') || src}`
+    a.href = open_href({ label: '', path })
+    a.className = 'picture'
+    a.title = path
+    const pic = document.createElement('img')
+    pic.alt = img.getAttribute('alt') || path
+    pic.src = `${where.files.replace(/\/$/, '')}${path.split('/').map(encodeURIComponent).join('/')}`
+    pic.addEventListener('error', () => {
+      a.textContent = `🖼 ${pic.alt} (not found, or outside the workspace and home folder)`
+      a.classList.add('missing')
+    })
+    a.append(pic)
     img.replaceWith(a)
   }
 

@@ -46,7 +46,9 @@ export class PaneView implements vscode.WebviewViewProvider {
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view
     const dist = vscode.Uri.joinPath(this.extensionUri, 'dist')
-    view.webview.options = { enableScripts: true, localResourceRoots: [dist] }
+    // pictures a pane text names are drawn from the home folder or the workspace, nowhere else
+    const roots = [dist, vscode.Uri.file(os.homedir()), ...(vscode.workspace.workspaceFolders ?? []).map(f => f.uri)]
+    view.webview.options = { enableScripts: true, localResourceRoots: roots }
     view.webview.html = this.html(view.webview, dist)
     view.webview.onDidReceiveMessage((m: FromView) => this.receive(m))
     view.onDidChangeVisibility(() => this.refresh())
@@ -115,6 +117,7 @@ export class PaneView implements vscode.WebviewViewProvider {
       now: Date.now(),
       cwd: current?.cwd ?? '',
       home: os.homedir(),
+      files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
     }
     void this.view?.webview.postMessage(message)
   }

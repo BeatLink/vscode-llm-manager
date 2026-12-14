@@ -150,8 +150,10 @@ sidebar (or closes its pane); the terminal and the Desktop app keep the full plu
 - Mermaid diagrams with mermaid.js in the page (no mermaid-cli, no ImageMagick), `securityLevel:
   strict`, in the editor's light or dark theme. Mermaid writes a `<style>` into each diagram, so the
   page's policy allows inline styles; scripts stay locked to the page's nonce.
-- Pictures by path through `webview.asWebviewUri`, limited to the workspace and the person's home;
-  `https` pictures as they are.
+- Pictures by path through `webview.asWebviewUri`, limited to the workspace and the person's home
+  (the webview's `localResourceRoots`); `https` pictures as they are. A markdown image or a bare
+  picture path both draw; pressing one opens the file. A picture outside those folders, or missing,
+  shows as a link saying so.
 - File links open through `vscode.open` at the line: markdown links to paths and bare absolute or
   `~/` paths, found by the plugin's own `file_refs` and resolved against the session's working
   directory; web links open in the browser.
@@ -184,7 +186,7 @@ Either half offers to install the other, once, with a confirm:
    (markdown arrives in stage 5) and folds are kept by the page until stage 4 sends them to the plugin.
 4. Every control, as actions. Done in 0.40.0: folds, cards and settings show at once in the view
    and are confirmed by the next `/state`.
-5. Markdown, mermaid, pictures and file links in the page. Markdown, mermaid and links done in
-   0.39.0, ahead of stage 4; pictures by path show as links to them until this stage.
+5. Markdown, mermaid, pictures and file links in the page. Done: markdown, mermaid and links in
+   0.39.0, pictures in 0.41.0.
 6. The install offers both ways, the version check, the plugin pane stepping aside.
 7. Packaging: the `.vsix` on GitHub releases and Open VSX; README and screenshots.
