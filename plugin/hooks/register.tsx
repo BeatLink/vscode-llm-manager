@@ -162,9 +162,15 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(await saved_now($)),
     usage: await read($, usage),
     context: await read($, context),
-    ...(id === '' ? {} : { session: { id, transcript: await $.session.info().then(i => i.transcriptPath, () => ''), peerName: peer.name, peerAddress: peer.address } }),
+    ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
   }
+}
+
+// the transcript file and scratchpad folder the Session card shows (empty where the session keeps none)
+async function session_paths($: EngineInterface): Promise<{ transcript: string; scratchpad: string }> {
+  const info = await $.session.info().catch(() => undefined)
+  return { transcript: info?.transcriptPath ?? '', scratchpad: info?.scratchpadDir ?? '' }
 }
 
 function set_in(list: string[], id: string, on: boolean): string[] {

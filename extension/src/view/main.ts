@@ -751,6 +751,7 @@ function id_rows(pane: PaneState): HTMLElement[] {
   return [
     row('Session ID', 'session ID', s.id),
     row('Transcript', 'transcript path', s.transcript, true),
+    row('Scratchpad', 'scratchpad path', s.scratchpad, true),
     row('Peer name', 'peer name', s.peerName),
     row('Peer address', 'peer address', s.peerAddress),
   ].filter((r): r is HTMLElement => r !== undefined)
