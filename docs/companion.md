@@ -247,8 +247,10 @@ the same pane as Claude Code's:
   Session card where `usageBars` is off. A host with `scheduledResume` (Claude Code: `$.clock.after`)
   times the resume itself; elsewhere the open page sends `resume` when it comes. Claude Code also
   resumes after a turn stops with `rate_limit` (`classic.StopFailure`), a minute after the full
-  window resets, while the `autoResume` setting is on, and puts lean mode in the system prompt
-  (`prompt.compose`). With `compactReminder` the view shows a reminder toggle and a banner when a task
+  window resets, while the `autoResume` setting is on. Lean mode reaches Claude as a message in the
+  conversation when it is turned on or off, said again after each compaction (`session.compact`)
+  while it is on; not the system prompt, since a plugin seated ahead can send `prompt.compose` past
+  ours. With `compactReminder` the view shows a reminder toggle and a banner when a task
   closes at the depth. A plugin from before `host` existed is drawn as Claude Code, without pacing.
 
 Antigravity's store is a JSON file in the plugin's data folder; panes from the older Conversation

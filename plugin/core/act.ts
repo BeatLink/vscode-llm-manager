@@ -10,7 +10,7 @@ import { PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from '.
 import { NOTE_ID, PATH_ID, apply, auto_fold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, renumber, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
-import { RESUME_PROMPT, pause_prompt } from './usage.ts'
+import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
 
 export type Effect =
   // sent as the person's message, so the agent acts on it now
@@ -194,7 +194,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     case 'lean':
       return {
         saved: { ...saved, leanMode: action.on },
-        effects: [{ type: 'tell', text: `The person turned Lean mode ${action.on ? 'ON' : 'OFF'} in the conversation pane.` }],
+        effects: [{ type: 'tell', text: lean_message(action.on) }],
       }
     case 'pause': {
       const at = action.at > 0 ? action.at : 0

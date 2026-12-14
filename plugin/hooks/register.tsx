@@ -8,6 +8,7 @@ import {
   FOLLOW_MS,
   ICON,
   LEAN_MODE_INSTRUCTION,
+  LEAN_MODE_REMINDER,
   POLL_MS,
   RESET_OPTIONS,
   RESUME_PROMPT,
@@ -999,11 +1000,12 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // lean mode, while on, is part of the system prompt
-  on('prompt.compose', async ($, e, next) => {
+  // lean mode is said in the conversation; a compaction may drop that, so it is said again after one
+  on('session.compact', async ($, e, next) => {
     const out = await next(e)
-    if (!(await read($, leanMode).catch(() => false))) return out
-    return { sections: [...out.sections, { id: 'vscode-llm-manager:lean', text: `Lean mode is on in the conversation pane. ${LEAN_MODE_INSTRUCTION}`, scope: 'session' as const }] }
+    if (e.trigger === 'precompute' || e.agentId !== undefined || 'skip' in out) return out
+    if (await read($, leanMode).catch(() => false)) await tell($, LEAN_MODE_REMINDER)
+    return out
   })
 
   on('session.start', async ($, e, next) => {
