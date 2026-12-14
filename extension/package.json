@@ -2,7 +2,7 @@
   "name": "vscode-llm-manager",
   "displayName": "LLM Manager",
   "description": "The Conversation pane for Claude Code, beside your conversation: task tree, decisions, notes and usage",
-  "version": "0.45.1",
+  "version": "0.45.2",
   "publisher": "beatlink",
   "license": "GPL-3.0-or-later",
   "repository": {
