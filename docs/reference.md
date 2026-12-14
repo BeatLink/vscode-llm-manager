@@ -12,8 +12,8 @@ the pane.
 ```json
 { "ops": [
   { "op": "add", "title": "Fix the login redirect", "status": "active" },
-  { "op": "add", "parent": "T-1", "title": "Reproduce it", "status": "active" },
-  { "op": "update", "id": "T-1.1", "status": "done", "note": "1a2b3c4" },
+  { "op": "add", "parent": "T.1", "title": "Reproduce it", "status": "active" },
+  { "op": "update", "id": "T.1.1", "status": "done", "note": "1a2b3c4" },
   { "op": "note", "text": "The redirect drops the query string" }
 ] }
 ```
@@ -32,13 +32,13 @@ Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
 
 ### Ids
 
-An item's id is its place: `T-1` is the first top-level item, `T-3.6.5` the fifth child of the sixth
-child of `T-3`. Notes are `N-1`, `N-2`, .... A move, an add with `position`, or a confirmed delete
+An item's id is its place: `T.1` is the first top-level item, `T.3.6.5` the fifth child of the sixth
+child of `T.3`. Notes are `N.1`, `N.2`, .... A move, an add with `position`, or a confirmed delete
 renumbers what follows. The answer lists every rename:
 
 ```
-moved T-3 → T-1.1
-renumbered T-3 → T-1.1, T-1.1 → T-1.2 (with what is under them)
+moved T.3 → T.1.1
+renumbered T.3 → T.1.1, T.1.1 → T.1.2 (with what is under them)
 ```
 
 Ids that texts in the pane mention (titles, descriptions, notes, explanations, comments) are
@@ -48,16 +48,16 @@ load.
 ### The outline
 
 ```
-T-1 [active] Fix the login redirect
-  T-1.1 [done] Reproduce it (1a2b3c4)
-  T-1.2 [decision, waiting] Keep the old URL format?
+T.1 [active] Fix the login redirect
+  T.1.1 [done] Reproduce it (1a2b3c4)
+  T.1.2 [decision, waiting] Keep the old URL format?
     > person: only for a release
-T-2 [open] Update the docs
+T.2 [open] Update the docs
 
 Notes:
-N-1 [note] The redirect drops the query string
+N.1 [note] The redirect drops the query string
 
-Awaiting the person's confirmation to delete: T-2
+Awaiting the person's confirmation to delete: T.2
 ```
 
 Each line is `id [kind, status] title (note)`. A comment thread follows its item, one level in, oldest
@@ -83,13 +83,13 @@ Claude reads on its next turn.
 
 | You... | Claude receives |
 |---|---|
-| pick an option or answer a decision | prompt: `T-1.2 (Keep the old URL format?): only for a release` |
-| comment on a task | prompt: `T-1 (Fix the login redirect): <your comment>` |
-| press ▶ on a task | prompt: `T-1 (title): start working on this task now.` |
-| press ✓ or ✕ on a task | note: `The person marked T-1 (title) done in the conversation pane.` |
-| add a task | prompt: `T-3 (title): new task added in the conversation pane.` |
-| add or remove a note | note: `The person added note N-2 in the conversation pane: ...` / `removed note N-2` |
-| confirm or decline a delete | note: `The person confirmed deleting T-2, T-2.1 ...` / `declined deleting ...` |
+| pick an option or answer a decision | prompt: `T.1.2 (Keep the old URL format?): only for a release` |
+| comment on a task | prompt: `T.1 (Fix the login redirect): <your comment>` |
+| press ▶ on a task | prompt: `T.1 (title): start working on this task now.` |
+| press ✓ or ✕ on a task | note: `The person marked T.1 (title) done in the conversation pane.` |
+| add a task | prompt: `T.3 (title): new task added in the conversation pane.` |
+| add or remove a note | note: `The person added note N.2 in the conversation pane: ...` / `removed note N.2` |
+| confirm or decline a delete | note: `The person confirmed deleting T.2, T.2.1 ...` / `declined deleting ...` |
 | press Sync tasks | prompt: update the tree to match the conversation, changing no code |
 | press Summarize | prompt: print About, Done, Open and a one-line Next, changing nothing |
 | press Proceed | prompt: carry out the step last recommended, without asking again |
@@ -98,7 +98,7 @@ Claude reads on its next turn.
 The pane also tells Claude, on its own:
 
 - when a conversation resumes: the restored pane (outline and notes);
-- when a tracked pull request changes: `T-1.3 (PR #42 ...) is now done: merged.`;
+- when a tracked pull request changes: `T.1.3 (PR #42 ...) is now done: merged.`;
 - when a usage limit passes its threshold, and when a decision about it was answered in another
   conversation;
 - when a halted conversation's usage limit resets: a prompt to resume the work.

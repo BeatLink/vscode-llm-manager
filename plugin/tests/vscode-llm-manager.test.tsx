@@ -48,13 +48,13 @@ test('ids follow creation order per top-level branch and nest without limit', as
   const first = await run($, [
     { op: 'add', title: 'First request' },
     { op: 'add', title: 'Second request' },
-    { op: 'add', parent: 'T-1', title: 'Step one' },
-    { op: 'add', parent: 'T-2', title: 'Other step' },
-    { op: 'add', parent: 'T-1.1', title: 'Deeper' },
-    { op: 'add', parent: 'T-1.1.1', title: 'Deeper still' },
+    { op: 'add', parent: 'T.1', title: 'Step one' },
+    { op: 'add', parent: 'T.2', title: 'Other step' },
+    { op: 'add', parent: 'T.1.1', title: 'Deeper' },
+    { op: 'add', parent: 'T.1.1.1', title: 'Deeper still' },
   ])
-  expect(first).toMatch(/added T-1\nadded T-2\nadded T-1\.1\nadded T-2\.1\nadded T-1\.1\.1\nadded T-1\.1\.1\.1/)
-  expect(first).toMatch(/\n      T-1.1.1.1 \[open\] Deeper still/)
+  expect(first).toMatch(/added T.1\nadded T.2\nadded T.1\.1\nadded T.2\.1\nadded T.1\.1\.1\nadded T.1\.1\.1\.1/)
+  expect(first).toMatch(/\n      T.1.1.1.1 \[open\] Deeper still/)
 
   const missing = await run($, [{ op: 'add', parent: 'zz', title: 'Lost' }])
   expect(missing).toMatch(/skipped "Lost": no item zz/)
@@ -66,28 +66,28 @@ test('ids follow position: a move renumbers, the renames are listed, and texts t
     { op: 'add', title: 'One' },
     { op: 'add', title: 'Two' },
     { op: 'add', title: 'Three' },
-    { op: 'add', parent: 'T-3', title: 'Child' },
-    { op: 'add', parent: 'T-1', title: 'First step' },
+    { op: 'add', parent: 'T.3', title: 'Child' },
+    { op: 'add', parent: 'T.1', title: 'First step' },
   ])
-  await run($, [{ op: 'note', text: 'See T-3.1 and T-3; T-2 stays' }])
+  await run($, [{ op: 'note', text: 'See T.3.1 and T.3; T.2 stays' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-T-3.1', link: { href: 'https://act.invalid/details/T-3.1' } })
+  await ui.press({ key: 'details-T.3.1', link: { href: 'https://act.invalid/details/T.3.1' } })
   await ui.unmount()
 
-  const moved = await run($, [{ op: 'update', id: 'T-3', parent: 'T-1', position: 1 }])
-  expect(moved).toMatch(/^moved T-3 → T-1\.1\nrenumbered T-3 → T-1\.1, T-1\.1 → T-1\.2 \(with what is under them\)/)
-  expect(moved).toContain('T-1 [open] One\n  T-1.1 [open] Three\n    T-1.1.1 [open] Child\n  T-1.2 [open] First step\nT-2 [open] Two')
-  expect(moved).toContain('N-1 [note] See T-1.1.1 and T-1.1; T-2 stays')
+  const moved = await run($, [{ op: 'update', id: 'T.3', parent: 'T.1', position: 1 }])
+  expect(moved).toMatch(/^moved T.3 → T.1\.1\nrenumbered T.3 → T.1\.1, T.1\.1 → T.1\.2 \(with what is under them\)/)
+  expect(moved).toContain('T.1 [open] One\n  T.1.1 [open] Three\n    T.1.1.1 [open] Child\n  T.1.2 [open] First step\nT.2 [open] Two')
+  expect(moved).toContain('N.1 [note] See T.1.1.1 and T.1.1; T.2 stays')
 
   const ui2 = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui2.find({ key: 'details-T-1.1.1' })).toBeDefined()
+  expect(await ui2.find({ key: 'details-T.1.1.1' })).toBeDefined()
   expect(await ui2.find({ type: 'Text', text: 'No description yet.' })).toBeDefined()
   await ui2.unmount()
 
-  expect(await run($, [{ op: 'update', id: 'T-1', parent: 'T-1.1.1' }])).toMatch(/skipped: T-1 cannot move under itself/)
-  expect(await run($, [{ op: 'update', id: 'T-1.2', parent: '' }])).toMatch(/moved T-1\.2 → T-3/)
-  expect(await run($, [{ op: 'add', title: 'Zero', position: 1 }])).toMatch(/^added T-1\nrenumbered T-1 → T-2, T-2 → T-3, T-3 → T-4/)
+  expect(await run($, [{ op: 'update', id: 'T.1', parent: 'T.1.1.1' }])).toMatch(/skipped: T.1 cannot move under itself/)
+  expect(await run($, [{ op: 'update', id: 'T.1.2', parent: '' }])).toMatch(/moved T.1\.2 → T.3/)
+  expect(await run($, [{ op: 'add', title: 'Zero', position: 1 }])).toMatch(/^added T.1\nrenumbered T.1 → T.2, T.2 → T.3, T.3 → T.4/)
 })
 
 test('a confirmed delete renumbers the siblings after it', async ($, on) => {
@@ -97,23 +97,23 @@ test('a confirmed delete renumbers the siblings after it', async ($, on) => {
     { op: 'add', title: 'One' },
     { op: 'add', title: 'Two' },
     { op: 'add', title: 'Three' },
-    { op: 'add', parent: 'T-3', title: 'Child' },
+    { op: 'add', parent: 'T.3', title: 'Child' },
   ])
-  await run($, [{ op: 'delete', ids: ['T-2'] }])
+  await run($, [{ op: 'delete', ids: ['T.2'] }])
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'delete-tasks-yes' })
   await ui.unmount()
 
-  expect(await run($, [])).toContain('T-1 [open] One\nT-2 [open] Three\n  T-2.1 [open] Child')
+  expect(await run($, [])).toContain('T.1 [open] One\nT.2 [open] Three\n  T.2.1 [open] Child')
 })
 
 test('tree lines are drawn as one picture per row, joined row to row; the terminal keeps box characters', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Root' },
-    { op: 'add', parent: 'T-1', title: 'Mid' },
-    { op: 'add', parent: 'T-1.1', title: 'Leaf' },
-    { op: 'add', parent: 'T-1', title: 'Last' },
+    { op: 'add', parent: 'T.1', title: 'Mid' },
+    { op: 'add', parent: 'T.1.1', title: 'Leaf' },
+    { op: 'add', parent: 'T.1', title: 'Last' },
   ])
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   // the top-level row has none; then Mid (a tee), Leaf (Mid's line, then an elbow under Mid's chevron), Last
@@ -128,8 +128,8 @@ test('a parent shows its busiest child and the summary counts it once', async ($
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane', status: 'active' },
-    { op: 'add', parent: 'T-1', title: 'Cleanup', status: 'active' },
-    { op: 'add', parent: 'T-1', title: 'Later' },
+    { op: 'add', parent: 'T.1', title: 'Cleanup', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'Later' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -144,17 +144,17 @@ test('a decision is answered from the pane, by option or in free text', async ($
 
   await run($, [
     { op: 'add', title: 'Pane' },
-    { op: 'add', parent: 'T-1', title: 'Ship it?', options: ['Yes', 'No'] },
-    { op: 'add', parent: 'T-1', title: 'Name it?', kind: 'decision' },
+    { op: 'add', parent: 'T.1', title: 'Ship it?', options: ['Yes', 'No'] },
+    { op: 'add', parent: 'T.1', title: 'Name it?', kind: 'decision' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'pick-list-T-1.1-0' })
-  await ui.input({ key: 'input-list-T-1.2', text: 'call it hub' })
+  await ui.press({ key: 'pick-list-D.1.1-0' })
+  await ui.input({ key: 'input-list-D.1.2', text: 'call it hub' })
   await ui.unmount()
 
-  expect(sent).toEqual(['T-1.1 (Ship it?): Yes', 'T-1.2 (Name it?): call it hub'])
-  expect(await run($, [])).toMatch(/T-1.1 \[decision, done\] Ship it\? \(Yes\)/)
+  expect(sent).toEqual(['D.1.1 (Ship it?): Yes', 'D.1.2 (Name it?): call it hub'])
+  expect(await run($, [])).toMatch(/D.1.1 \[decision, done\] Ship it\? \(Yes\)/)
 })
 
 test('the Decisions card keeps every decision: open ones to answer, settled ones with the answer given', async ($, on) => {
@@ -162,27 +162,27 @@ test('the Decisions card keeps every decision: open ones to answer, settled ones
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
   await run($, [
     { op: 'add', title: 'Pane' },
-    { op: 'add', parent: 'T-1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.' },
-    { op: 'add', parent: 'T-1', title: 'Name it?', kind: 'decision' },
-    { op: 'add', parent: 'T-1', title: 'Colour?', options: ['Blue', 'Red'] },
+    { op: 'add', parent: 'T.1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.' },
+    { op: 'add', parent: 'T.1', title: 'Name it?', kind: 'decision' },
+    { op: 'add', parent: 'T.1', title: 'Colour?', options: ['Blue', 'Red'] },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (3 open · 0 settled)')
-  await ui.press({ key: 'pick-list-T-1.1-0' })
-  await ui.input({ key: 'input-list-T-1.2', text: 'call it hub' })
-  await run($, [{ op: 'update', id: 'T-1.3', status: 'dropped' }])
+  await ui.press({ key: 'pick-list-D.1.1-0' })
+  await ui.input({ key: 'input-list-D.1.2', text: 'call it hub' })
+  await run($, [{ op: 'update', id: 'T.1.3', status: 'dropped' }])
 
   expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (0 open · 3 settled)')
-  expect(await ui.find({ key: 'settled-T-1.1' })).toBeDefined()
+  expect(await ui.find({ key: 'settled-D.1.1' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ Yes' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ call it hub' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ dropped' })).toBeDefined()
-  expect(await ui.find({ key: 'settled-options-T-1.1' })).toBeUndefined()
-  await ui.press({ key: 'settled-details-T-1.1' })
-  expect((await ui.find({ key: 'settled-option-T-1.1-0' }))?.text).toBe('✓ Yes')
-  expect((await ui.find({ key: 'settled-option-T-1.1-1' }))?.text).toBe('No')
-  expect(await ui.find({ key: 'pick-list-T-1.1-0' })).toBeUndefined()
+  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeUndefined()
+  await ui.press({ key: 'settled-details-D.1.1' })
+  expect((await ui.find({ key: 'settled-option-D.1.1-0' }))?.text).toBe('✓ Yes')
+  expect((await ui.find({ key: 'settled-option-D.1.1-1' }))?.text).toBe('No')
+  expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeUndefined()
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.' })).not.toHaveLength(0)
   await ui.unmount()
 })
@@ -191,12 +191,12 @@ test("a decision's explanation shows in full, as one markdown block", async ($, 
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane' },
-    { op: 'add', parent: 'T-1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.\n\nShipping now skips the soak.' },
+    { op: 'add', parent: 'T.1', title: 'Ship it?', options: ['Yes', 'No'], explanation: 'CI is green.\n\nShipping now skips the soak.' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
-  await ui.press({ key: 'details-T-1.1', link: { href: 'https://act.invalid/details/T-1.1' } })
+  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
   await ui.unmount()
 })
@@ -208,11 +208,11 @@ test("a task's run button marks it active and asks Claude to start on it", async
   await run($, [{ op: 'add', title: 'Pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'acts-T-1', link: { href: 'https://act.invalid/run/T-1' } })
+  await ui.press({ key: 'acts-T.1', link: { href: 'https://act.invalid/run/T.1' } })
   await ui.unmount()
 
-  expect(sent).toEqual(['T-1 (Pane): start working on this task now.'])
-  expect(await run($, [])).toMatch(/T-1 \[active\] Pane/)
+  expect(sent).toEqual(['T.1 (Pane): start working on this task now.'])
+  expect(await run($, [])).toMatch(/T.1 \[active\] Pane/)
 })
 
 test('an id inserts its reference into the prompt and a row expands', async ($, on) => {
@@ -223,26 +223,26 @@ test('an id inserts its reference into the prompt and a row expands', async ($, 
   await run($, [{ op: 'add', title: 'Pane', description: 'The always-open pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'ref-T-1', link: { href: 'https://act.invalid/ref/T-1' } })
+  await ui.press({ key: 'ref-T.1', link: { href: 'https://act.invalid/ref/T.1' } })
   expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeUndefined()
-  await ui.press({ key: 'details-T-1', link: { href: 'https://act.invalid/details/T-1' } })
+  await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
   expect(await ui.find({ type: 'Markdown', text: 'The always-open pane' })).toBeDefined()
   await ui.unmount()
 
-  expect(filled).toEqual(['T-1 (Pane) '])
+  expect(filled).toEqual(['T.1 (Pane) '])
 })
 
 test('an expanded decision draws in the tree and the decision list together', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane' },
-    { op: 'add', parent: 'T-1', title: 'Ship it?', options: ['Yes', 'No'] },
+    { op: 'add', parent: 'T.1', title: 'Ship it?', options: ['Yes', 'No'] },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-T-1.1', link: { href: 'https://act.invalid/details/T-1.1' } })
-  expect(await ui.find({ key: 'pick-tree-T-1.1-0' })).toBeDefined()
-  expect(await ui.find({ key: 'pick-list-T-1.1-0' })).toBeDefined()
+  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  expect(await ui.find({ key: 'pick-tree-D.1.1-0' })).toBeDefined()
+  expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -254,7 +254,7 @@ test('the pane is saved to the store and restored into an empty pane', async ($,
     tasks: {
       items: [
         {
-          id: 'T-1',
+          id: 'T.1',
           parent: null,
           kind: 'task',
           title: 'Kept',
@@ -276,14 +276,14 @@ test('the pane is saved to the store and restored into an empty pane', async ($,
   const rows = mock.session(on)
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(await run($, [])).toMatch(/T-1 \[open\] Kept/)
+  expect(await run($, [])).toMatch(/T.1 \[open\] Kept/)
   expect(JSON.stringify(rows.appended())).toMatch(/Conversation pane, restored after a restart/)
-  expect(JSON.stringify(rows.appended())).toMatch(/T-1 \[open\] Kept/)
-  expect(JSON.stringify(rows.appended())).toMatch(/T-1 \[open\] Kept\\n  > person: Keep it short/)
+  expect(JSON.stringify(rows.appended())).toMatch(/T.1 \[open\] Kept/)
+  expect(JSON.stringify(rows.appended())).toMatch(/T.1 \[open\] Kept\\n  > person: Keep it short/)
 
   await run($, [{ op: 'add', title: 'New' }])
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ key: 'ref-T-2' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.2' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -314,7 +314,7 @@ test('the newest earlier store with panes (conversation or another install) is c
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
 
-  expect(await run($, [])).toMatch(/T-1 \[open\] From before/)
+  expect(await run($, [])).toMatch(/T.1 \[open\] From before/)
 })
 
 test('a usage reading before session.start keeps the saved pane and adds its decision', async ($, on) => {
@@ -355,8 +355,8 @@ test('a usage reading before session.start keeps the saved pane and adds its dec
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
 
   const pane = await run($, [])
-  expect(pane).toMatch(/T-1 \[open\] Kept/)
-  expect(pane).toMatch(/T-2 \[decision, waiting\] Weekly usage at 92%/)
+  expect(pane).toMatch(/T.1 \[open\] Kept/)
+  expect(pane).toMatch(/D.2 \[decision, waiting\] Weekly usage at 92%/)
   expect(JSON.stringify(kv['session:s3'])).toMatch(/Kept/)
 })
 
@@ -390,20 +390,20 @@ test('worktrees, commits and PRs are tracked under the active item and closed wh
 
   await run($, [
     { op: 'add', title: 'Fix the thing', status: 'active' },
-    { op: 'add', parent: 'T-1', title: 'Patch it', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'Patch it', status: 'active' },
   ])
 
   for (const command of Object.keys(outputs)) {
     await $.tool.call({ tool: 'Bash', command })
     if (command.startsWith('cd') && command.includes('pr create')) {
-      expect(await run($, [])).toMatch(/T-1\.1\.1\.2 \[waiting\] PR #42 Fix the thing \(CI and merge\)/)
+      expect(await run($, [])).toMatch(/T.1\.1\.1\.2 \[waiting\] PR #42 Fix the thing \(CI and merge\)/)
     }
   }
 
   const tree = await run($, [])
-  expect(tree).toMatch(/    T-1\.1\.1 \[done\] Worktree fix \(landed\)/)
-  expect(tree).toMatch(/      T-1\.1\.1\.1 \[done\] Commit fix: the thing \(1a2b3c4\)/)
-  expect(tree).toMatch(/      T-1\.1\.1\.2 \[done\] PR #42 Fix the thing \(merged\)/)
+  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Worktree fix \(landed\)/)
+  expect(tree).toMatch(/      T.1\.1\.1\.1 \[done\] Commit fix: the thing \(1a2b3c4\)/)
+  expect(tree).toMatch(/      T.1\.1\.1\.2 \[done\] PR #42 Fix the thing \(merged\)/)
 })
 
 test('a commit outside a worktree is done at once and a failed call tracks nothing', async ($, on) => {
@@ -419,8 +419,8 @@ test('a commit outside a worktree is done at once and a failed call tracks nothi
   await $.tool.call({ tool: 'Bash', command: 'git commit -m "fail"' })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T-1.1 \[done\] Commit .*\(9f9f9f9\)/)
-  expect(tree).not.toMatch(/T-1\.2/)
+  expect(tree).toMatch(/  T.1.1 \[done\] Commit .*\(9f9f9f9\)/)
+  expect(tree).not.toMatch(/T.1\.2/)
 })
 
 test('notes are added, rewritten and removed by the tool and listed after the outline', async ($, on) => {
@@ -431,17 +431,17 @@ test('notes are added, rewritten and removed by the tool and listed after the ou
     { op: 'note', text: 'The store is per plugin' },
     { op: 'note', text: 'Keep /delete', kind: 'decision' },
   ])
-  expect(added).toMatch(/added N-1\nadded N-2/)
-  expect(added).toMatch(/Notes:\nN-1 \[note\] The store is per plugin\nN-2 \[decision\] Keep \/delete/)
+  expect(added).toMatch(/added N.1\nadded N.2/)
+  expect(added).toMatch(/Notes:\nN.1 \[note\] The store is per plugin\nN.2 \[decision\] Keep \/delete/)
 
   const changed = await run($, [
-    { op: 'update', id: 'N-1', note: 'The store is per plugin name' },
-    { op: 'remove', id: 'N-2' },
-    { op: 'remove', id: 'T-1' },
+    { op: 'update', id: 'N.1', note: 'The store is per plugin name' },
+    { op: 'remove', id: 'N.2' },
+    { op: 'remove', id: 'T.1' },
   ])
-  expect(changed).toMatch(/N-1 \[note\] The store is per plugin name/)
-  expect(changed).not.toMatch(/N-2 \[/)
-  expect(changed).toMatch(/skipped: no note T-1/)
+  expect(changed).toMatch(/N.1 \[note\] The store is per plugin name/)
+  expect(changed).not.toMatch(/N.2 \[/)
+  expect(changed).toMatch(/skipped: no note T.1/)
 })
 
 test('the person adds and removes notes from the pane and Claude is told', async ($, on) => {
@@ -451,14 +451,14 @@ test('the person adds and removes notes from the pane and Claude is told', async
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.select({ key: 'note-kind', value: 'decision' })
   await ui.input({ key: 'note-input', text: 'Ship on Friday' })
-  expect(await ui.find({ key: 'ref-N-1' })).toBeDefined()
-  await ui.press({ key: 'unnote-N-1' })
-  expect(await ui.find({ key: 'ref-N-1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-N.1' })).toBeDefined()
+  await ui.press({ key: 'unnote-N.1' })
+  expect(await ui.find({ key: 'ref-N.1' })).toBeUndefined()
   await ui.unmount()
 
   const told = JSON.stringify(rows.appended())
-  expect(told).toMatch(/added decision N-1 in the conversation pane: Ship on Friday/)
-  expect(told).toMatch(/removed note N-1/)
+  expect(told).toMatch(/added decision N.1 in the conversation pane: Ship on Friday/)
+  expect(told).toMatch(/removed note N.1/)
 })
 
 test('op delete stages several items with their subtrees and removes them only once the person confirms', async ($, on) => {
@@ -469,18 +469,18 @@ test('op delete stages several items with their subtrees and removes them only o
     { op: 'add', title: 'Keep me' },
     { op: 'add', title: 'Clutter' },
     { op: 'add', title: 'Mistake' },
-    { op: 'add', parent: 'T-2', title: 'Clutter step' },
-    { op: 'add', parent: 'T-2.1', title: 'Clutter sub-step' },
+    { op: 'add', parent: 'T.2', title: 'Clutter step' },
+    { op: 'add', parent: 'T.2.1', title: 'Clutter sub-step' },
   ])
 
-  const asked = await run($, [{ op: 'delete', ids: ['T-2', 'T-3', 'zz'] }])
+  const asked = await run($, [{ op: 'delete', ids: ['T.2', 'T.3', 'zz'] }])
   expect(asked).toMatch(/skipped: no item zz/)
-  expect(asked).toMatch(/asked the person to confirm deleting T-2, T-3, T-2.1, T-2.1.1/)
-  expect(asked).toMatch(/T-2 \[open\] Clutter/)
-  expect(asked).toMatch(/Awaiting the person's confirmation to delete: T-2, T-3, T-2.1, T-2.1.1/)
+  expect(asked).toMatch(/asked the person to confirm deleting T.2, T.3, T.2.1, T.2.1.1/)
+  expect(asked).toMatch(/T.2 \[open\] Clutter/)
+  expect(asked).toMatch(/Awaiting the person's confirmation to delete: T.2, T.3, T.2.1, T.2.1.1/)
 
-  const again = await run($, [{ op: 'delete', id: 'T-2.1' }])
-  expect(again).toMatch(/already awaiting deletion: T-2\.1/)
+  const again = await run($, [{ op: 'delete', id: 'T.2.1' }])
+  expect(again).toMatch(/already awaiting deletion: T.2\.1/)
 
   expect(await run($, [{ op: 'delete' }])).toMatch(/skipped: delete needs ids/)
 
@@ -489,14 +489,14 @@ test('op delete stages several items with their subtrees and removes them only o
   expect(await ui.find({ type: 'Text', text: 'Claude asks to delete 4 items' })).toBeDefined()
   await ui.press({ key: 'delete-tasks-yes' })
   expect(await ui.find({ key: 'card-delete' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-2' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.2' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-T.1' })).toBeDefined()
   await ui.unmount()
 
-  expect(JSON.stringify(rows.appended())).toMatch(/confirmed deleting T-2, T-3, T-2.1, T-2.1.1/)
+  expect(JSON.stringify(rows.appended())).toMatch(/confirmed deleting T.2, T.3, T.2.1, T.2.1.1/)
 
   const after = await run($, [{ op: 'add', title: 'Next' }])
-  expect(after).toMatch(/added T-2/)
+  expect(after).toMatch(/added T.2/)
   expect(after).not.toMatch(/Clutter|Mistake|Awaiting/)
 })
 
@@ -504,15 +504,15 @@ test('the person keeps items Claude asked to delete, and Claude is told', async 
   quiet(on)
   const rows = mock.session(on)
 
-  await run($, [{ op: 'add', title: 'Task' }, { op: 'delete', ids: ['T-1'] }])
+  await run($, [{ op: 'add', title: 'Task' }, { op: 'delete', ids: ['T.1'] }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'delete-tasks-no' })
   expect(await ui.find({ key: 'card-delete' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.1' })).toBeDefined()
   await ui.unmount()
 
-  expect(JSON.stringify(rows.appended())).toMatch(/declined deleting T-1/)
+  expect(JSON.stringify(rows.appended())).toMatch(/declined deleting T.1/)
   expect(await run($, [])).not.toMatch(/Awaiting/)
 })
 
@@ -586,8 +586,8 @@ test('one chained command commits with a quoted ; and removes its worktree, clos
   await $.tool.call({ tool: 'Bash', command: chain })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T-1.1 \[done\] Worktree notes \(landed\)/)
-  expect(tree).toMatch(/    T-1\.1\.1 \[done\] Commit feat: notes; and a button/)
+  expect(tree).toMatch(/  T.1.1 \[done\] Worktree notes \(landed\)/)
+  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Commit feat: notes; and a button/)
 })
 
 test('a command that only mentions git, in a heredoc or as an argument, tracks nothing', async ($, on) => {
@@ -601,35 +601,35 @@ test('a command that only mentions git, in a heredoc or as an argument, tracks n
   await $.tool.call({ tool: 'Bash', command: 'GIT_AUTHOR_NAME=x /usr/bin/git commit -m "real one"' })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T-1.1 \[done\] Commit real one \(1111111\)/)
-  expect(tree).not.toMatch(/T-1\.2/)
+  expect(tree).toMatch(/  T.1.1 \[done\] Commit real one \(1111111\)/)
+  expect(tree).not.toMatch(/T.1\.2/)
 })
 
 test('a subtree folds under its row, which stays, and Collapse all folds every top-level item', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Root' },
-    { op: 'add', parent: 'T-1', title: 'Child' },
-    { op: 'add', parent: 'T-1.1', title: 'Grandchild' },
+    { op: 'add', parent: 'T.1', title: 'Child' },
+    { op: 'add', parent: 'T.1.1', title: 'Grandchild' },
     { op: 'add', title: 'Other' },
-    { op: 'add', parent: 'T-2', title: 'Other child' },
+    { op: 'add', parent: 'T.2', title: 'Other child' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'fold-T-1.1', link: { href: 'https://act.invalid/fold/T-1.1' } })
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeDefined()
-  expect(await ui.find({ key: 'ref-T-1.1.1' })).toBeUndefined()
-  expect(await ui.find({ key: 'fold-T-1.1.1' })).toBeUndefined()
+  await ui.press({ key: 'fold-T.1.1', link: { href: 'https://act.invalid/fold/T.1.1' } })
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.1.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'fold-T.1.1.1' })).toBeUndefined()
 
   await ui.press({ key: 'fold-all' })
-  expect(await ui.find({ key: 'ref-T-1' })).toBeDefined()
-  expect(await ui.find({ key: 'ref-T-2' })).toBeDefined()
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-2.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-T.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.2' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-T.2.1' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: '  +2' })).toBeDefined()
 
   await ui.press({ key: 'fold-all' })
-  expect(await ui.find({ key: 'ref-T-2.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.2.1' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -649,20 +649,20 @@ test('Expand open folds finished branches and opens the ones with work left', as
   quiet(on)
   await run($, [
     { op: 'add', title: 'Shipped', status: 'done' },
-    { op: 'add', parent: 'T-1', title: 'Old step', status: 'done' },
+    { op: 'add', parent: 'T.1', title: 'Old step', status: 'done' },
     { op: 'add', title: 'Live' },
-    { op: 'add', parent: 'T-2', title: 'Done step', status: 'done' },
-    { op: 'add', parent: 'T-2.1', title: 'Done detail', status: 'done' },
-    { op: 'add', parent: 'T-2', title: 'Open step' },
+    { op: 'add', parent: 'T.2', title: 'Done step', status: 'done' },
+    { op: 'add', parent: 'T.2.1', title: 'Done detail', status: 'done' },
+    { op: 'add', parent: 'T.2', title: 'Open step' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'fold-all' })
   await ui.press({ key: 'expand-open' })
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-2.1' })).toBeDefined()
-  expect(await ui.find({ key: 'ref-T-2.1.1' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-T-2.2' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-T.2.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.2.1.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-T.2.2' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -680,23 +680,23 @@ test('open PRs are polled: CI and review in the note, a merge closes the item an
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
   await run($, [
     { op: 'add', title: 'Ship' },
-    { op: 'add', parent: 'T-1', title: 'PR #7 Ship it', status: 'waiting', note: 'CI and merge' },
+    { op: 'add', parent: 'T.1', title: 'PR #7 Ship it', status: 'waiting', note: 'CI and merge' },
   ])
-  // T-1.1 has no ref, so it is never polled; T-1.2 carries the ref the tracker gives a PR
-  await run($, [{ op: 'add', parent: 'T-1', title: 'PR #8 Real', status: 'waiting', note: 'CI and merge', ref: 'pr:o/r#8' } as never])
+  // T.1.1 has no ref, so it is never polled; T.1.2 carries the ref the tracker gives a PR
+  await run($, [{ op: 'add', parent: 'T.1', title: 'PR #8 Real', status: 'waiting', note: 'CI and merge', ref: 'pr:o/r#8' } as never])
 
   await clock.advance(60_000)
-  expect(await run($, [])).toMatch(/T-1.2 \[waiting\] PR #8 Real \(CI running, review required\)/)
+  expect(await run($, [])).toMatch(/T.1.2 \[waiting\] PR #8 Real \(CI running, review required\)/)
 
   view = { state: 'OPEN', reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] }
   await clock.advance(60_000)
-  expect(await run($, [])).toMatch(/T-1.2 \[open\] PR #8 Real \(CI failing, approved\)/)
+  expect(await run($, [])).toMatch(/T.1.2 \[open\] PR #8 Real \(CI failing, approved\)/)
 
   view = { state: 'MERGED', reviewDecision: 'APPROVED', statusCheckRollup: [] }
   await clock.advance(60_000)
-  expect(await run($, [])).toMatch(/T-1.2 \[done\] PR #8 Real \(merged\)/)
-  expect(await run($, [])).toMatch(/T-1.1 \[waiting\] PR #7 Ship it \(CI and merge\)/)
-  expect(JSON.stringify(rows.appended())).toMatch(/T-1.2 \(PR #8 Real\) is now done: merged/)
+  expect(await run($, [])).toMatch(/T.1.2 \[done\] PR #8 Real \(merged\)/)
+  expect(await run($, [])).toMatch(/T.1.1 \[waiting\] PR #7 Ship it \(CI and merge\)/)
+  expect(JSON.stringify(rows.appended())).toMatch(/T.1.2 \(PR #8 Real\) is now done: merged/)
 })
 
 test('comments on a task show under it when expanded, the person first and Claude replying', async ($, on) => {
@@ -705,39 +705,39 @@ test('comments on a task show under it when expanded, the person first and Claud
   await run($, [{ op: 'add', title: 'Pane', description: 'The pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-T-1', link: { href: 'https://act.invalid/details/T-1' } })
-  await ui.input({ key: 'input-tree-T-1', text: 'Make it blue' })
-  await run($, [{ op: 'update', id: 'T-1', comment: 'Blue it is' }])
+  await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
+  await ui.input({ key: 'input-tree-T.1', text: 'Make it blue' })
+  await run($, [{ op: 'update', id: 'T.1', comment: 'Blue it is' }])
 
-  expect((await ui.find({ key: 'comment-T-1-0' }))?.text).toBe('You: Make it blue')
-  expect((await ui.find({ key: 'comment-T-1-1' }))?.text).toBe('Claude: Blue it is')
+  expect((await ui.find({ key: 'comment-T.1-0' }))?.text).toBe('You: Make it blue')
+  expect((await ui.find({ key: 'comment-T.1-1' }))?.text).toBe('Claude: Blue it is')
   await ui.unmount()
 
   const pane = await run($, [])
-  expect(pane).toContain('T-1 [open] Pane\n  > person: Make it blue\n  > claude: Blue it is')
+  expect(pane).toContain('T.1 [open] Pane\n  > person: Make it blue\n  > claude: Blue it is')
   expect(pane).not.toMatch(/comments?\}/)
 })
 
 test("a comment can record the person's words from the chat as theirs", async ($, on) => {
   quiet(on)
   await run($, [{ op: 'add', title: 'Where?', options: ['Here', 'There'] }])
-  await run($, [{ op: 'update', id: 'T-1', status: 'done', note: 'Here', comment: 'put it here', by: 'person' }])
-  expect(await run($, [])).toContain('T-1 [decision, done] Where? (Here)\n  > person: put it here')
+  await run($, [{ op: 'update', id: 'T.1', status: 'done', note: 'Here', comment: 'put it here', by: 'person' }])
+  expect(await run($, [])).toContain('D.1 [decision, done] Where? (Here)\n  > person: put it here')
 })
 
 test('the outline gives each comment its author and text, nested and oldest first, multi-line kept readable', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Plan' },
-    { op: 'add', parent: 'T-1', title: 'Clients?', kind: 'decision', options: ['Plugins', 'Core'] },
+    { op: 'add', parent: 'T.1', title: 'Clients?', kind: 'decision', options: ['Plugins', 'Core'] },
   ])
-  await run($, [{ op: 'update', id: 'T-1.1', comment: 'clients should be plugins, per app\nand each one ships alone', by: 'person' }])
-  await run($, [{ op: 'update', id: 'T-1.1', comment: 'Noted', by: 'agent' }])
+  await run($, [{ op: 'update', id: 'T.1.1', comment: 'clients should be plugins, per app\nand each one ships alone', by: 'person' }])
+  await run($, [{ op: 'update', id: 'T.1.1', comment: 'Noted', by: 'agent' }])
 
   expect(await run($, [])).toContain(
     [
-      'T-1 [waiting] Plan',
-      '  T-1.1 [decision, waiting] Clients?',
+      'T.1 [waiting] Plan',
+      '  D.1.1 [decision, waiting] Clients?',
       '    > person: clients should be plugins, per app',
       '              and each one ships alone',
       '    > agent: Noted',
@@ -766,8 +766,8 @@ test('after a failed chain, steps with evidence are tracked and the rest are not
   })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T-1.1 \[open\] Worktree x \(worktree-x\)/)
-  expect(tree).toMatch(/    T-1\.1\.1 \[open\] Commit feat: real \(abc1234\)/)
+  expect(tree).toMatch(/  T.1.1 \[open\] Worktree x \(worktree-x\)/)
+  expect(tree).toMatch(/    T.1\.1\.1 \[open\] Commit feat: real \(abc1234\)/)
   expect(tree).not.toMatch(/never ran/)
 })
 
@@ -776,7 +776,7 @@ test('open titles are blue, ones waiting on a decision yellow, closed ones uncol
   await run($, [
     { op: 'add', title: 'Open' },
     { op: 'add', title: 'Asks' },
-    { op: 'add', parent: 'T-2', title: 'Which?', options: ['x', 'y'] },
+    { op: 'add', parent: 'T.2', title: 'Which?', options: ['x', 'y'] },
     { op: 'add', title: 'Shut', status: 'done' },
   ])
 
@@ -797,13 +797,13 @@ test('the new-task field adds a top-level task, prompts Claude, and the title op
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.input({ key: 'new-task', text: 'Write the docs' })
-  expect(await ui.find({ key: 'ref-T-2' })).toBeDefined()
-  expect((await ui.find({ key: 'details-T-2' }))?.props.text).toMatch(/\*\*\[Write the docs\]/)
-  await ui.press({ key: 'details-T-1', link: { href: 'https://act.invalid/details/T-1' } })
+  expect(await ui.find({ key: 'ref-T.2' })).toBeDefined()
+  expect((await ui.find({ key: 'details-T.2' }))?.props.text).toMatch(/\*\*\[Write the docs\]/)
+  await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
   expect(await ui.find({ type: 'Markdown', text: 'Has a body' })).toBeDefined()
   await ui.unmount()
 
-  expect(sent).toEqual(['T-2 (Write the docs): new task added in the conversation pane.'])
+  expect(sent).toEqual(['T.2 (Write the docs): new task added in the conversation pane.'])
 })
 
 test('a row without children keeps an empty chevron slot', async ($, on) => {
@@ -811,8 +811,8 @@ test('a row without children keeps an empty chevron slot', async ($, on) => {
   await run($, [{ op: 'add', title: 'Leaf' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ key: 'fold-T-1' })).toBeUndefined()
-  expect(await ui.find({ key: 'slot-T-1' })).toBeDefined()
+  expect(await ui.find({ key: 'fold-T.1' })).toBeUndefined()
+  expect(await ui.find({ key: 'slot-T.1' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -820,24 +820,24 @@ test('auto-close leaves a parent its own status when its children close, and fol
   quiet(on)
   await run($, [
     { op: 'add', title: 'Root' },
-    { op: 'add', parent: 'T-1', title: 'Mid' },
-    { op: 'add', parent: 'T-1.1', title: 'Leaf one' },
-    { op: 'add', parent: 'T-1.1', title: 'Leaf two' },
+    { op: 'add', parent: 'T.1', title: 'Mid' },
+    { op: 'add', parent: 'T.1.1', title: 'Leaf one' },
+    { op: 'add', parent: 'T.1.1', title: 'Leaf two' },
   ])
 
-  await run($, [{ op: 'update', id: 'T-1.1.1', status: 'done' }, { op: 'update', id: 'T-1.1.2', status: 'dropped' }])
-  expect(await run($, [])).toMatch(/T-1 \[open\] Root\n  T-1.1 \[open\] Mid/)
+  await run($, [{ op: 'update', id: 'T.1.1.1', status: 'done' }, { op: 'update', id: 'T.1.1.2', status: 'dropped' }])
+  expect(await run($, [])).toMatch(/T.1 \[open\] Root\n  T.1.1 \[open\] Mid/)
 
-  await run($, [{ op: 'update', id: 'T-1.1', status: 'waiting' }])
-  expect(await run($, [])).toMatch(/T-1.1 \[waiting\] Mid/)
+  await run($, [{ op: 'update', id: 'T.1.1', status: 'waiting' }])
+  expect(await run($, [])).toMatch(/T.1.1 \[waiting\] Mid/)
 
-  const tree = await run($, [{ op: 'update', id: 'T-1.1', status: 'done' }, { op: 'update', id: 'T-1', status: 'done' }])
-  expect(tree).toMatch(/T-1 \[done\] Root\n  T-1.1 \[done\] Mid/)
+  const tree = await run($, [{ op: 'update', id: 'T.1.1', status: 'done' }, { op: 'update', id: 'T.1', status: 'done' }])
+  expect(tree).toMatch(/T.1 \[done\] Root\n  T.1.1 \[done\] Mid/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeUndefined()
-  await ui.press({ key: 'fold-T-1', link: { href: 'https://act.invalid/fold/T-1' } })
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
+  await ui.press({ key: 'fold-T.1', link: { href: 'https://act.invalid/fold/T.1' } })
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -845,17 +845,17 @@ test('with auto-close off, parents stay open and nothing folds', async ($, on) =
   quiet(on)
   await run($, [
     { op: 'add', title: 'Root' },
-    { op: 'add', parent: 'T-1', title: 'Leaf' },
+    { op: 'add', parent: 'T.1', title: 'Leaf' },
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'auto-close' })
   expect((await ui.find({ key: 'auto-close' }))?.props.label).toBe('Auto-close: off')
-  await run($, [{ op: 'update', id: 'T-1.1', status: 'done' }])
-  expect(await ui.find({ key: 'ref-T-1.1' })).toBeDefined()
+  await run($, [{ op: 'update', id: 'T.1.1', status: 'done' }])
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeDefined()
   await ui.unmount()
 
-  expect(await run($, [])).toMatch(/T-1 \[open\] Root/)
+  expect(await run($, [])).toMatch(/T.1 \[open\] Root/)
 })
 
 test('the usage section shows the context fill with Compact beside it, and holds session and weekly to their own Ask-at', async ($, on) => {
@@ -925,12 +925,12 @@ test('usage bars show each window and crossing the threshold asks once, with hal
   expect((await ui.find({ key: 'usage-seven_day' }))?.text).toMatch(/Weekly.*41%/)
   expect((await ui.find({ key: 'usage-seven_day_fable' }))?.text).toMatch(/Weekly Fable.*12%/)
 
-  expect(await run($, [])).toMatch(/T-1 \[decision, waiting\] Session usage at 85\.5%/)
+  expect(await run($, [])).toMatch(/D.1 \[decision, waiting\] Session usage at 85\.5%/)
   expect(JSON.stringify(rows.appended())).toMatch(/past the 80% threshold/)
 
-  await ui.press({ key: 'pick-list-T-1-1' })
+  await ui.press({ key: 'pick-list-D.1-1' })
   await ui.unmount()
-  expect(sent[0]).toMatch(/^T-1 \(Session usage at 85\.5%: how should Claude go on\?\): Halt and resume at reset\. .*resumes this conversation at 2026-12-01T12:00:00Z/)
+  expect(sent[0]).toMatch(/^D.1 \(Session usage at 85\.5%: how should Claude go on\?\): Halt and resume at reset\. .*resumes this conversation at 2026-12-01T12:00:00Z/)
 
   await clock.advance(2 * 60 * 60 * 1000)
   expect(sent[1]).toMatch(/usage limit has reset/)
@@ -958,7 +958,7 @@ test('auto-compact compacts after a turn in which a task at the chosen depth clo
   on('session.compact', (_: unknown, e: unknown) => (compacted.push(e), { skip: 'test' }) as never)
   await run($, [
     { op: 'add', title: 'Root' },
-    { op: 'add', parent: 'T-1', title: 'Step' },
+    { op: 'add', parent: 'T.1', title: 'Step' },
     { op: 'add', title: 'Other' },
   ])
 
@@ -968,13 +968,13 @@ test('auto-compact compacts after a turn in which a task at the chosen depth clo
   expect((await ui.find({ key: 'compact-depth' }))?.props.value).toBe('1')
   await ui.unmount()
 
-  // closing T-1.1 and then its parent a closes a top-level task
-  await run($, [{ op: 'update', id: 'T-1.1', status: 'dropped' }, { op: 'update', id: 'T-1', status: 'done' }])
+  // closing T.1.1 and then its parent a closes a top-level task
+  await run($, [{ op: 'update', id: 'T.1.1', status: 'dropped' }, { op: 'update', id: 'T.1', status: 'done' }])
   await $.turn.complete({ reason: 'answer', answer: 'ok' } as never)
   await clock.advance(1)
   expect(compacted).toHaveLength(1)
 
-  await run($, [{ op: 'update', id: 'T-2', status: 'done' }])
+  await run($, [{ op: 'update', id: 'T.2', status: 'done' }])
   await $.turn.complete({ reason: 'answer', answer: 'ok' } as never)
   await clock.advance(1)
   expect(compacted).toHaveLength(2)
@@ -992,9 +992,9 @@ test('the notes and usage headings fold their sections', async ($, on) => {
   expect(await ui.find({ key: 'note-input' })).toBeDefined()
   await ui.press({ key: 'section-notes' })
   expect(await ui.find({ key: 'note-input' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-N-1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ref-N.1' })).toBeUndefined()
   await ui.press({ key: 'section-notes' })
-  expect(await ui.find({ key: 'ref-N-1' })).toBeDefined()
+  expect(await ui.find({ key: 'ref-N.1' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1011,12 +1011,12 @@ test('a limit that resets without a halt asks the person whether to go on, once'
   }))
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  await run($, [{ op: 'update', id: 'T-1', status: 'done', note: 'Stop and wait for instructions' }])
+  await run($, [{ op: 'update', id: 'T.1', status: 'done', note: 'Stop and wait for instructions' }])
   expect(await run($, [])).not.toMatch(/has reset/)
 
   await clock.advance(60 * 60 * 1000)
   const tree = await run($, [])
-  expect(tree).toMatch(/T-2 \[decision, waiting\] Session limit has reset: go on\?/)
+  expect(tree).toMatch(/D.2 \[decision, waiting\] Session limit has reset: go on\?/)
   expect(tree.match(/has reset/g)).toHaveLength(1)
 })
 
@@ -1047,7 +1047,7 @@ test('a usage answer given in an earlier session is adopted instead of asked aga
   mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(await run($, [])).toMatch(/T-1 \[decision, done\] Weekly usage at 85%.*Reduce token usage \(answered earlier\)/)
+  expect(await run($, [])).toMatch(/D.1 \[decision, done\] Weekly usage at 85%.*Reduce token usage \(answered earlier\)/)
   expect(JSON.stringify(rows.appended())).toMatch(/answered in another session: Reduce token usage\. Work leaner/)
 })
 
@@ -1059,11 +1059,11 @@ test('an open usage decision is settled when another session answers it', async 
   const clock = mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(await run($, [])).toMatch(/T-1 \[decision, waiting\] Weekly usage at 85%/)
+  expect(await run($, [])).toMatch(/D.1 \[decision, waiting\] Weekly usage at 85%/)
 
   kv['usage-answers'] = { [WEEKLY]: 'Stop and wait for instructions' }
   await clock.advance(30_000)
-  expect(await run($, [])).toMatch(/T-1 \[decision, done\].*Stop and wait for instructions \(answered earlier\)/)
+  expect(await run($, [])).toMatch(/D.1 \[decision, done\].*Stop and wait for instructions \(answered earlier\)/)
 })
 
 test('answering a usage decision in the pane stores it for other sessions', async ($, on) => {
@@ -1076,7 +1076,7 @@ test('answering a usage decision in the pane stores it for other sessions', asyn
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'pick-list-T-1-0' })
+  await ui.press({ key: 'pick-list-D.1-0' })
   await ui.unmount()
   expect(kv['usage-answers']).toEqual({ [WEEKLY]: 'Reduce token usage' })
 })
@@ -1113,12 +1113,12 @@ test('a subagent starts briefed on the tree, under the deepest task being worked
   on('agent.spawn', (_: unknown, e: { prompt: string; subagentType: string }) => ((prompts[e.subagentType] = e.prompt), { model: 'test' }) as never)
   await run($, [
     { op: 'add', title: 'Port the charts', status: 'active' },
-    { op: 'add', parent: 'T-1', title: 'X-Budget', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'X-Budget', status: 'active' },
   ])
 
   await $.agent.spawn({ prompt: 'Port X-Budget.', subagentType: 'general-purpose' })
   expect(prompts['general-purpose']).toMatch(/mcp__vscode-llm-manager__tasks/)
-  expect(prompts['general-purpose']).toMatch(/under item T-1.1 \("X-Budget"\)/)
+  expect(prompts['general-purpose']).toMatch(/under item T.1.1 \("X-Budget"\)/)
   expect(prompts['general-purpose']).toMatch(/Port X-Budget\.$/)
 
   await $.agent.spawn({ prompt: 'Find the charts.', subagentType: 'Explore' })
@@ -1226,17 +1226,17 @@ test('a file a note names is an inline link that opens it in the editor; the ter
 
   const href = 'https://open.file.invalid/p/README.md#L3'
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  const md = await ui.find({ key: 'md-note-text-N-1-0' })
+  const md = await ui.find({ key: 'md-note-text-N.1-0' })
   expect(md?.props.text).toBe(`See [the README](${href}).`)
   expect(md?.props.pressableLinks).toEqual([href])
-  expect(await ui.find({ key: 'file-note-text-N-1-0-0' })).toBeUndefined()
-  await ui.press({ key: 'md-note-text-N-1-0', link: { href } })
+  expect(await ui.find({ key: 'file-note-text-N.1-0-0' })).toBeUndefined()
+  await ui.press({ key: 'md-note-text-N.1-0', link: { href } })
   await ui.unmount()
   expect(ran.some(a => a.at(-1) === '/p/README.md:3' && /codium code/.test(a[2] ?? ''))).toBe(true)
 
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await term.find({ type: 'Markdown', text: 'See the README.' })).toBeDefined()
-  expect((await term.find({ key: 'file-note-text-N-1-0-0' }))?.props.label).toBe('↗ the README:3')
+  expect((await term.find({ key: 'file-note-text-N.1-0-0' }))?.props.label).toBe('↗ the README:3')
   await term.unmount()
 })
 
@@ -1249,7 +1249,7 @@ test('a path to a picture in pane text is drawn as the picture, not a link', asy
   // drawn as pictures: here the render fails, and says so in the picture's place
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?~\/shots\/before\.png/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?the after shot/ })).toBeDefined()
-  expect((await ui.find({ key: 'md-note-text-N-1-0' }))?.props.pressableLinks).toEqual(['https://open.file.invalid/p/a.ts'])
+  expect((await ui.find({ key: 'md-note-text-N.1-0' }))?.props.pressableLinks).toEqual(['https://open.file.invalid/p/a.ts'])
   await ui.unmount()
 })
 
@@ -1259,7 +1259,7 @@ test('a description draws its svg as a picture, and a diagram that cannot render
   await run($, [{ op: 'add', title: 'Arch', description: 'Now:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n```mermaid\ngraph LR; A-->B\n```' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-T-1', link: { href: 'https://act.invalid/details/T-1' } })
+  await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
   expect(await ui.find({ type: 'Markdown', text: 'Now:' })).toBeDefined()
   expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('drawing')
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing diagram…|diagram: .+)$/ })).toBeDefined()
@@ -1300,11 +1300,11 @@ test('bridge: the two halves belong together on the same major and minor version
   expect(vsix_url('0.42.0')).toBe('https://github.com/BeatLink/vscode-llm-manager/releases/download/v0.42.0/vscode-llm-manager-0.42.0.vsix')
 })
 
-test('ids read T-3.6.5 and N-2; the earlier forms still find their items and convert', () => {
-  expect(normal_id('t3.6.5')).toBe('T-3.6.5')
-  expect(normal_id('T3.6.5')).toBe('T-3.6.5')
-  expect(normal_id('n2')).toBe('N-2')
-  expect(normal_id('N-2')).toBe('N-2')
+test('ids read T.3.6.5 and N.2; the earlier forms still find their items and convert', () => {
+  expect(normal_id('t3.6.5')).toBe('T.3.6.5')
+  expect(normal_id('T3.6.5')).toBe('T.3.6.5')
+  expect(normal_id('n2')).toBe('N.2')
+  expect(normal_id('N.2')).toBe('N.2')
   const old = {
     items: [{ id: 't1', parent: null, kind: 'task' as const, title: 'One', description: 'see n1', status: 'open' as const, note: '', options: [], uid: 1 }],
     roots: 1,
@@ -1313,8 +1313,36 @@ test('ids read T-3.6.5 and N-2; the earlier forms still find their items and con
     noteCount: 1,
   }
   const done = apply(old, [{ op: 'update', id: 't1', note: 'found' }])
-  expect(done.state.items[0]?.id).toBe('T-1')
+  expect(done.state.items[0]?.id).toBe('T.1')
   expect(done.state.items[0]?.note).toBe('found')
-  expect(done.state.items[0]?.description).toBe('see N-1')
-  expect(done.state.notes?.[0]).toEqual({ id: 'N-1', kind: 'note', text: 'about T-1' })
+  expect(done.state.items[0]?.description).toBe('see N.1')
+  expect(done.state.notes?.[0]).toEqual({ id: 'N.1', kind: 'note', text: 'about T.1' })
+
+  // panes saved with the hyphen form (T-1, N-1) convert too, decisions to D
+  const hyphen = {
+    items: [
+      { id: 'T-1', parent: null, kind: 'task' as const, title: 'One', description: 'see N-1 and T-1.1', status: 'open' as const, note: '', options: [], uid: 1 },
+      { id: 'T-1.1', parent: 'T-1', kind: 'decision' as const, title: 'Which?', description: '', status: 'waiting' as const, note: '', options: [], uid: 2 },
+    ],
+    roots: 1,
+    counters: { uid: 2 },
+    notes: [{ id: 'N-1', kind: 'note' as const, text: 'about T-1' }],
+    noteCount: 1,
+  }
+  const moved = apply(hyphen, [])
+  expect(moved.state.items.map(i => i.id)).toEqual(['T.1', 'D.1.1'])
+  expect(moved.state.items[0]?.description).toBe('see N.1 and D.1.1')
+  expect(moved.state.notes?.[0]?.id).toBe('N.1')
+})
+
+test('a decision reads D.2.2 at its place; T.2.2 and d2.2 still find it', async ($, on) => {
+  quiet(on)
+  const out = await run($, [
+    { op: 'add', title: 'Plan' },
+    { op: 'add', parent: 'T.1', title: 'Step' },
+    { op: 'add', parent: 'T.1', title: 'Which?', options: ['A', 'B'] },
+  ])
+  expect(out).toContain('T.1 [waiting] Plan\n  T.1.1 [open] Step\n  D.1.2 [decision, waiting] Which?')
+  expect(await run($, [{ op: 'update', id: 'T.1.2', note: 'by place' }])).toMatch(/updated D.1\.2/)
+  expect(await run($, [{ op: 'update', id: 'd1.2', status: 'done' }])).toMatch(/D.1\.2 \[decision, done\] Which\? \(by place\)/)
 })

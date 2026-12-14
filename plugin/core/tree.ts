@@ -16,22 +16,24 @@ export function short(title: string, max = TITLE_MAX): string {
   return title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
 }
 
-// Ids follow position: T-1 for the first top-level task, T-3.6.5 for the fifth child of the sixth child
-// of the third; notes are N-1, N-2. Siblings are ordered as the items array holds them; renumber()
+// Ids follow position: T.1 for the first top-level task, T.3.6.5 for the fifth child of the sixth child
+// of the third; a decision takes D in place of T (D.2.2 is the decision at the second child of the second
+// item); notes are N.1, N.2. Siblings are ordered as the items array holds them; renumber()
 // gives every item the id of its place, and rewrites the ids that pane texts mention to match
-export const PATH_ID = /^T-\d+(?:\.\d+)*$/
-export const NOTE_ID = /^N-\d+$/
-// ids as texts mention them: today's, and the earlier t3.6.5, n2 and letter forms a saved pane may hold
-const MENTION = /(?<![\w.-])(T-\d+(?:\.\d+)*|N-\d+|t\d+(?:\.\d+)*|[a-z]{1,2}\d+)(?![\w]|\.\d)/g
+export const PATH_ID = /^[TD]\.\d+(?:\.\d+)*$/
+export const NOTE_ID = /^N\.\d+$/
+// ids as texts mention them: today's (T.3.6.5, D.2.2, N.2), and the earlier T-3.6.5, t3.6.5, n2 and letter
+// forms a saved pane may hold
+const MENTION = /(?<![\w.-])([TD][.-]\d+(?:\.\d+)*|N[.-]\d+|t\d+(?:\.\d+)*|[a-z]{1,2}\d+)(?![\w]|\.\d)/g
 
-// An id as it may be written (t3.6.5, T3.6.5, t-3.6.5, n2) in today's form (T-3.6.5, N-2); anything else
-// as given
+// An id as it may be written (t3.6.5, T-3.6.5, T3.6.5, d2.2, n2) in today's form (T.3.6.5, D.2.2, N.2);
+// anything else as given
 export function normal_id(id: string): string {
   const s = id.trim()
-  const task = /^[tT]-?(\d+(?:\.\d+)*)$/.exec(s)
-  if (task !== null) return `T-${task[1]}`
-  const note = /^[nN]-?(\d+)$/.exec(s)
-  if (note !== null) return `N-${note[1]}`
+  const task = /^([tTdD])[.-]?(\d+(?:\.\d+)*)$/.exec(s)
+  if (task !== null) return `${task[1]!.toUpperCase()}.${task[2]}`
+  const note = /^[nN][.-]?(\d+)$/.exec(s)
+  if (note !== null) return `N.${note[1]}`
   return s
 }
 
@@ -45,20 +47,21 @@ export function renumber(state: Tasks): { state: Tasks; renames: Map<string, str
   const known = new Set(items.map(i => i.id))
   const renames = new Map<string, string>()
 
-  const walk = (parent: string | null, prefix: string): void => {
+  const walk = (parent: string | null, path: string): void => {
     let k = 0
     for (const i of items) {
       const top = i.parent === null || !known.has(i.parent)
       if (parent === null ? !top : i.parent !== parent) continue
       k += 1
-      const id = prefix === '' ? `T-${k}` : `${prefix}.${k}`
+      const at = path === '' ? `${k}` : `${path}.${k}`
+      const id = `${i.kind === 'decision' ? 'D' : 'T'}.${at}`
       if (id !== i.id) renames.set(i.id, id)
-      walk(i.id, id)
+      walk(i.id, at)
     }
   }
   walk(null, '')
 
-  // notes saved as n1 become N-1
+  // notes saved as n1 or N-1 become N.1
   for (const n of state.notes ?? []) {
     const id = normal_id(n.id)
     if (id !== n.id) renames.set(n.id, id)
@@ -160,7 +163,22 @@ export function apply(
     return o as Op
   })
 
-  for (const op of given) {
+  // T.2.2 written for the decision D.2.2 (or the other way round) finds it by its place
+  const place_of = (id: string): string | undefined => /^[TD]\.(\d+(?:\.\d+)*)$/.exec(id)?.[1]
+  const found = (id: string): string => {
+    if (items.some(i => i.id === id)) return id
+    const at = place_of(id)
+    return (at === undefined ? undefined : items.find(i => place_of(i.id) === at)?.id) ?? id
+  }
+
+  for (const raw of given) {
+    const r = raw as Op & { id?: string; parent?: string; ids?: string[] }
+    const op = {
+      ...r,
+      ...(typeof r.id === 'string' ? { id: found(r.id) } : {}),
+      ...(typeof r.parent === 'string' && r.parent !== '' ? { parent: found(r.parent) } : {}),
+      ...(Array.isArray(r.ids) ? { ids: r.ids.map(found) } : {}),
+    } as Op
     if (op.op === 'delete') {
       const asked = [...(op.ids ?? []), ...(op.id === undefined ? [] : [op.id])]
       if (asked.length === 0) {
@@ -183,8 +201,8 @@ export function apply(
       )
     } else if (op.op === 'note') {
       noteCount += 1
-      notes = [...notes, { id: `N-${noteCount}`, kind: op.kind ?? 'note', text: op.text }]
-      lines.push(`added N-${noteCount}`)
+      notes = [...notes, { id: `N.${noteCount}`, kind: op.kind ?? 'note', text: op.text }]
+      lines.push(`added N.${noteCount}`)
     } else if (op.op === 'remove') {
       if (!notes.some(n => n.id === op.id)) {
         lines.push(`skipped: no note ${op.id}; op delete removes tasks, once the person confirms`)
