@@ -64,6 +64,7 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 |---|---|---|---|
 | plugin → ext | `POST /hello` | `{ v, session, pluginVersion, title, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
 | plugin → ext | `POST /state` | `{ v, session, seq, pane }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `seq` grows by one each time; the extension ignores an older one. |
+| plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
 | plugin → ext | `GET /actions?session=` | streamed lines | Held open; each line is one action from the webview, in order. Reopened on any drop. |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
 
@@ -74,7 +75,8 @@ Actions (one JSON object per line):
 | `answer` | `id, text` | What a decision's option or the reply box does today |
 | `comment` | `id, text` | Adds the person's comment to an item |
 | `run`, `done`, `drop` | `id` | ▶, ✓, ✕ on a row |
-| `fold`, `expand` | `id` | Folds or opens a row (kept in the pane's state) |
+| `fold`, `expand` | `id` | Folds or opens a row, task or decision (kept in the pane's state) |
+| `foldAll` | `section`: `tasks` or `decisions`; `mode`: `expand`, `collapse` or `open` | Expand all, Collapse all, Expand open, per section |
 | `addTask`, `addNote`, `removeNote` | `text` / `id` | As the boxes and ✕ do |
 | `bar` | `name`: `sync`, `summarize`, `proceed`, `finalize`, `delete` | The top bar's buttons |
 | `compact` | | Compact now |
@@ -87,14 +89,27 @@ becomes an action the plugin applies and answers with a new `/state`.
 
 ## Which conversation the view shows
 
-The view follows the conversation tab in front of the main editor area.
+The view follows the conversation you're working in. VS Code's tab API gives the active tab's title
+and its webview type, but not its session id, so the extension picks the session in three layers,
+each one used only when the one above it gives no answer:
 
-- VS Code's tab API gives the active tab's title and its webview type.
-- Claude Code keeps each editor's open conversation tabs (title and session id) in its workspace
-  state; the extension reads that to turn the title into a session id. When a title is ambiguous, the
-  session that most recently sent `/state` wins.
-- When the active tab isn't a conversation, the view keeps showing the last one, marked as such, with
-  a dropdown of the window's other connected sessions.
+1. **The tab in front, through Claude Code's tab list.** Claude Code keeps each editor's open
+   conversation tabs (title and session id) in its workspace state (`state.vscdb`, key
+   `Anthropic.claude-code`, field `panelTabSessions`). This is Claude Code's private data, not an
+   API, so the extension treats it as a hint: it opens the database read-only, checks the shape it
+   expects (an array of objects with a string title and a session id), and accepts a session only if
+   that session is connected to the bridge. A title that matches more than one session, a missing
+   or changed field, or a read error falls through to the next layer silently, with one line in the
+   extension's output channel.
+2. **The conversation last typed in or acted on.** The plugin reports activity to the extension
+   (`POST /activity`, below) when a prompt is submitted, a turn starts, a pane control is pressed or
+   the plugin's pane gets focus. The newest activity wins.
+3. **A picker.** When neither layer names a session (no tab list, nothing connected has been active
+   yet), the view shows a dropdown of the window's connected sessions, by title.
+
+The view's header says which layer chose the conversation (tab, last active, or picked) and keeps
+the dropdown, so a wrong pick is one click from right. When the active tab isn't a conversation, the
+view keeps showing the last one.
 
 ## Where the view lives
 
@@ -112,6 +127,9 @@ sidebar (or closes its pane); the terminal and the Desktop app keep the full plu
 - Pictures by path through `webview.asWebviewUri`, limited to the workspace and the person's home;
   `https` pictures as they are.
 - File links open through `vscode.open` at the line.
+- Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
+  Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
+  plugin pane and the view agree.
 - The tree drawn with CSS, its lines exact; the editor's theme colours through VS Code's CSS
   variables, so light and dark both work.
 
