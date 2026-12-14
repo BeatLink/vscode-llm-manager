@@ -2,7 +2,7 @@
   "name": "vscode-llm-manager",
   "displayName": "LLM Manager",
   "description": "The Conversation pane for Claude Code, beside your conversation: task tree, decisions, notes and usage",
-  "version": "0.38.1",
+  "version": "0.39.0",
   "publisher": "beatlink",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -56,14 +56,17 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.js && esbuild src/view/main.ts src/view/view.css --bundle --platform=browser --format=iife --target=es2022 --outdir=dist --entry-names=view",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.js && esbuild src/view/main.ts src/view/view.css --bundle --platform=browser --format=iife --target=es2022 --outdir=dist --entry-names=view && cp node_modules/mermaid/dist/mermaid.min.js dist/mermaid.min.js",
     "typecheck": "tsc --noEmit -p .",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/vscode": "~1.90.0",
+    "dompurify": "^3.5.1",
     "esbuild": "^0.25.0",
+    "marked": "^15.0.12",
+    "mermaid": "^11.17.2",
     "typescript": "^5.6.0"
   }
 }

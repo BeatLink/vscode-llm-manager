@@ -10,6 +10,9 @@ export type ToView = {
   via: Via
   pane: PaneState | undefined
   now: number
+  // where the shown session works, and the home folder, to resolve the file paths its texts name
+  cwd: string
+  home: string
 }
 
-export type FromView = { type: 'ready' } | { type: 'pick'; session: string }
+export type FromView = { type: 'ready' } | { type: 'pick'; session: string } | { type: 'open'; target: string }
