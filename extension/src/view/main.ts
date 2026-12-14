@@ -287,7 +287,7 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
       : h('span', { class: 'leaf' }),
     chip(
       tone(n, staged),
-      [status_icon(n), id_segment(n.id, true)],
+      [status_icon(n), id_segment(n.id)],
       h(
         'button',
         {
