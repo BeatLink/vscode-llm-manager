@@ -238,7 +238,7 @@ ul.tree ul.tree > li > .row > .leaf {
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--vscode-textBlockQuote-background, transparent);
+  background: var(--vscode-editor-background);
 }
 .prose {
   white-space: pre-wrap;
