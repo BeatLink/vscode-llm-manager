@@ -157,7 +157,7 @@ so a tab's label matches a listed title whole or by that cut form.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
-- Each item is one linked chip: status icon (Material Design, outlined; a turning spinner for work in progress), id (`T.3.6.5`, notes `N.2`), title,
+- Each item is one linked chip: status icon (Material Design, bare glyphs with no ring: a dot for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open decision, a turning spinner for work in progress), id (`T.3.6.5`, notes `N.2`), title,
   then ▶ ✓ ✕ on open tasks. Open and active work is a blue chip, work waiting (or holding a decision)
   yellow, finished and dropped work sits on the editor's own background with a neutral edge. A
   folded branch shows `+N`; an item's note sits in its expanded details, under its title.

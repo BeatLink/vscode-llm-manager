@@ -744,7 +744,7 @@ ul.notes .chip-group > .act {
 
 .chip-group {
   --chip-ground: var(--vscode-editor-background, #fff);
-  --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 45%, var(--chip-ground));
+  --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
   --chip-hue: var(--chip-neutral);
   --chip-fill: color-mix(in srgb, var(--chip-hue) 14%, var(--chip-ground));
   --chip-edge: var(--chip-hue);

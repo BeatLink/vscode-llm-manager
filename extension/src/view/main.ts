@@ -4,7 +4,7 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckCircleOutline, mdiChevronDown, mdiChevronRight, mdiCircleOutline, mdiClockOutline, mdiClose, mdiCloseCircleOutline, mdiHelpCircleOutline, mdiLoading, mdiPlay } from '@mdi/js'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiHelp, mdiLoading, mdiPlay, mdiTimerSand } from '@mdi/js'
 import { awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
@@ -80,10 +80,10 @@ function mdi(path: string, cls = 'mdi'): SVGSVGElement {
 
 const STATUS_ICON: Record<ItemStatus, string> = {
   active: mdiLoading,
-  open: mdiCircleOutline,
-  waiting: mdiClockOutline,
-  done: mdiCheckCircleOutline,
-  dropped: mdiCloseCircleOutline,
+  open: mdiCircleMedium,
+  waiting: mdiTimerSand,
+  done: mdiCheckBold,
+  dropped: mdiCloseThick,
 }
 
 function icon_button(path: string, onclick: () => void, title: string, cls: string): HTMLElement {
@@ -161,7 +161,7 @@ function status_icon(n: Item): HTMLElement {
   return h(
     'span',
     { class: `icon s-${open_decision ? 'decision' : n.status}`, title: open_decision ? 'decision' : n.status },
-    mdi(open_decision ? mdiHelpCircleOutline : STATUS_ICON[n.status], spin ? 'mdi spin' : 'mdi'),
+    mdi(open_decision ? mdiHelp : STATUS_ICON[n.status], spin ? 'mdi spin' : 'mdi'),
   )
 }
 
