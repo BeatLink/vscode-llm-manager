@@ -20,8 +20,9 @@ export const RUN_FOLDER = 'vscode-llm-manager'
 export const POLL_HOLD_MS = 25_000
 export const RETRY_MS = 10_000
 
-// the Session card: this conversation's id and, where the host has one, its peer name and address
-export type SessionInfo = { id: string; peerName: string; peerAddress: string }
+// the Session card: this conversation's id, its transcript file where the host keeps one, and its
+// peer name and address where it has them (for session-to-session messages)
+export type SessionInfo = { id: string; transcript?: string; peerName: string; peerAddress: string }
 
 // which agent the pane belongs to, so the view names it and shows only the controls its host has
 export type HostInfo = { id: HostId; agent: string; capabilities: HostCapabilities }

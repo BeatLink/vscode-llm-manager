@@ -162,7 +162,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(await saved_now($)),
     usage: await read($, usage),
     context: await read($, context),
-    ...(id === '' ? {} : { session: { id, peerName: peer.name, peerAddress: peer.address } }),
+    ...(id === '' ? {} : { session: { id, transcript: await $.session.info().then(i => i.transcriptPath, () => ''), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
   }
 }
@@ -175,7 +175,7 @@ function set_in(list: string[], id: string, on: boolean): string[] {
 // Antigravity adapter does, and this carries out its effects.
 async function act($: EngineInterface, action: Action): Promise<void> {
   // an answer to a usage question also sets what the plugin does at the limit
-  if (action.type === 'answer' || action.type === 'comment') {
+  if (action.type === 'answer') {
     const it = (await read($, tasks)).items.find(i => i.id === action.id)
     if (it !== undefined && CAPS.usageBars && (it.ref?.startsWith('usage:') === true || it.ref?.startsWith('reset:') === true)) {
       await answer($, it, action.text)

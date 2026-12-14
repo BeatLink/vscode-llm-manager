@@ -1429,3 +1429,14 @@ test('Lean mode is said in the conversation: on and off from the pane, and again
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
   expect(JSON.stringify(rows.appended())).toMatch(/Lean mode is still ON in the conversation pane\. Work leaner/)
 })
+
+test('a comment on a settled decision keeps its answer; an answer settles an open one', () => {
+  const host = { id: 'claude-code', agent: 'Claude', defaultAuthor: 'claude', capabilities: {} } as never
+  const tasks = apply({ items: [], roots: 0, counters: {} }, [{ op: 'add', kind: 'decision', title: 'Pick', options: ['A', 'B'] }], 'claude').state
+  const saved = { tasks, expanded: [] } as never
+  const answered = pane_act(saved, { type: 'answer', id: 'D.1', text: 'A' }, host).saved
+  expect(answered.tasks.items[0]).toMatchObject({ status: 'done', note: 'A' })
+  const commented = pane_act(answered, { type: 'comment', id: 'D.1', text: 'why A?' }, host).saved
+  expect(commented.tasks.items[0]).toMatchObject({ status: 'done', note: 'A' })
+  expect(JSON.stringify(commented.tasks.items[0]?.comments)).toMatch(/why A\?/)
+})

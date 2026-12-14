@@ -43,10 +43,10 @@ function soon(change: (p: PaneState) => void, action: Action): void {
 function agent(pane: PaneState | undefined): string {
   return pane?.host?.agent ?? 'Claude'
 }
-function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls' | 'scheduledResume'): boolean {
+function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls' | 'scheduledResume' | 'deleteConversation'): boolean {
   const caps = pane?.host?.capabilities
   // a plugin from before hosts were named is Claude Code
-  return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' : caps[cap]
+  return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' || cap === 'deleteConversation' : caps[cap]
 }
 
 function set_in(list: string[] | undefined, id: string, on: boolean): string[] {
@@ -255,7 +255,8 @@ function details(n: Item, where_: string): HTMLElement {
 
 // ▶ ✓ ✕ for an open item: segments of its title's chip, a split button.
 function row_actions(n: Node): HTMLElement[] {
-  if (is_closed(n.status)) return []
+  // a decision is settled by its answer, not started, done or dropped from the row
+  if (is_closed(n.status) || n.kind === 'decision') return []
   return [
     icon_button(mdiPlay, () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
     icon_button(mdiCheck, () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
@@ -730,12 +731,43 @@ function pacing_rows(pane: PaneState, now: number): HTMLElement[] {
   return rows
 }
 
+// The session's id, transcript and peer details, each with Copy: what another session, a script or
+// a search through the transcripts needs to find this one
+function id_rows(pane: PaneState): HTMLElement[] {
+  const s = pane.session
+  if (s === undefined || s.id === '') return []
+  const row = (label: string, what: string, value: string | undefined, file = false): HTMLElement | undefined =>
+    value === undefined || value === ''
+      ? undefined
+      : h(
+          'div',
+          { class: 'session-row id-row' },
+          h('span', { class: 'label' }, label),
+          file
+            ? link_button(value, () => vscode.postMessage({ type: 'open', target: value }), `Open ${value}`, 'value mono')
+            : h('span', { class: 'value mono', title: value }, value),
+          button('Copy', () => vscode.postMessage({ type: 'copy', text: value, what }), 'secondary', `Copy the ${what}`),
+        )
+  return [
+    row('Session ID', 'session ID', s.id),
+    row('Transcript', 'transcript path', s.transcript, true),
+    row('Peer name', 'peer name', s.peerName),
+    row('Peer address', 'peer address', s.peerAddress),
+  ].filter((r): r is HTMLElement => r !== undefined)
+}
+
 function session_card(pane: PaneState, now: number): HTMLElement {
-  const rows = pacing_rows(pane, now)
+  const rows = [...id_rows(pane), ...pacing_rows(pane, now)]
   if (can(pane, 'compactReminder')) {
     rows.push(h('div', { class: 'session-row' }, h('span', { class: 'label' }, 'Compact'), auto_compact(pane, 'Remind me to compact: ')))
   }
   return card(pane, 'usage', 'Session', undefined, rows)
+}
+
+// Where usage has its own card (Claude Code), the ids get a Session card of their own
+function ids_card(pane: PaneState): HTMLElement[] {
+  const rows = id_rows(pane)
+  return rows.length > 0 ? [card(pane, 'session', 'Session', undefined, rows)] : []
 }
 
 // A pause resumes the conversation when its time comes, once, from the open pane.
@@ -810,10 +842,11 @@ function top_bar(pane: PaneState): HTMLElement {
     button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
     button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', `Carry out the next step ${agent(pane)} recommended`),
     button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
-    button('Delete', () => {
-      askingDelete = true
-      draw()
-    }),
+    can(pane, 'deleteConversation') &&
+      button('Delete', () => {
+        askingDelete = true
+        draw()
+      }),
   )
 }
 
@@ -841,7 +874,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), can(m.pane, 'usageBars') ? usage_card(m.pane, m.now) : session_card(m.pane, m.now))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]))
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)

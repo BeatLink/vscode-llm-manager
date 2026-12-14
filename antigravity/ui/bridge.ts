@@ -170,6 +170,12 @@ async function start(): Promise<void> {
       case 'open':
         void open(m.target)
         return
+      case 'copy':
+        navigator.clipboard.writeText(m.text).then(
+          () => toast(`Copied the ${m.what}`),
+          () => toast(m.text),
+        )
+        return
     }
   },
 })

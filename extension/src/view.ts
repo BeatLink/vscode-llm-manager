@@ -66,6 +66,9 @@ export class PaneView implements vscode.WebviewViewProvider {
       this.sendCss()
     }
     if (m.type === 'open') void open_target(m.target)
+    if (m.type === 'copy') {
+      void vscode.env.clipboard.writeText(m.text).then(() => vscode.window.setStatusBarMessage(`Copied the ${m.what}`, 3000))
+    }
     if (m.type === 'act') {
       const session = this.choice.session
       if (session === undefined || !this.bridge.queue(session, m.action)) {

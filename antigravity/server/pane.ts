@@ -2,6 +2,8 @@
 // file under the plugin's data folder. Clicks go through core's pane_act, so both hosts answer them
 // alike; what Antigravity can't do from here (send a message, fill the prompt) goes back to the page.
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   ANTIGRAVITY_HOST,
   apply,
@@ -34,6 +36,12 @@ export type Snapshot = {
 
 // What the page carries out after a click: a message to send, or text for the next one.
 export type PageEffect = { type: 'submit' | 'fill'; text: string } | { type: 'toast'; text: string }
+
+// Antigravity keeps each conversation in one file named by its id
+function transcript_of(home: string, sessionId: string): string {
+  const file = join(home, '.gemini', 'antigravity', 'conversations', `${sessionId}.db`)
+  return existsSync(file) ? file : ''
+}
 
 export type HostDeleter = (sessionId: string) => Promise<boolean>
 
@@ -116,7 +124,13 @@ export class PaneService {
     return {
       sessionId,
       sessions: sessions.some(s => s.id === sessionId) ? sessions : [{ id: sessionId, label: label_of(saved, sessionId) }, ...sessions],
-      pane: { ...saved, usage: [], context: { window: 0 }, host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities } },
+      pane: {
+        ...saved,
+        usage: [],
+        context: { window: 0 },
+        session: { id: sessionId, transcript: transcript_of(this.home, sessionId), peerName: '', peerAddress: '' },
+        host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
+      },
       cwd: active?.sessionId === sessionId ? (active.workspace ?? saved.workspace ?? '') : (saved.workspace ?? ''),
       home: this.home,
     }
