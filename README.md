@@ -177,7 +177,8 @@ decision shows Claude's full explanation (what it found, what each option means,
 a button per option, and a box to answer in your own words. Your answer goes straight to Claude.
 
 Answered decisions stay in the list with ✓ and what you chose (or ✕ if dropped). Click one's title to
-see its options again, with your pick marked, and the reasoning behind it.
+see its options again, with your pick marked, and the reasoning behind it. Click the **Open** or
+**Settled** heading to fold that whole block away; the pane remembers it.
 
 <img src="docs/images/decision-settled.png" alt="A settled decision with its options, the pick marked" width="440">
 

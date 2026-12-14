@@ -116,6 +116,14 @@ select:focus-visible {
   width: 14px;
   color: var(--muted);
 }
+.card h3.block .fold {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+}
 .tools {
   display: flex;
   gap: 2px;
