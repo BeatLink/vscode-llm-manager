@@ -30,7 +30,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
   on('tool.register', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(commands).toEqual(['delete'])
+  expect(commands).toEqual(['delete', 'pane'])
 
   for (const surface of ['vscode', 'terminal', 'desktop', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })

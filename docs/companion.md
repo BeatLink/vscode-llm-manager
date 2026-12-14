@@ -183,9 +183,12 @@ Either half offers to install the other, once, with a confirm:
 
 ## The plugin pane beside the view
 
-While the view is linked for a session, the plugin's pane in VS Code steps aside to one line
-pointing to the view, with *Show it here too*; shown again, it carries *Show it only there*. The
-terminal and the desktop app keep the whole pane.
+While the view is linked for a session and VS Code is the only place the session draws, the plugin
+closes its pane: the view is the one place to look. The pane opens again when the link drops (the
+extension is gone or the window closed), when a terminal or the desktop app attaches, or when the
+person runs `/pane`, which toggles it (the pane then carries *Show it only there*). In VS Code with
+another surface attached, the VS Code copy shrinks to one line pointing to the view, with *Show it
+here too*.
 
 ## Stages
 

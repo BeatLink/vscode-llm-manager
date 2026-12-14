@@ -65,7 +65,7 @@ In VS Code or VSCodium, a companion extension shows the pane as a view in the ri
 drawn with your editor's own look: the **LLM Manager** tab beside Claude Code's chat. It follows the
 conversation tab in front of you, and everything in it works as in the pane: answer decisions,
 comment, add tasks and notes, Sync tasks, Summarize, Proceed, Finalize, Compact. While the view shows
-a conversation, the pane in that conversation steps aside to one line.
+a conversation, that conversation's pane is hidden; `/pane` shows it again (and hides it).
 
 <img src="docs/images/vscode-view-close.png" alt="The LLM Manager view in VS Code's right-hand sidebar" width="330">
 
