@@ -2,7 +2,7 @@
 
 :root {
   --gap: 6px;
-  --row: 22px;
+  --row: 26px;
   --indent: 18px;
   --line: var(--vscode-tree-indentGuidesStroke, var(--vscode-editorIndentGuide-background1, #8884));
   --muted: var(--vscode-descriptionForeground);
@@ -138,7 +138,7 @@ select:focus-visible {
 .row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-height: var(--row);
   white-space: nowrap;
   min-width: 0;
@@ -167,20 +167,55 @@ select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+  line-height: 18px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid transparent;
 }
-.row .title:hover {
-  text-decoration: underline;
+/* open and active work: the editor's primary button */
+.row .title.t-live {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
 }
-.row .note {
+.row .title.t-live:hover {
+  background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+}
+/* waiting on someone, or holding a decision */
+.row .title.t-waiting {
+  color: #1f1f1f;
+  background: #e8b931;
+}
+.row .title.t-staged {
+  color: var(--vscode-errorForeground);
+  border-color: var(--vscode-errorForeground);
+  text-decoration: line-through;
+}
+/* finished work: an outlined chip, muted */
+.row .title.t-closed,
+.row .title.t-dropped {
+  color: var(--muted);
+  border-color: var(--border);
+}
+.row .title.t-dropped {
+  text-decoration: line-through;
+}
+.row.top-row .title {
+  font-weight: 600;
+}
+.row.open .title {
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder);
+}
+.row .more {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.row .answer {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--muted);
   font-size: 0.9em;
-}
-.row.open .title {
-  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------- the tree, drawn with borders */
@@ -427,7 +462,7 @@ ul.notes .badge {
   margin: 0.4em 0;
 }
 .diagram svg {
-  max-width: 100%;
+  max-width: min(100%, 640px);
   height: auto;
 }
 .diagram-error {
@@ -543,40 +578,29 @@ select:focus {
   margin-top: 2px;
 }
 
-/* the row's id puts it in the prompt; ▶ ✓ ✕ show on hover or focus */
+/* the row's id puts it in the prompt; ▶ ✓ ✕ start, finish or drop an open item */
 .row .id:hover {
   color: var(--vscode-textLink-foreground);
   text-decoration: underline;
 }
 .row .acts {
   flex: 0 0 auto;
-  display: none;
-  gap: 2px;
-  margin-left: auto;
-}
-.row:hover .acts,
-.row:focus-within .acts {
   display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
 }
 .act {
-  color: var(--muted);
-  width: 1.4em;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  border: 1px solid var(--vscode-button-border, var(--border));
+  width: 1.7em;
+  line-height: 18px;
   text-align: center;
   border-radius: 3px;
 }
 .act:hover {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground);
-}
-.row.asks .title {
-  color: var(--vscode-charts-yellow, #b89500);
-}
-.row.closed .title {
-  color: var(--muted);
-}
-.row.staged .title {
-  color: var(--vscode-errorForeground);
-  text-decoration: line-through;
 }
 
 ul.notes .act {
@@ -620,4 +644,28 @@ ul.notes .id {
 .warn {
   color: var(--vscode-editorWarning-foreground, #b89500);
   margin: 0 0 8px;
+}
+
+.details-title {
+  font-weight: 600;
+}
+.details-note {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.details-note.waiting {
+  color: var(--vscode-editorWarning-foreground, #b89500);
+}
+.details.asking {
+  border-color: var(--vscode-charts-yellow, #b89500);
+}
+.card > .body {
+  padding: 2px 10px 10px;
+}
+.card {
+  margin-bottom: 10px;
+}
+.counts,
+.settings {
+  margin-bottom: 6px;
 }

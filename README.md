@@ -93,6 +93,10 @@ Getting it:
   `codium --install-extension vscode-llm-manager-<version>.vsix` (or `code …`), or use *Extensions:
   Install from VSIX…* in the editor.
 
+**Your own styles:** the view reads `~/.config/vscode-llm-manager/view.css` (or the file the
+`vscode-llm-manager.customCss` setting names) and lays it over its built-in stylesheet, live, as you
+save it: no reinstall or rebuild. *LLM Manager: Edit the view's custom CSS* opens it.
+
 The extension in turn offers to install the plugin when it's missing, and both say when their
 versions don't match. It needs Linux or macOS. See [the companion design](docs/companion.md) for how
 the two talk.

@@ -4,12 +4,12 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { DECISION_ICON, ICON, awaits_decision, branches, count, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
+import { DECISION_ICON, ICON, awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import type { Where } from './markdown.ts'
-import type { FromView, ToView } from './messages.ts'
+import type { CssToView, FromView, ToView } from './messages.ts'
 
 declare function acquireVsCodeApi(): { postMessage(m: FromView): void }
 const vscode = acquireVsCodeApi()
@@ -175,11 +175,23 @@ function reply(n: Item, where_: string): HTMLElement {
   )
 }
 
+// The title's look, as the plugin pane gives it: open and active work blue, work waiting on someone
+// (or a decision under it) yellow, Claude's delete request red, finished work plain.
+function tone(n: Node | Item, staged: ReadonlySet<string>): string {
+  if (staged.has(n.id)) return 'staged'
+  if (n.status === 'dropped') return 'dropped'
+  if (is_closed(n.status)) return 'closed'
+  if (n.status === 'waiting' || ('children' in n && awaits_decision(n))) return 'waiting'
+  return 'live'
+}
+
 function details(n: Item, where_: string): HTMLElement {
   return h(
     'div',
-    { class: 'details' },
+    { class: `details${n.kind === 'decision' && !is_closed(n.status) ? ' asking' : ''}` },
+    h('div', { class: 'details-title' }, n.title),
     md(n.description, 'prose', where()),
+    n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? ' waiting' : ''}` }, n.note),
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
     comments(n),
@@ -202,10 +214,10 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
   const branch = n.children.length > 0
   const folded = (pane.folded ?? []).includes(n.id)
   const open = (pane.expanded ?? []).includes(n.id)
-  const tone = staged.has(n.id) ? ' staged' : is_closed(n.status) ? ' closed' : awaits_decision(n) ? ' asks' : ''
+  const top = n.parent === null
   return h(
     'div',
-    { class: `row${open ? ' open' : ''}${tone}`, 'data-id': n.id },
+    { class: `row${open ? ' open' : ''}${top ? ' top-row' : ''}`, 'data-id': n.id },
     branch
       ? h(
           'button',
@@ -223,14 +235,14 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
     h(
       'button',
       {
-        class: 'title',
+        class: `title t-${tone(n, staged)}`,
         type: 'button',
         title: open ? 'Hide details' : 'Show details',
         onclick: () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open }),
       },
       n.title,
     ),
-    n.note.trim() !== '' && h('span', { class: 'note' }, n.note),
+    folded && h('span', { class: 'more' }, `+${descendants(n)}`),
     row_actions(n),
   )
 }
@@ -327,12 +339,12 @@ function decisions_card(pane: PaneState): HTMLElement {
       {},
       h(
         'div',
-        { class: `row${open ? ' open' : ''}${is_closed(d.status) ? ' closed' : ' asks'}` },
+        { class: `row${open ? ' open' : ''}` },
         h('button', { class: 'chev', type: 'button', onclick: flip }, open ? '▾' : '▸'),
         status_icon(d),
         link_button(d.id, () => send({ type: 'ref', id: d.id }), `Put ${d.id} in the prompt`, 'id'),
-        h('button', { class: 'title', type: 'button', onclick: flip }, d.title),
-        is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'note' }, d.note),
+        h('button', { class: `title t-${is_closed(d.status) ? tone(d, new Set()) : 'waiting'}`, type: 'button', onclick: flip }, d.title),
+        is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'answer' }, `→ ${d.note}`),
       ),
       open && details(d, 'list'),
     )
@@ -555,7 +567,22 @@ document.addEventListener('click', e => {
   if (target !== undefined) vscode.postMessage({ type: 'open', target })
 })
 
-window.addEventListener('message', (e: MessageEvent<ToView>) => {
+// The person's stylesheet, after the built-in one so its rules win.
+function user_css(text: string): void {
+  let el = document.getElementById('user-css')
+  if (el === null) {
+    el = document.createElement('style')
+    el.id = 'user-css'
+    document.head.append(el)
+  }
+  el.textContent = text
+}
+
+window.addEventListener('message', (e: MessageEvent<ToView | CssToView>) => {
+  if (e.data?.type === 'css') {
+    user_css(e.data.text)
+    return
+  }
   if (e.data?.type !== 'show') return
   if (e.data.current !== last?.current) askingDelete = false
   last = e.data
