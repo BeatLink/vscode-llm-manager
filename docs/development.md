@@ -19,6 +19,23 @@ The tests mount the pane on each surface with sample data, press its buttons and
 sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.session`,
 `mock.clock`, or `on('<event>', ...)`).
 
+## The companion extension
+
+The VS Code extension lives in `extension/` (see [the companion design](companion.md)). It bundles
+the bridge's types from `plugin/core/protocol.ts`.
+
+```sh
+cd extension
+npm ci             # in each worktree of its own; never link node_modules from another checkout
+npm test           # the bridge server's tests, under plain Node
+npm run typecheck
+npm run build      # dist/extension.js
+```
+
+To try it, start VS Code or VSCodium with `--extensionDevelopmentPath=<clone>/extension`. The
+**LLM Manager** output channel logs each session that connects and what it sends; the command
+*LLM Manager: Show connected Claude Code sessions* lists them.
+
 ## Trying a change
 
 Install from a local marketplace that points at your working copy:
