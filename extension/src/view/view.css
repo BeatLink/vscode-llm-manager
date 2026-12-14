@@ -127,7 +127,7 @@ select:focus-visible {
 
 /* ---------------------------------------------------------------- status colours */
 
-.s-active { color: var(--vscode-charts-orange, #d18616); }
+.s-active { color: var(--vscode-charts-blue, #1a85ff); }
 .s-waiting { color: var(--vscode-charts-yellow, #b89500); }
 .s-open { color: var(--vscode-foreground); }
 .s-done { color: var(--vscode-charts-green, #388a34); }

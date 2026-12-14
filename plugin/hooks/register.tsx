@@ -94,7 +94,7 @@ const PANE = 'conversation-pane'
 const TOOL = 'tasks'
 
 const COLOR: Record<ItemStatus, string> = {
-  active: 'claude',
+  active: 'suggestion',
   open: 'text',
   waiting: 'warning',
   done: 'success',
@@ -1360,7 +1360,7 @@ export const register: Register = on => {
         <Box key="card-tasks" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
             <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
-              <Text color="claude">● {count(tree, 'active')} active</Text>
+              <Text color={COLOR.active}>● {count(tree, 'active')} active</Text>
               <Text color="warning">◐ {count(tree, 'waiting')} waiting</Text>
               <Text>○ {count(tree, 'open')} open</Text>
               <Text color="success">✓ {count(tree, 'done')} done</Text>

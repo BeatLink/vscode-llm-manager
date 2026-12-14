@@ -72,7 +72,7 @@ tree, so when an item is moved or deleted the ids after it shift, and Claude is 
 
 | Icon | Meaning |
 |---|---|
-| ● | active, being worked on |
+| ● (blue) | active, being worked on |
 | ○ | open |
 | ◐ | waiting, on you or on CI |
 | ? | an open decision |
