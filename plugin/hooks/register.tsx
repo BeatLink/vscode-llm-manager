@@ -40,6 +40,7 @@ import {
   is_finished,
   load_session,
   PATH_ID,
+  NOTE_ID,
   pane_text,
   renumber,
   pr_status,
@@ -472,10 +473,10 @@ async function follow_renames($: EngineInterface, renames: ReadonlyMap<string, s
   await update($, folded, to)
 }
 
-// Gives a pane from before path ids (a, a1, b6) its t ids, once
+// Gives a pane from before today's ids (a, a1, b6; t3.6.5, n2) its T- and N- ids, once
 async function migrate_ids($: EngineInterface): Promise<void> {
   const state = await read($, tasks)
-  if (state.items.every(i => i.uid !== undefined && PATH_ID.test(i.id))) return
+  if (state.items.every(i => i.uid !== undefined && PATH_ID.test(i.id)) && (state.notes ?? []).every(n => NOTE_ID.test(n.id))) return
   const done = renumber(state)
   await update($, tasks, () => done.state)
   await follow_renames($, done.renames)
