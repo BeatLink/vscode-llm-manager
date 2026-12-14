@@ -139,11 +139,16 @@ sidebar (or closes its pane); the terminal and the Desktop app keep the full plu
 
 ## Rendering in the webview
 
-- Markdown with a real renderer; code highlighted.
-- Mermaid diagrams with mermaid.js in the page (no mermaid-cli, no ImageMagick).
+- Markdown with [marked](https://github.com/markedjs/marked) (GitHub flavour, line breaks kept),
+  sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) before it reaches the page.
+- Mermaid diagrams with mermaid.js in the page (no mermaid-cli, no ImageMagick), `securityLevel:
+  strict`, in the editor's light or dark theme. Mermaid writes a `<style>` into each diagram, so the
+  page's policy allows inline styles; scripts stay locked to the page's nonce.
 - Pictures by path through `webview.asWebviewUri`, limited to the workspace and the person's home;
   `https` pictures as they are.
-- File links open through `vscode.open` at the line.
+- File links open through `vscode.open` at the line: markdown links to paths and bare absolute or
+  `~/` paths, found by the plugin's own `file_refs` and resolved against the session's working
+  directory; web links open in the browser.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
@@ -172,6 +177,7 @@ Either half offers to install the other, once, with a confirm:
 3. A read-only view: the tree, decisions, notes, usage. Done in 0.38.0: texts are shown as written
    (markdown arrives in stage 5) and folds are kept by the page until stage 4 sends them to the plugin.
 4. Every control, as actions.
-5. Markdown, mermaid, pictures and file links in the page.
+5. Markdown, mermaid, pictures and file links in the page. Markdown, mermaid and links done in
+   0.39.0, ahead of stage 4; pictures by path show as links to them until this stage.
 6. The install offers both ways, the version check, the plugin pane stepping aside.
 7. Packaging: the `.vsix` on GitHub releases and Open VSX; README and screenshots.

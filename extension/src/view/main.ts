@@ -1,6 +1,10 @@
 // The webview's page: draws the pane the extension sends. Stage 3 is read only, but for folding,
 // which the page keeps itself until stage 4 sends folds to the plugin.
 
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
+
+import { absolute, file_refs, open_href, opened } from '../../../plugin/core/media.ts'
 import { DECISION_ICON, ICON, branches, count, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, Node, Note } from '../../../plugin/core/types.ts'
@@ -66,9 +70,79 @@ function h(tag: string, attrs: Record<string, string | ((e: Event) => void) | bo
   return el
 }
 
-function text_block(text: string, cls = 'prose'): HTMLElement | undefined {
-  return text.trim() === '' ? undefined : h('div', { class: cls }, text)
+// ---------------------------------------------------------------- markdown
+
+type Mermaid = {
+  initialize(config: Record<string, unknown>): void
+  render(id: string, text: string): Promise<{ svg: string }>
 }
+const diagrams = (globalThis as { mermaid?: Mermaid }).mermaid
+const drawn = new Map<string, string>()
+let diagramTheme = ''
+let diagramCount = 0
+
+function dark(): boolean {
+  return document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
+}
+
+// Pane text as markdown: file paths it names become links that open them, the HTML is sanitized,
+// and ```mermaid fences become diagrams.
+function text_block(text: string, cls = 'prose'): HTMLElement | undefined {
+  if (text.trim() === '') return undefined
+  const linked = last === undefined ? text : file_refs(text, last.cwd, last.home, f => `[${f.label.replace(/[[\]]/g, '\\$&')}](${open_href(f)})`).text
+  const el = h('div', { class: `${cls} md` })
+  el.innerHTML = DOMPurify.sanitize(marked.parse(linked, { gfm: true, breaks: true, async: false }) as string)
+  // a picture by path is shown as a link to it until pictures are drawn in the page (stage 5)
+  for (const img of [...el.querySelectorAll('img')]) {
+    const src = img.getAttribute('src') ?? ''
+    if (/^(https:|data:image\/)/i.test(src) || last === undefined) continue
+    const a = h('a', { href: open_href({ label: '', path: absolute(decodeURI(src.replace(/^file:\/\//, '')), last.cwd, last.home) }) }, `🖼 ${img.getAttribute('alt') || src}`)
+    img.replaceWith(a)
+  }
+  for (const code of [...el.querySelectorAll('pre > code.language-mermaid')]) {
+    const box = h('div', { class: 'diagram' })
+    box.dataset.src = code.textContent ?? ''
+    code.parentElement?.replaceWith(box)
+  }
+  return el
+}
+
+// Draws the diagrams on the page; each source is drawn once per theme and kept.
+async function draw_diagrams(): Promise<void> {
+  if (diagrams === undefined) return
+  const theme = dark() ? 'dark' : 'default'
+  if (theme !== diagramTheme) {
+    diagrams.initialize({ startOnLoad: false, securityLevel: 'strict', theme, fontFamily: 'var(--vscode-font-family)' })
+    diagramTheme = theme
+    drawn.clear()
+  }
+  for (const box of [...document.querySelectorAll<HTMLElement>('.diagram:not(.done)')]) {
+    const src = box.dataset.src ?? ''
+    let svg = drawn.get(src)
+    if (svg === undefined) {
+      try {
+        svg = (await diagrams.render(`d${++diagramCount}`, src)).svg
+      } catch (e) {
+        svg = ''
+        box.replaceChildren(h('pre', { class: 'diagram-error' }, `Diagram could not be drawn: ${(e as Error).message}\n\n${src}`))
+      }
+      drawn.set(src, svg)
+    }
+    if (svg !== '') box.innerHTML = svg
+    box.classList.add('done')
+  }
+}
+
+// Links open through the extension: in the editor for a file, the browser for a web address.
+document.addEventListener('click', e => {
+  const a = (e.target as Element | null)?.closest?.('a[href]')
+  if (a === null || a === undefined) return
+  e.preventDefault()
+  const href = a.getAttribute('href') ?? ''
+  const file = opened(href)
+  if (file !== undefined) vscode.postMessage({ type: 'open', target: file })
+  else if (/^https?:\/\//i.test(href)) vscode.postMessage({ type: 'open', target: href })
+})
 
 function button(label: string, onclick: () => void, title?: string): HTMLElement {
   return h('button', { class: 'ghost', type: 'button', onclick, title }, label)
@@ -354,6 +428,7 @@ function draw(): void {
 
   const f = folds_of(m.current, m.pane)
   root.replaceChildren(header(m), tasks_card(f, m.pane), decisions_card(f, m.pane), notes_card(f, m.pane), usage_card(f, m.pane, m.now))
+  void draw_diagrams()
 }
 
 window.addEventListener('message', (e: MessageEvent<ToView>) => {

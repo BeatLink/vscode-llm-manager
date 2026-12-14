@@ -2,6 +2,7 @@
 // Stage 3 is read only; the page's folds are its own until stage 4 sends them to the plugin.
 
 import { randomBytes } from 'node:crypto'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 
@@ -54,6 +55,7 @@ export class PaneView implements vscode.WebviewViewProvider {
 
   private receive(m: FromView): void {
     if (m.type === 'ready') this.refresh()
+    if (m.type === 'open') void open_target(m.target)
     if (m.type === 'pick') {
       this.picked = { session: m.session, tabKey: tab_key(vscode.window.tabGroups.activeTabGroup.activeTab) }
       this.refresh()
@@ -105,6 +107,8 @@ export class PaneView implements vscode.WebviewViewProvider {
       via: this.choice.via,
       pane: current?.pane,
       now: Date.now(),
+      cwd: current?.cwd ?? '',
+      home: os.homedir(),
     }
     void this.view?.webview.postMessage(message)
   }
@@ -112,10 +116,12 @@ export class PaneView implements vscode.WebviewViewProvider {
   private html(webview: vscode.Webview, dist: vscode.Uri): string {
     const nonce = randomBytes(16).toString('hex')
     const script = webview.asWebviewUri(vscode.Uri.joinPath(dist, 'view.js'))
+    const diagrams = webview.asWebviewUri(vscode.Uri.joinPath(dist, 'mermaid.min.js'))
     const style = webview.asWebviewUri(vscode.Uri.joinPath(dist, 'view.css'))
     const csp = [
       "default-src 'none'",
-      `style-src ${webview.cspSource}`,
+      // mermaid writes a <style> into each diagram it draws; scripts stay locked to the nonce
+      `style-src ${webview.cspSource} 'unsafe-inline'`,
       `script-src 'nonce-${nonce}'`,
       `img-src ${webview.cspSource} https: data:`,
       `font-src ${webview.cspSource}`,
@@ -130,9 +136,34 @@ export class PaneView implements vscode.WebviewViewProvider {
 </head>
 <body>
 <main id="root"><p class="muted">Waiting for a Claude Code session…</p></main>
+<script nonce="${nonce}" src="${diagrams}"></script>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`
+  }
+}
+
+// A link pressed in the view: a web address opens in the browser, a file (path, or path:line) in
+// the editor at its line.
+async function open_target(target: string): Promise<void> {
+  if (/^https?:\/\//i.test(target)) {
+    await vscode.env.openExternal(vscode.Uri.parse(target))
+    return
+  }
+  const m = /^(.*?)(?::(\d+))?$/.exec(target)
+  const file = m?.[1] ?? target
+  const line = m?.[2] === undefined ? undefined : Math.max(0, Number(m[2]) - 1)
+  try {
+    const uri = vscode.Uri.file(file)
+    const stat = await vscode.workspace.fs.stat(uri)
+    if (stat.type === vscode.FileType.Directory) {
+      await vscode.commands.executeCommand('revealInExplorer', uri)
+      return
+    }
+    const range = line === undefined ? undefined : new vscode.Range(line, 0, line, 0)
+    await vscode.commands.executeCommand('vscode.open', uri, range === undefined ? {} : { selection: range })
+  } catch {
+    void vscode.window.showWarningMessage(`Not found: ${file}`)
   }
 }
 
