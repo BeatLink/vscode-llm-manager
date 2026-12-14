@@ -174,6 +174,24 @@ before/after screenshots), its note, its comments, and a box to comment on it.
 When Claude asks to delete tasks, they turn red and a card asks you to confirm; nothing is removed
 until you press Delete there.
 
+### Work that waits
+
+The plugin follows what Claude starts and reports when it ends, without Claude polling it:
+
+- **git and GitHub.** A `git worktree add` adds a Worktree task and `git worktree remove` closes it;
+  each `git commit` is recorded (as done) under it. `gh pr create` adds a PR task that the plugin
+  checks every minute: CI running, passed or failing, the review, then done when merged or dropped
+  when closed. A `git push` or `gh release create` in a repository with GitHub Actions adds a
+  *CI for push* or *CI for release* task that follows every run on that commit or tag.
+- **Background commands.** A command Claude leaves running in the background gets a task that
+  closes when it ends: done on exit 0, open with the exit code when it fails, dropped when stopped.
+- **Anything else** Claude names: the tasks tool takes `watch` on a task, a pull request, an Actions
+  run or every run on a commit or tag (`pr:owner/repo#12`, `run:owner/repo/<id>`,
+  `ci:owner/repo@<sha or tag>`, or the GitHub URL), and the plugin checks it the same way.
+
+Each change arrives in the conversation as a message, so Claude picks up where the work left off.
+Antigravity follows git, pull requests and CI the same way; it has no background commands to watch.
+
 ### Decisions
 
 Every decision Claude puts to you is listed in the **Decisions** section, open ones first. An open

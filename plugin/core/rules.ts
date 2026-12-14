@@ -134,6 +134,7 @@ export const TOOL_DESCRIPTION = [
   'outcome arrives as a message. Each call takes a list of ops and answers the ids, the outline and',
   'the notes; a call with no ops reads the pane, the conversation state to read at its start and at the',
   'end of each task.',
+  'A task that waits on something outside can watch it: watch takes a pull request, an Actions run, or every run on a commit or tag, and the plugin checks it every minute and sets the status and note itself (done when it passes or merges, open with the failure, dropped when closed). git push, gh pr create and gh release create in Bash, and a command run in the background, add such a task on their own.',
 ].join(' ')
 
 export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string } = {}) {
@@ -172,6 +173,11 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           },
           status: { type: 'string', enum: [...STATUSES] },
           note: { type: 'string', description: 'commit hash, PR, blocker or the answer, shown beside the title' },
+          watch: {
+            type: 'string',
+            description:
+              "add or update: something outside the plugin checks on its own and reports in the item's status and note, so you need not poll it: pr:owner/repo#12, run:owner/repo/<run id>, ci:owner/repo@<sha or tag> (every Actions run on it), or a pull request or run URL; '' stops watching",
+          },
           comment: {
             type: 'string',
             description: "update: a comment kept in the item's thread: your reply, or with by person the person's own words",

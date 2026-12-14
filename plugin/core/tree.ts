@@ -1,4 +1,5 @@
 import type { CommentAuthor, Item, ItemStatus, Node, Note, Op, Tasks } from './types.ts'
+import { parse_watch } from './watch.ts'
 
 export const ICON: Record<ItemStatus, string> = {
   active: '●',
@@ -268,6 +269,8 @@ export function apply(
         continue
       }
 
+      const watched = op.watch === undefined ? undefined : parse_watch(op.watch)
+      if (op.watch !== undefined && watched === undefined) lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, or a pull request or run URL)`)
       const uid = (counters.uid ?? 0) + 1
       counters = { ...counters, uid }
       const temp = `new:${uid}`
@@ -278,11 +281,11 @@ export function apply(
         kind,
         title: op.title,
         description: op.description ?? '',
-        status: op.status ?? (kind === 'decision' ? 'waiting' : 'open'),
-        note: op.note ?? '',
+        status: op.status ?? (kind === 'decision' || watched !== undefined ? 'waiting' : 'open'),
+        note: op.note ?? (watched === undefined ? '' : 'watching'),
         options: op.options ?? [],
         ...(op.explanation === undefined || op.explanation === '' ? {} : { explanation: op.explanation }),
-        ...(op.ref === undefined ? {} : { ref: op.ref }),
+        ...(watched !== undefined ? { ref: watched } : op.ref === undefined ? {} : { ref: op.ref }),
         uid,
       }
       items = place([...items, item], item, op.position)
@@ -307,12 +310,18 @@ export function apply(
         continue
       }
 
+      const watched = op.watch === undefined || op.watch === '' ? undefined : parse_watch(op.watch)
+      if (op.watch !== undefined && op.watch !== '' && watched === undefined) {
+        lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, or a pull request or run URL)`)
+      }
+      const { ref: _old, ...rest } = target
       const changed: Item = {
-        ...target,
+        ...(op.watch === '' ? rest : target),
+        ...(watched === undefined ? {} : { ref: watched }),
         title: op.title ?? target.title,
         description: op.description ?? target.description,
-        status: op.status ?? target.status,
-        note: op.note ?? target.note,
+        status: op.status ?? (watched !== undefined && !is_closed(target.status) ? 'waiting' : target.status),
+        note: op.note ?? (watched !== undefined ? 'watching' : target.note),
         options: op.options ?? target.options,
         ...(op.explanation === undefined ? {} : { explanation: op.explanation }),
         ...(op.comment === undefined

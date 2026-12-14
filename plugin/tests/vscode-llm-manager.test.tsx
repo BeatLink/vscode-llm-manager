@@ -5,6 +5,7 @@ import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
 import { pane_act, with_tasks } from '../core/act.ts'
 import { steps_of, track } from '../core/git.ts'
+import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -1515,4 +1516,61 @@ test('a commit goes in as done, titled by its first line; one with no message or
   expect(pane_text(run('git commit -m "fix: one\n\nbody"', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit fix: one \(abc1234\)/)
   expect(pane_text(run('git commit -F msg.txt', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit abc1234 \(abc1234\)/)
   expect(run('git commit -F msg.txt').items).toHaveLength(1)
+})
+
+test('watches: refs and URLs parse; runs, CI on a commit and background notifications settle', () => {
+  expect(parse_watch('https://github.com/o/r/pull/12')).toBe('pr:o/r#12')
+  expect(parse_watch('https://github.com/o/r/actions/runs/99')).toBe('run:o/r/99')
+  expect(parse_watch('ci:o/r@v1.2.0')).toBe('ci:o/r@v1.2.0')
+  expect(parse_watch('soon')).toBeUndefined()
+
+  const pr = () => ({ status: 'done' as const, note: 'merged' })
+  expect(watch_answer('run:o/r/1', { status: 'in_progress', workflowName: 'Build' }, 0, pr)).toEqual({ status: 'waiting', note: 'Build running' })
+  expect(watch_answer('run:o/r/1', { status: 'completed', conclusion: 'failure', workflowName: 'Build' }, 0, pr)).toEqual({ status: 'open', note: 'Build failed (failure)' })
+  const runs = [
+    { status: 'completed', conclusion: 'success', headSha: 'abc1234def', workflowName: 'Test' },
+    { status: 'completed', conclusion: 'success', headBranch: 'v1.2.0', workflowName: 'Publish' },
+  ]
+  expect(watch_answer('ci:o/r@abc1234def', runs, 0, pr)).toEqual({ status: 'done', note: 'CI passed (Test)' })
+  expect(watch_answer('ci:o/r@v1.2.0', runs, 0, pr)).toEqual({ status: 'done', note: 'CI passed (Publish)' })
+  expect(watch_answer('ci:o/r@ffff', runs, 60_000, pr)?.status).toBe('waiting')
+  expect(watch_answer('ci:o/r@ffff', runs, CI_GRACE_MS + 1, pr)).toEqual({ status: 'done', note: 'no CI runs' })
+
+  const note = (status: string, tail: string) =>
+    `<task-notification>\n<task-id>b1</task-id>\n<status>${status}</status>\n<summary>Background command "npm test" ${tail}</summary>\n</task-notification>`
+  expect(notification_result(note('completed', 'completed (exit code 0)'))).toEqual({ id: 'b1', result: { status: 'done', note: 'exit 0' } })
+  expect(notification_result(note('completed', 'completed (exit code 2)'))?.result).toEqual({ status: 'open', note: 'failed (exit 2)' })
+  expect(notification_result(note('killed', 'was stopped'))?.result.status).toBe('dropped')
+  expect(notification_result('hello')).toBeUndefined()
+})
+
+test('the agent sets a watch with the tasks tool; a push or a release with CI adds one on its own', () => {
+  const empty = { items: [], roots: 0, counters: {} }
+  const added = apply(empty, [{ op: 'add', title: 'Merge #12', watch: 'https://github.com/o/r/pull/12' }], 'claude')
+  expect(added.state.items[0]).toMatchObject({ ref: 'pr:o/r#12', status: 'waiting', note: 'watching' })
+  expect(apply(empty, [{ op: 'add', title: 'X', watch: 'later' }], 'claude').lines.join('\n')).toMatch(/not watched: later/)
+  const stopped = apply(added.state, [{ op: 'update', id: 'T.1', watch: '' }], 'claude').state.items[0]
+  expect(stopped?.ref).toBeUndefined()
+
+  const start = apply(empty, [{ op: 'add', title: 'Work', status: 'active' }], 'claude').state
+  const pushed = track(start, steps_of('git -c a=b push', '/r', '/h'), '', [{ repo: 'o/r', sha: 'abc1234def', workflows: true }], false)
+  expect(pane_text(pushed).join('\n')).toMatch(/\[waiting\] CI for push abc1234 \(waiting for CI to start\)/)
+  expect(pushed.items.find(i => i.title.startsWith('CI'))?.ref).toBe('ci:o/r@abc1234def')
+  // no workflows in the repository: nothing to watch
+  expect(track(start, steps_of('git push', '/r', '/h'), '', [{ repo: 'o/r', sha: 'abc', workflows: false }], false).items).toHaveLength(1)
+  const released = track(start, steps_of('gh release create v1.2.0 x.vsix --title v1.2.0', '/r', '/h'), '', [{ repo: 'o/r', workflows: true }], false)
+  expect(released.items.find(i => i.title === 'CI for release v1.2.0')?.ref).toBe('ci:o/r@v1.2.0')
+})
+
+test('a command left in the background gets a task that its notification closes', async ($, on) => {
+  quiet(on)
+  on('session.cwd', () => ({ value: '/r' }))
+  on('tool.call', () => ({ result: { stdout: '', stderr: '', backgroundTaskId: 'b7' }, text: 'running' }) as never)
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'Work', status: 'active' }])
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+  expect(await run($, [])).toMatch(/T\.1\.1 \[active\] Run the tests \(running in the background\)/)
+
+  await $.prompt.submit({ text: '<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command "npm test" completed (exit code 0)</summary>\n</task-notification>' } as never)
+  expect(await run($, [])).toMatch(/T\.1\.1 \[done\] Run the tests \(exit 0\)/)
 })

@@ -87,6 +87,22 @@ export function worktree_path(step: Step, home: string, verb: 'add' | 'remove'):
   return plain[0] === undefined ? '' : resolve_path(step.cwd, home, plain[0])
 }
 
+// A git push (git -c ... push too), not a stash push
+export function is_push(step: Step): boolean {
+  return step.git >= 0 && step.w.includes('push') && !step.w.includes('stash')
+}
+
+// A gh release create, and the repository its --repo/-R names, if any
+export function release_repo(step: Step): string | undefined {
+  const w = step.w
+  const at = w.findIndex(x => x === '--repo' || x === '-R')
+  return at >= 0 ? w[at + 1] : undefined
+}
+
+export function is_release(step: Step): boolean {
+  return step.gh >= 0 && step.w[step.gh + 1] === 'release' && step.w[step.gh + 2] === 'create'
+}
+
 // The message of -m, or of a flag cluster ending in m such as -qm or -am
 export function commit_message(step: Step): string {
   const m = step.w.findIndex(word => /^-[a-zA-Z]*m$/.test(word))
@@ -95,7 +111,8 @@ export function commit_message(step: Step): string {
 
 // What each step left behind, looked up after the call: whether a worktree's
 // .git exists, and a commit's hash from git log where it ran
-export type Fact = { exists?: boolean; hash?: string }
+// For a push or a release: the GitHub repository, the commit pushed, and whether it has workflows
+export type Fact = { exists?: boolean; hash?: string; repo?: string; sha?: string; workflows?: boolean }
 
 // Applies each command of a chain in turn, so a later one (a worktree removed
 // after its commit) sees what the earlier ones added. After a failed call a
@@ -168,6 +185,19 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
         status: 'done',
         note: hash,
       })
+    } else if (git >= 0 && is_push(step) && !hasFailed && fact.repo !== undefined && fact.sha !== undefined && fact.workflows === true) {
+      // a push starts the repository's CI on that commit: watch it
+      const ref = `ci:${fact.repo}@${fact.sha}`
+      if (by_ref(items, ref) === undefined) {
+        ops.push({ op: 'add', ...under(worktree_in(items, command)?.id ?? focus), title: `CI for push ${fact.sha.slice(0, 7)}`, status: 'waiting', note: 'waiting for CI to start', ref })
+      }
+    } else if (gh >= 0 && w[gh + 1] === 'release' && w[gh + 2] === 'create' && !hasFailed && fact.repo !== undefined && fact.workflows === true) {
+      // a release starts the workflows that run on it (a publish, say): watch the runs on its tag
+      const tag = w.slice(gh + 3).find(x => !x.startsWith('-'))
+      const ref = tag === undefined ? undefined : `ci:${fact.repo}@${tag}`
+      if (ref !== undefined && by_ref(items, ref) === undefined) {
+        ops.push({ op: 'add', ...under(worktree_in(items, command)?.id ?? focus), title: `CI for release ${tag}`, status: 'waiting', note: 'waiting for CI to start', ref })
+      }
     } else if (gh >= 0 && w[gh + 1] === 'pr' && w[gh + 2] === 'create') {
       const url = output.match(/https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/)
       const t = w.indexOf('--title')

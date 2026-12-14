@@ -7,6 +7,9 @@ import {
   ANTIGRAVITY_HOST,
   LEAN_MODE_INSTRUCTION,
   commit_message,
+  is_push,
+  is_release,
+  release_repo,
   emptySaved,
   load_session,
   migrate_saved,
@@ -44,6 +47,17 @@ function factsOf(steps: Step[], home: string): Fact[] {
       if (step.git >= 0 && step.w.includes('worktree') && (step.w.includes('add') || step.w.includes('remove'))) {
         const path = worktree_path(step, home, step.w.includes('add') ? 'add' : 'remove')
         return path === '' ? {} : { exists: existsSync(`${path}/.git`) }
+      }
+
+      // a push or a release: which repository, which commit, and whether CI runs there at all
+      if (is_push(step) || is_release(step)) {
+        const sh = (cmd: string, args: string[], cwd?: string) =>
+          execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], ...(cwd === undefined ? {} : { cwd }), timeout: 15_000 }).trim()
+        const repo = (is_release(step) ? release_repo(step) : undefined) ?? sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], step.cwd)
+        if (repo === '') return {}
+        const workflows = Number(sh('gh', ['workflow', 'list', '--repo', repo, '--json', 'id', '-q', 'length'])) > 0
+        const sha = is_push(step) ? sh('git', ['-C', step.cwd, 'rev-parse', 'HEAD']) : ''
+        return { repo, workflows, ...(sha === '' ? {} : { sha }) }
       }
 
       const message = commit_message(step)
