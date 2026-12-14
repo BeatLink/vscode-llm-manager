@@ -50,6 +50,10 @@ export function bridge_linked(): boolean {
   return link !== undefined
 }
 
+export function bridge_extension_version(): string {
+  return link?.extensionVersion ?? ''
+}
+
 // This claude process and its parents, nearest first: the VS Code window's extension host is one of
 // them when Claude Code's extension started the session.
 async function ancestors_of($: EngineInterface): Promise<number[]> {

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
-import { PROTOCOL, is_window_info, pick_window, run_folder } from '../core/protocol.ts'
+import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
 
 const PANE = {
@@ -1288,4 +1288,13 @@ test('bridge: a window file is checked before it is trusted', () => {
   expect(is_window_info(w(1, '/r'))).toBe(true)
   expect(is_window_info({ v: 1, pid: '1', folders: [], extensionVersion: '' })).toBe(false)
   expect(is_window_info({ v: 1, pid: 1, folders: [3], extensionVersion: '' })).toBe(false)
+})
+
+test('bridge: the two halves belong together on the same major and minor version', () => {
+  expect(same_release('0.41.0', '0.41.3')).toBe(true)
+  expect(same_release('0.41.0', '0.42.0')).toBe(false)
+  expect(same_release('', '0.42.0')).toBe(true)
+  expect(compare_versions('0.9.0', '0.10.0')).toBeLessThan(0)
+  expect(compare_versions('1.0.0', '0.10.0')).toBeGreaterThan(0)
+  expect(vsix_url('0.42.0')).toBe('https://github.com/BeatLink/vscode-llm-manager/releases/download/v0.42.0/vscode-llm-manager-0.42.0.vsix')
 })

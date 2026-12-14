@@ -9,6 +9,7 @@ import * as vscode from 'vscode'
 import { run_folder } from '../../plugin/core/protocol.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { BridgeServer } from './server.ts'
+import { check_plugin } from './install.ts'
 import { TabList } from './tabs.ts'
 import { PaneView, VIEW_ID, watch_tabs } from './view.ts'
 
@@ -41,8 +42,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // the window's workspace state, where Claude Code keeps its tab list: beside this extension's own
   // workspace storage folder
   const stateFile = ctx.storageUri === undefined ? undefined : path.join(path.dirname(ctx.storageUri.fsPath), 'state.vscdb')
-  const view = new PaneView(ctx.extensionUri, bridge, new TabList(stateFile, line => out.info(line)))
+  const view = new PaneView(ctx.extensionUri, bridge, new TabList(stateFile, line => out.info(line)), version)
   bridge.onChange = () => view.refresh()
+
+  // the plugin's half of the pair: offered once when missing, its version checked against ours
+  setTimeout(() => void check_plugin(ctx, version, line => out.info(line)).catch(e => out.error(`Plugin check failed: ${(e as Error).message}`)), 3_000)
 
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, view, { webviewOptions: { retainContextWhenHidden: true } }),

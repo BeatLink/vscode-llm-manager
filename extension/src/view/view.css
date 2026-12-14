@@ -616,3 +616,8 @@ ul.notes .id {
 .md .picture.missing {
   color: var(--muted);
 }
+
+.warn {
+  color: var(--vscode-editorWarning-foreground, #b89500);
+  margin: 0 0 8px;
+}
