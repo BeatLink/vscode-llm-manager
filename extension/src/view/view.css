@@ -7,6 +7,13 @@
   --line: var(--vscode-tree-indentGuidesStroke, var(--vscode-editorIndentGuide-background1, #8884));
   --muted: var(--vscode-descriptionForeground);
   --border: var(--vscode-widget-border, var(--vscode-panel-border, #8884));
+  /* waiting is yellow, not the theme's amber: a fill-and-edge yellow, and a darker one for icons and text */
+  --yellow: #eab308;
+  --yellow-ink: #a16207;
+}
+body.vscode-dark,
+body.vscode-high-contrast {
+  --yellow-ink: #facc15;
 }
 
 html,
@@ -128,7 +135,7 @@ select:focus-visible {
 /* ---------------------------------------------------------------- status colours */
 
 .s-active { color: var(--vscode-charts-blue, #1a85ff); }
-.s-waiting { color: var(--vscode-charts-yellow, #b89500); }
+.s-waiting { color: var(--yellow-ink); }
 .s-open { color: var(--vscode-foreground); }
 .s-done { color: var(--vscode-charts-green, #388a34); }
 .s-dropped { color: var(--muted); }
@@ -627,7 +634,7 @@ ul.notes .id {
 }
 
 .warn {
-  color: var(--vscode-editorWarning-foreground, #b89500);
+  color: var(--yellow-ink);
   margin: 0 0 8px;
 }
 
@@ -639,10 +646,10 @@ ul.notes .id {
   font-size: 0.92em;
 }
 .details-note.waiting {
-  color: var(--vscode-editorWarning-foreground, #b89500);
+  color: var(--yellow-ink);
 }
 .details.asking {
-  border-color: var(--vscode-charts-yellow, #b89500);
+  border-color: var(--yellow);
 }
 .card > .body {
   padding: 2px 10px 10px;
@@ -747,7 +754,7 @@ ul.notes .chip-group > .act {
   --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 20%, var(--chip-ground));
   --chip-hue: var(--chip-neutral);
   --chip-fill: color-mix(in srgb, var(--chip-hue) 14%, var(--chip-ground));
-  --chip-edge: var(--chip-hue);
+  --chip-edge: color-mix(in srgb, var(--chip-hue) 45%, var(--chip-ground));
   --chip-icon: var(--chip-hue);
   color: var(--vscode-foreground);
   background: var(--chip-fill);
@@ -777,10 +784,15 @@ ul.notes .chip-group > .act {
 }
 /* waiting on someone, or holding a decision */
 .chip-group.t-waiting {
-  --chip-hue: var(--vscode-charts-yellow, #e5c100);
-  --chip-icon: var(--vscode-editorWarning-foreground, var(--chip-hue));
+  --chip-hue: var(--yellow);
+  --chip-icon: var(--yellow-ink);
 }
-/* finished: the editor's own surface, a neutral edge, the check in the theme's green */
+/* finished: the editor's own surface, a faint neutral edge, the check in the theme's green */
+.chip-group.t-closed,
+.chip-group.t-dropped,
+.chip-group.t-note {
+  --chip-edge: color-mix(in srgb, var(--vscode-foreground) 14%, var(--chip-ground));
+}
 .chip-group.t-closed {
   --chip-fill: var(--chip-ground);
   --chip-icon: var(--vscode-charts-green, #047857);

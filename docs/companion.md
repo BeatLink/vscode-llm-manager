@@ -162,8 +162,9 @@ so a tab's label matches a listed title whole or by that cut form.
   yellow, finished and dropped work sits on the editor's own background with a neutral edge. A
   folded branch shows `+N`; an item's note sits in its expanded details, under its title.
 - Colours come from the editor's theme wherever it has one: text is the theme's foreground, a chip's
-  edge is the theme's status hue (`charts.blue`, `charts.yellow`, `charts.green`, `charts.red`,
-  `charts.purple`) and its fill that hue mixed lightly into `editor.background`. No colour is fixed
+  edge is the status hue (the theme's `charts.blue`, `charts.green`, `charts.red`,
+  `charts.purple`; waiting is a true yellow, not the theme's amber), mixed half into the background so
+  the edge stays soft, and its fill that hue mixed lightly into `editor.background`. No colour is fixed
   in the stylesheet except as a fallback, so light, dark and high-contrast themes all follow.
 - A stylesheet of the person's own (`$XDG_CONFIG_HOME/vscode-llm-manager/view.css`, or the
   `vscode-llm-manager.customCss` setting) is laid over the built-in one and reloaded live when saved,
