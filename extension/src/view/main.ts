@@ -209,9 +209,13 @@ function row_actions(n: Node): HTMLElement[] {
   ]
 }
 
-// An item's title and its actions as one chip, coloured by where the item stands.
-function chip(toneName: string, title: HTMLElement, acts: HTMLElement[] = []): HTMLElement {
-  return h('span', { class: `chip-group t-${toneName}` }, title, ...acts)
+// An item as one linked chip, coloured by where it stands: its status, its id, its title, ▶ ✓ ✕.
+function chip(toneName: string, lead: HTMLElement[], title: HTMLElement | undefined, acts: HTMLElement[] = []): HTMLElement {
+  return h('span', { class: `chip-group t-${toneName}` }, ...lead, title, ...acts)
+}
+
+function id_segment(id: string): HTMLElement {
+  return link_button(id, () => send({ type: 'ref', id }), `Put ${id} in the prompt`, 'id')
 }
 
 function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement {
@@ -234,10 +238,9 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
           folded ? '▸' : '▾',
         )
       : h('span', { class: 'leaf' }),
-    status_icon(n),
-    link_button(n.id, () => send({ type: 'ref', id: n.id }), `Put ${n.id} in the prompt`, 'id'),
     chip(
       tone(n, staged),
+      [status_icon(n), id_segment(n.id)],
       h(
         'button',
         {
@@ -348,9 +351,7 @@ function decisions_card(pane: PaneState): HTMLElement {
         'div',
         { class: `row${open ? ' open' : ''}` },
         h('button', { class: 'chev', type: 'button', onclick: flip }, open ? '▾' : '▸'),
-        status_icon(d),
-        link_button(d.id, () => send({ type: 'ref', id: d.id }), `Put ${d.id} in the prompt`, 'id'),
-        chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
+        chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
         is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'answer' }, `→ ${d.note}`),
       ),
       open && details(d, 'list'),
@@ -395,9 +396,13 @@ function notes_card(pane: PaneState): HTMLElement {
             h(
               'li',
               { class: `note-${n.kind}` },
-              link_button(n.id, () => send({ type: 'ref', id: n.id }), `Put ${n.id} in the prompt`, 'id'),
-              h('div', { class: 'note-body' }, n.kind === 'decision' && h('span', { class: 'badge' }, 'decision'), md(n.text, 'prose', where())),
-              link_button('✕', () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act'),
+              chip(
+                n.kind === 'decision' ? 'note-decision' : 'note',
+                [id_segment(n.id), h('span', { class: 'kind' }, n.kind === 'decision' ? 'decision' : 'note')],
+                undefined,
+                [link_button('✕', () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}`, 'act')],
+              ),
+              h('div', { class: 'note-body' }, md(n.text, 'prose', where())),
             ),
           ),
         ),

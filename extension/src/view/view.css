@@ -684,3 +684,55 @@ ul.notes .act:hover {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground);
 }
+
+/* status and id are the chip's first segments */
+.chip-group > .icon,
+.chip-group > .id,
+.chip-group > .kind {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  color: inherit;
+  border-right: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.chip-group > .icon {
+  width: auto;
+  min-width: 1.6em;
+  justify-content: center;
+}
+.chip-group > .id {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.88em;
+  opacity: 0.9;
+}
+.chip-group > .id:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  text-decoration: none;
+}
+.chip-group > .kind {
+  font-size: 0.85em;
+}
+/* finished items keep their status colour on the icon */
+.chip-group.t-closed > .icon.s-done {
+  color: var(--vscode-charts-green, #388a34);
+}
+/* notes: an outlined chip, decisions noted in the editor's link colour */
+.chip-group.t-note {
+  color: var(--muted);
+  border-color: var(--border);
+}
+.chip-group.t-note-decision {
+  color: var(--vscode-textLink-foreground);
+  border-color: var(--vscode-textLink-foreground);
+}
+ul.notes li {
+  display: block;
+}
+ul.notes .chip-group {
+  margin-bottom: 4px;
+}
+ul.notes .chip-group > .act {
+  width: 1.9em;
+  border-radius: 0;
+}
