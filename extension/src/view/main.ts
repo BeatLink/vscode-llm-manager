@@ -199,15 +199,19 @@ function details(n: Item, where_: string): HTMLElement {
   )
 }
 
-function row_actions(n: Node): HTMLElement | undefined {
-  if (is_closed(n.status)) return undefined
-  return h(
-    'span',
-    { class: 'acts' },
+// ▶ ✓ ✕ for an open item: segments of its title's chip, a split button.
+function row_actions(n: Node): HTMLElement[] {
+  if (is_closed(n.status)) return []
+  return [
     link_button('▶', () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
     link_button('✓', () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
     link_button('✕', () => send({ type: 'drop', id: n.id }), `Drop ${n.id}`, 'act'),
-  )
+  ]
+}
+
+// An item's title and its actions as one chip, coloured by where the item stands.
+function chip(toneName: string, title: HTMLElement, acts: HTMLElement[] = []): HTMLElement {
+  return h('span', { class: `chip-group t-${toneName}` }, title, ...acts)
 }
 
 function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement {
@@ -232,18 +236,21 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
       : h('span', { class: 'leaf' }),
     status_icon(n),
     link_button(n.id, () => send({ type: 'ref', id: n.id }), `Put ${n.id} in the prompt`, 'id'),
-    h(
-      'button',
-      {
-        class: `title t-${tone(n, staged)}`,
-        type: 'button',
-        title: open ? 'Hide details' : 'Show details',
-        onclick: () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open }),
-      },
-      n.title,
+    chip(
+      tone(n, staged),
+      h(
+        'button',
+        {
+          class: 'title',
+          type: 'button',
+          title: open ? 'Hide details' : 'Show details',
+          onclick: () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open }),
+        },
+        n.title,
+      ),
+      row_actions(n),
     ),
     folded && h('span', { class: 'more' }, `+${descendants(n)}`),
-    row_actions(n),
   )
 }
 
@@ -343,7 +350,7 @@ function decisions_card(pane: PaneState): HTMLElement {
         h('button', { class: 'chev', type: 'button', onclick: flip }, open ? '▾' : '▸'),
         status_icon(d),
         link_button(d.id, () => send({ type: 'ref', id: d.id }), `Put ${d.id} in the prompt`, 'id'),
-        h('button', { class: `title t-${is_closed(d.status) ? tone(d, new Set()) : 'waiting'}`, type: 'button', onclick: flip }, d.title),
+        chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
         is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'answer' }, `→ ${d.note}`),
       ),
       open && details(d, 'list'),

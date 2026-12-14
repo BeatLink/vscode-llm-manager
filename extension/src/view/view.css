@@ -162,47 +162,71 @@ select:focus-visible {
   font-size: 0.9em;
 }
 .row .title {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
   line-height: 18px;
-  padding: 1px 7px;
-  border-radius: 3px;
-  border: 1px solid transparent;
-}
-/* open and active work: the editor's primary button */
-.row .title.t-live {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-}
-.row .title.t-live:hover {
-  background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
-}
-/* waiting on someone, or holding a decision */
-.row .title.t-waiting {
-  color: #1f1f1f;
-  background: #e8b931;
-}
-.row .title.t-staged {
-  color: var(--vscode-errorForeground);
-  border-color: var(--vscode-errorForeground);
-  text-decoration: line-through;
-}
-/* finished work: an outlined chip, muted */
-.row .title.t-closed,
-.row .title.t-dropped {
-  color: var(--muted);
-  border-color: var(--border);
-}
-.row .title.t-dropped {
-  text-decoration: line-through;
+  padding: 1px 8px;
+  color: inherit;
 }
 .row.top-row .title {
   font-weight: 600;
 }
-.row.open .title {
+
+/* the title and ▶ ✓ ✕ as one split button, coloured by where the item stands */
+.chip-group {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.chip-group > .title:hover,
+.chip-group > .act:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.chip-group > .act {
+  flex: 0 0 auto;
+  width: 1.9em;
+  line-height: 18px;
+  text-align: center;
+  color: inherit;
+  opacity: 0.85;
+  border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.chip-group > .act:hover {
+  opacity: 1;
+}
+/* open and active work: the editor's primary button */
+.chip-group.t-live {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+/* waiting on someone, or holding a decision */
+.chip-group.t-waiting {
+  color: #1f1f1f;
+  background: #e8b931;
+}
+.chip-group.t-staged {
+  color: var(--vscode-errorForeground);
+  border-color: var(--vscode-errorForeground);
+}
+.chip-group.t-staged > .title {
+  text-decoration: line-through;
+}
+/* finished work: outlined and muted */
+.chip-group.t-closed,
+.chip-group.t-dropped {
+  color: var(--muted);
+  border-color: var(--border);
+}
+.chip-group.t-dropped > .title {
+  text-decoration: line-through;
+}
+.row.open .chip-group {
   box-shadow: 0 0 0 1px var(--vscode-focusBorder);
 }
 .row .more {
@@ -583,25 +607,6 @@ select:focus {
   color: var(--vscode-textLink-foreground);
   text-decoration: underline;
 }
-.row .acts {
-  flex: 0 0 auto;
-  display: inline-flex;
-  gap: 2px;
-  margin-left: 4px;
-}
-.act {
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-  background: var(--vscode-button-secondaryBackground, transparent);
-  border: 1px solid var(--vscode-button-border, var(--border));
-  width: 1.7em;
-  line-height: 18px;
-  text-align: center;
-  border-radius: 3px;
-}
-.act:hover {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground);
-}
 
 ul.notes .act {
   align-self: start;
@@ -668,4 +673,14 @@ ul.notes .id {
 .counts,
 .settings {
   margin-bottom: 6px;
+}
+
+ul.notes .act {
+  color: var(--muted);
+  width: 1.6em;
+  border-radius: 3px;
+}
+ul.notes .act:hover {
+  color: var(--vscode-foreground);
+  background: var(--vscode-toolbar-hoverBackground);
 }
