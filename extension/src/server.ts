@@ -132,6 +132,7 @@ export class BridgeServer {
     if (s === undefined) return false
     s.actions.push(action)
     this.wake(s)
+    this.onChange(s)
     return true
   }
 
@@ -255,6 +256,7 @@ export class BridgeServer {
       const seen = Math.max(0, Math.min(after - s.base, s.actions.length))
       s.actions.splice(0, seen)
       s.base += seen
+      if (seen > 0) this.onChange(s)
       return { v: PROTOCOL, next: s.base + s.actions.length, actions: [...s.actions] }
     }
 

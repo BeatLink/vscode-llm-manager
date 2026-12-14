@@ -66,7 +66,16 @@ export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: 
   if (next.autoClose ?? true) {
     next = { ...next, folded: auto_fold_ids(start, tasks.items, next.folded ?? [], true) }
   }
+  // a decision just put to the person opens, so its question shows without a click
+  const asked = newly_asked(before, tasks.items)
+  if (asked.length > 0) next = { ...next, expanded: [...new Set([...next.expanded, ...asked])] }
   return next
+}
+
+// the open decisions a change put to the person, which open in the pane on their own
+export function newly_asked(before: Item[], after: Item[]): string[] {
+  const had = new Set(before.map(i => i.uid ?? i.id))
+  return after.filter(i => i.kind === 'decision' && !is_closed(i.status) && !had.has(i.uid ?? i.id)).map(i => i.id)
 }
 
 function set_in(list: string[], id: string, on: boolean): string[] {

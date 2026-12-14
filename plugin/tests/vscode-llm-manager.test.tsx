@@ -179,8 +179,8 @@ test('the Decisions card keeps every decision: open ones to answer, settled ones
   expect(await ui.find({ type: 'Text', text: '→ Yes' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ call it hub' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ dropped' })).toBeDefined()
-  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeUndefined()
-  await ui.press({ key: 'settled-details-D.1.1' })
+  // a decision opens when it is asked, and stays open once answered
+  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeDefined()
   expect((await ui.find({ key: 'settled-option-D.1.1-0' }))?.text).toBe('✓ Yes')
   expect((await ui.find({ key: 'settled-option-D.1.1-1' }))?.text).toBe('No')
   expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeUndefined()
@@ -196,9 +196,10 @@ test("a decision's explanation shows in full, as one markdown block", async ($, 
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
-  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  // the new decision opens on its own: in the tree and the list
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
+  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -233,7 +234,7 @@ test('an id inserts its reference into the prompt and a row expands', async ($, 
   expect(filled).toEqual(['T.1 (Pane) '])
 })
 
-test('an expanded decision draws in the tree and the decision list together', async ($, on) => {
+test('a new decision opens on its own, in the tree and the decision list together', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane' },
@@ -241,7 +242,6 @@ test('an expanded decision draws in the tree and the decision list together', as
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
   expect(await ui.find({ key: 'pick-tree-D.1.1-0' })).toBeDefined()
   expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeDefined()
   await ui.unmount()

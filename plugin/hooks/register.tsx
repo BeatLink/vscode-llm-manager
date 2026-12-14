@@ -45,6 +45,7 @@ import {
   pane_text,
   pane_act,
   renames_between,
+  newly_asked,
   renumber,
   pr_status,
   restored_pane_message,
@@ -65,7 +66,7 @@ import { drawn, home_now } from './media.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
-import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
+import type { ContextFill, Effect, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
 const CAPS = HOST.capabilities
@@ -193,6 +194,14 @@ async function act($: EngineInterface, action: Action): Promise<void> {
   const { saved, effects } = pane_act(before, action, HOST)
   await write_saved($, before, saved)
 
+  // the pane shows the click now; what it sends Claude waits its turn (a prompt submitted mid-turn
+  // waits for the turn to end), in order, without holding up the next click
+  effectsDone = effectsDone.then(() => run_effects($, effects)).catch(() => undefined)
+}
+
+let effectsDone: Promise<void> = Promise.resolve()
+
+async function run_effects($: EngineInterface, effects: Effect[]): Promise<void> {
   for (const effect of effects) {
     switch (effect.type) {
       case 'submit':
@@ -469,6 +478,9 @@ async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks):
   if (isAuto) {
     await update($, folded, current => auto_fold_ids(start, afterItems, current, true))
   }
+
+  const asked = newly_asked(before, afterItems)
+  if (asked.length > 0) await update($, expanded, current => [...new Set([...current, ...asked])])
 }
 
 // ---------------------------------------------------------------- git & PR host lookups

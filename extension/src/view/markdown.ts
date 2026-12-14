@@ -59,6 +59,15 @@ export function md(text: string, cls: string, where: Where | undefined): HTMLEle
     img.replaceWith(a)
   }
 
+  // an svg fence is drawn as the picture it holds; as an image it runs no script
+  for (const code of [...el.querySelectorAll('pre > code.language-svg')]) {
+    const pic = document.createElement('img')
+    pic.className = 'svg-fence'
+    pic.alt = 'drawing'
+    pic.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code.textContent ?? '')}`
+    code.parentElement?.replaceWith(pic)
+  }
+
   for (const code of [...el.querySelectorAll('pre > code.language-mermaid')]) {
     const box = document.createElement('div')
     box.className = 'diagram'

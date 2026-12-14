@@ -141,6 +141,7 @@ export class PaneView implements vscode.WebviewViewProvider {
       cwd: current?.cwd ?? '',
       home: os.homedir(),
       files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
+      queued: current?.actions.length ?? 0,
       mismatch:
         current === undefined || same_release(current.pluginVersion, this.version)
           ? undefined

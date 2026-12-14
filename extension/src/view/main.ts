@@ -4,7 +4,7 @@
 
 import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiHelp, mdiPlay, mdiRun, mdiTimerSand } from '@mdi/js'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiPlay, mdiRun, mdiTimerSand } from '@mdi/js'
 import { awaits_decision, branches, count, descendants, is_closed, is_finished, tree_of } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
@@ -31,7 +31,11 @@ function send(action: Action): void {
 }
 
 // Folds, cards and settings change in the page at once; the plugin's next pane confirms them.
+// A click shows at once. Until the plugin has taken it (it takes clicks between its tool calls),
+// each pane that arrives still gets the change laid over it, and the pane says it is queued.
+let laid: ((p: PaneState) => void)[] = []
 function soon(change: (p: PaneState) => void, action: Action): void {
+  laid.push(change)
   if (last?.pane !== undefined) {
     change(last.pane)
     draw()
@@ -200,6 +204,21 @@ function settled_options(n: Item): HTMLElement | undefined {
 }
 
 // Where the person answers: a decision's options and its own-words box, or a task's comment box.
+// An answer settles the decision and a comment joins its thread on the page at once
+function say(n: Item, type: 'answer' | 'comment', text: string): void {
+  const said = text.trim()
+  if (said === '') return
+  soon(
+    p => {
+      const it = p.tasks.items.find(i => i.id === n.id)
+      if (it === undefined || (it.comments ?? []).some(c => c.by === 'person' && c.text === said)) return
+      if (type === 'answer') Object.assign(it, { status: 'done', note: said })
+      it.comments = [...(it.comments ?? []), { by: 'person', text: said }]
+    },
+    { type, id: n.id, text: said },
+  )
+}
+
 function reply(n: Item, where_: string): HTMLElement {
   const open = n.kind === 'decision' && !is_closed(n.status)
   return h(
@@ -210,10 +229,10 @@ function reply(n: Item, where_: string): HTMLElement {
       h(
         'div',
         { class: 'options' },
-        n.options.map((o, i) => button(o, () => send({ type: 'answer', id: n.id, text: o }), i === 0 ? 'primary' : 'secondary')),
+        n.options.map((o, i) => button(o, () => say(n, 'answer', o), i === 0 ? 'primary' : 'secondary')),
       ),
     entry(`reply-${where_}-${n.id}`, open ? 'Or answer in your own words' : `Comment on ${n.id}`, 'Send', text =>
-      send({ type: open ? 'answer' : 'comment', id: n.id, text }),
+      say(n, open ? 'answer' : 'comment', text),
     ),
   )
 }
@@ -244,7 +263,7 @@ function details(n: Item, where_: string): HTMLElement {
     'div',
     { class: `details${n.kind === 'decision' && !is_closed(n.status) ? ' asking' : ''}` },
     h('div', { class: 'details-title' }, n.title),
-    md(n.description, 'prose', where()),
+    n.description.trim() !== '' ? md(n.description, 'prose', where()) : n.kind !== 'decision' && h('p', { class: 'muted no-desc' }, 'No description yet.'),
     n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? (n.kind === 'decision' ? ' waiting' : ' external') : ''}` }, n.note),
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
@@ -322,6 +341,12 @@ function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: 
   // a row whose status is filtered out still shows while anything under it is shown
   const visible = (n: Node): boolean => !hidden.has(n.status) || n.children.some(visible)
   const shown = hidden.size === 0 ? nodes : nodes.filter(visible)
+  // what the filter hides at this level, counted on one row at its end: "✓ 3 done · ✕ 1 dropped"
+  const gone = nodes.filter(n => !visible(n))
+  const summary = STATUSES.filter(s => gone.some(n => n.status === s.status)).map(s => {
+    const n = gone.filter(g => g.status === s.status).length
+    return h('span', { class: `s-${s.status}` }, mdi(STATUS_ICON[s.status]), ` ${n} ${s.label.toLowerCase()}`)
+  })
   return h(
     'ul',
     { class: top ? 'tree roots' : 'tree' },
@@ -334,6 +359,7 @@ function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: 
         n.children.length > 0 && !(pane.folded ?? []).includes(n.id) && tree(pane, n.children, staged, false),
       ),
     ),
+    summary.length > 0 && h('li', { class: 'hidden-summary', title: 'Hidden by the status filter' }, ...summary.flatMap((x, i) => (i === 0 ? [x] : [' · ', x]))),
   )
 }
 
@@ -421,6 +447,7 @@ function tasks_card(pane: PaneState): HTMLElement {
   const counts = h(
     'div',
     { class: 'counts' },
+    badge('s-total', mdiFormatListBulleted, pane.tasks.items.length, 'Total', 'tasks and decisions in all'),
     badge('s-active', STATUS_ICON.active, count(nodes, 'active'), 'Active', 'active'),
     badge('s-waiting', mdiHelp, waiting_on(nodes, true), 'Pending decision', 'decisions waiting on you'),
     badge('s-external', STATUS_ICON.waiting, waiting_on(nodes, false), 'Waiting', 'waiting on CI, a review or another outside event'),
@@ -483,7 +510,6 @@ function decisions_card(pane: PaneState): HTMLElement {
         { class: `row${open ? ' open' : ''}` },
         h('button', { class: 'chev', type: 'button', onclick: flip }, mdi(open ? mdiChevronDown : mdiChevronRight)),
         chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
-        is_closed(d.status) && d.note.trim() !== '' && h('span', { class: 'answer' }, `→ ${d.note}`),
       ),
       open && details(d, 'list'),
     )
@@ -553,11 +579,14 @@ function notes_card(pane: PaneState): HTMLElement {
   )
 }
 
-function bar(percent: number): HTMLElement {
+// A bar's colour by how near it is to its Ask-at: green well below, blue nearer, yellow within 20
+// points of it, red at or past it
+function bar(percent: number, askAt = 80): HTMLElement {
   const p = Math.max(0, Math.min(100, percent))
   const fill = h('div', { class: 'fill' })
   fill.style.width = `${p}%`
-  return h('div', { class: `bar${p >= 80 ? ' hot' : ''}` }, fill)
+  const level = p >= askAt ? 'red' : p >= askAt - 20 ? 'yellow' : p >= askAt - 40 ? 'blue' : 'green'
+  return h('div', { class: `bar lvl-${level}` }, fill)
 }
 
 // Auto-compact sits with the context it frees
@@ -613,7 +642,7 @@ function usage_card(pane: PaneState, now: number): HTMLElement {
         'div',
         { class: 'usage' },
         h('span', { class: 'label' }, usage_label(w.kind)),
-        bar(w.percentUsed),
+        bar(w.percentUsed, value),
         h('span', { class: 'pct' }, `${Math.round(w.percentUsed)}%`),
         first
           ? select(
@@ -820,8 +849,31 @@ function header(m: ToView): HTMLElement {
 }
 
 function top_bar(pane: PaneState): HTMLElement {
-  if (askingDelete) {
-    return h(
+  const buttons = h(
+    'div',
+    { class: 'bar-buttons' },
+    button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', `Ask ${agent(pane)} to bring the task tree up to date`),
+    button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
+    button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', `Carry out the next step ${agent(pane)} recommended`),
+    button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
+    can(pane, 'deleteConversation') &&
+      button('Delete', () => {
+        askingDelete = true
+        draw()
+      }),
+  )
+  const waiting = last?.queued ?? 0
+  const queued =
+    waiting > 0 &&
+    h('p', { class: 'queued muted' }, mdi(mdiTimerSand), ` ${waiting === 1 ? 'A click waits' : `${waiting} clicks wait`} for ${agent(pane)} to finish its current step; it shows here already.`)
+  // the bar stays; the question shows under it
+  if (!askingDelete) return queued === false ? buttons : h('div', {}, buttons, queued)
+  return h(
+    'div',
+    {},
+    buttons,
+    queued,
+    h(
       'div',
       { class: 'bar-buttons confirm' },
       h('span', {}, pane.host?.id === 'antigravity' ? 'Delete this conversation? Antigravity deletes it and its pane.' : 'Delete this conversation? Its tab closes and its transcript goes to the trash.'),
@@ -834,20 +886,7 @@ function top_bar(pane: PaneState): HTMLElement {
         askingDelete = false
         draw()
       }),
-    )
-  }
-  return h(
-    'div',
-    { class: 'bar-buttons' },
-    button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', `Ask ${agent(pane)} to bring the task tree up to date`),
-    button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
-    button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', `Carry out the next step ${agent(pane)} recommended`),
-    button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
-    can(pane, 'deleteConversation') &&
-      button('Delete', () => {
-        askingDelete = true
-        draw()
-      }),
+    ),
   )
 }
 
@@ -913,8 +952,13 @@ window.addEventListener('message', (e: MessageEvent<ToView | CssToView>) => {
     return
   }
   if (e.data?.type !== 'show') return
-  if (e.data.current !== last?.current) askingDelete = false
+  if (e.data.current !== last?.current) {
+    askingDelete = false
+    laid = []
+  }
   last = e.data
+  if ((e.data.queued ?? 0) === 0) laid = []
+  else if (e.data.pane !== undefined) for (const change of laid) change(e.data.pane)
   draw()
 })
 
