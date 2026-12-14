@@ -737,14 +737,19 @@ ul.notes .chip-group > .act {
   justify-content: center;
 }
 
-/* ---------------------------------------------------------------- pastel chips: black text, a strong
-   border, a light fill of the same hue; the parts split by the border colour */
+/* ---------------------------------------------------------------- chips, in the editor's theme:
+   the theme's text colour, a strong edge in the theme's status hue, a light fill of that hue mixed
+   into the editor background; finished items sit on the editor background itself. Light, dark and
+   high contrast themes all follow. */
 
 .chip-group {
-  --chip-fill: #f3f4f6;
-  --chip-edge: #9ca3af;
-  --chip-icon: #4b5563;
-  color: #111;
+  --chip-ground: var(--vscode-editor-background, #fff);
+  --chip-neutral: color-mix(in srgb, var(--vscode-foreground) 45%, var(--chip-ground));
+  --chip-hue: var(--chip-neutral);
+  --chip-fill: color-mix(in srgb, var(--chip-hue) 14%, var(--chip-ground));
+  --chip-edge: var(--chip-hue);
+  --chip-icon: var(--chip-hue);
+  color: var(--vscode-foreground);
   background: var(--chip-fill);
   border: 1px solid var(--chip-edge);
 }
@@ -755,7 +760,7 @@ ul.notes .chip-group > .act {
 }
 .chip-group > .act {
   border-left: 1px solid var(--chip-edge);
-  color: #111;
+  color: inherit;
   opacity: 1;
 }
 .chip-group > .icon {
@@ -768,43 +773,32 @@ ul.notes .chip-group > .act {
 }
 /* open and active work */
 .chip-group.t-live {
-  --chip-fill: #dbeafe;
-  --chip-edge: #60a5fa;
-  --chip-icon: #2563eb;
+  --chip-hue: var(--vscode-charts-blue, #2563eb);
 }
 /* waiting on someone, or holding a decision */
 .chip-group.t-waiting {
-  --chip-fill: #fef9c3;
-  --chip-edge: #e5c100;
-  --chip-icon: #a16207;
+  --chip-hue: var(--vscode-charts-yellow, #e5c100);
+  --chip-icon: var(--vscode-editorWarning-foreground, var(--chip-hue));
 }
-/* finished: Halon's raised white surface with a slate edge (X-Themes halon tokens:
-   --surface-default, --border-control, --text-body / --text-tertiary, --status-success) */
+/* finished: the editor's own surface, a neutral edge, the check in the theme's green */
 .chip-group.t-closed {
-  --chip-fill: #ffffff;
-  --chip-edge: #8792a3;
-  --chip-icon: #047857;
-  color: #1a1a2e;
+  --chip-fill: var(--chip-ground);
+  --chip-icon: var(--vscode-charts-green, #047857);
 }
 .chip-group.t-dropped {
-  --chip-fill: #ffffff;
-  --chip-edge: #8792a3;
-  --chip-icon: #64748b;
-  color: #64748b;
+  --chip-fill: var(--chip-ground);
+  --chip-icon: var(--vscode-descriptionForeground);
+  color: var(--vscode-descriptionForeground);
 }
 /* Claude asks to delete it */
 .chip-group.t-staged {
-  --chip-fill: #fee2e2;
-  --chip-edge: #f87171;
-  --chip-icon: #dc2626;
+  --chip-hue: var(--vscode-charts-red, var(--vscode-errorForeground, #dc2626));
 }
 .chip-group.t-note {
-  --chip-fill: #ffffff;
-  --chip-edge: #8792a3;
+  --chip-fill: var(--chip-ground);
 }
 .chip-group.t-note-decision {
-  --chip-fill: #ede9fe;
-  --chip-edge: #a78bfa;
+  --chip-hue: var(--vscode-charts-purple, #a78bfa);
 }
 .row.open .chip-group {
   box-shadow: 0 0 0 1px var(--chip-edge);
