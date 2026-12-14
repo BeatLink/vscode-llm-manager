@@ -58,6 +58,9 @@ import {
   worktree_path,
 } from '../core/index.ts'
 import { drawn, home_now } from './media.ts'
+import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_linked, bridge_post_state } from './bridge.ts'
+import { RETRY_MS } from '../core/protocol.ts'
+import type { Action, PaneState } from '../core/protocol.ts'
 import type { ContextFill, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
@@ -123,9 +126,8 @@ function store_of($: EngineInterface): Store {
   }
 }
 
-async function save($: EngineInterface): Promise<void> {
-  const id = await $.session.id()
-  const saved: Saved = {
+async function saved_now($: EngineInterface): Promise<Saved> {
+  return {
     tasks: await read($, tasks),
     expanded: await read($, expanded),
     folded: await read($, folded),
@@ -139,7 +141,54 @@ async function save($: EngineInterface): Promise<void> {
     asked: await read($, asked),
     resumeAt: await read($, resumeAt),
   }
-  await save_session(store_of($), id, saved)
+}
+
+async function save($: EngineInterface): Promise<void> {
+  await save_session(store_of($), await $.session.id(), await saved_now($))
+}
+
+// What the companion extension's view draws: the saved pane, and the usage and context it shows.
+async function pane_state($: EngineInterface): Promise<PaneState> {
+  return { ...(await saved_now($)), usage: await read($, usage), context: await read($, context) }
+}
+
+// Stage 2 of the companion (docs/companion.md): the view sends no actions yet; log any that come.
+async function act($: EngineInterface, action: Action): Promise<void> {
+  $.ui.log(`vscode-llm-manager: action from the VS Code view: ${JSON.stringify(action)}`, { to: 'debug' })
+}
+
+// The companion link: look for the window now and every RETRY_MS while unlinked; once linked, post
+// the pane and ask for actions until the link drops.
+let bridgeStarted = false
+let stateDue = false
+
+function bridge_start($: EngineInterface): void {
+  if (bridgeStarted) return
+  bridgeStarted = true
+  void link_up($)
+  $.clock.every(RETRY_MS, () => {
+    if (!bridge_linked()) void link_up($)
+  })
+}
+
+async function link_up($: EngineInterface): Promise<void> {
+  if (!(await bridge_connect($))) return
+  await bridge_post_state($, await pane_state($))
+  for (;;) {
+    const actions = await bridge_actions($)
+    if (actions === undefined) return
+    for (const action of actions) await act($, action).catch(() => undefined)
+  }
+}
+
+// After a change; a burst of changes goes as one post.
+function push_state($: EngineInterface): void {
+  if (!bridge_linked() || stateDue) return
+  stateDue = true
+  $.clock.after(100, () => {
+    stateDue = false
+    void (async () => bridge_post_state($, await pane_state($)))()
+  })
 }
 
 const restoring = new Map<string, Promise<boolean>>()
@@ -802,6 +851,7 @@ export const register: Register = on => {
     await restore_once($)
     await migrate_ids($)
     void $.ui.open({ id: PANE, title: 'Conversation' })
+    bridge_start($)
     if (CAPS.prPolling) {
       $.clock.every(POLL_MS, () => void poll_prs($))
     }
@@ -846,7 +896,30 @@ export const register: Register = on => {
   on('state.set', { plugin: 'vscode-llm-manager' }, async ($, e, next) => {
     const done = await next(e)
     await save($)
+    push_state($)
     return done
+  })
+
+  // The person's activity, for the companion view's choice of conversation (docs/companion.md).
+  on('prompt.submit', async ($, e, next) => {
+    bridge_activity($, 'prompt')
+    return next(e)
+  })
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) bridge_activity($, 'turn')
+    return next(e)
+  })
+  on('ui.press', { requestId: PANE }, async ($, e, next) => {
+    bridge_activity($, 'press')
+    return next(e)
+  })
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    bridge_activity($, 'focus')
+    return next(e)
+  })
+  on('session.end', async ($, e, next) => {
+    await bridge_bye($, e.sessionId)
+    return next(e)
   })
 
   on('tool.run', { tool: `mcp__vscode-llm-manager__${TOOL}` }, async ($, e) => {
