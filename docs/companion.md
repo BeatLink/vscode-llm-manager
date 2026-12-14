@@ -165,7 +165,7 @@ so a tab's label matches a listed title whole or by that cut form.
 - Only the status segment is coloured, lightly: blue for open and active work, yellow for anything
   waiting on the person (an open decision, or a branch holding one), purple for a task waiting on
   something outside (CI, a review), green for done, grey for dropped. The id, title and actions sit on
-  `editor.background`, and every chip has the same thin neutral grey edge whatever its state. The open
+  `editor.background`, and every chip has the same thin hairline edge (as light as Halon's card hairline) whatever its state. The open
   (expanded) row is marked only by its status segment turning the full colour with a white icon.
 - Rows run the full width: the chip stretches and its title takes the room, so ▶ ✓ ✕ line up on the
   right; rows are 32px apart and each level indents 26px.
