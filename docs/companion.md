@@ -154,9 +154,14 @@ so a tab's label matches a listed title whole or by that cut form.
 - File links open through `vscode.open` at the line: markdown links to paths and bare absolute or
   `~/` paths, found by the plugin's own `file_refs` and resolved against the session's working
   directory; web links open in the browser.
-- Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
-  Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
-  plugin pane and the view agree.
+- Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has Expand all,
+  Collapse all and Expand open. On Tasks, Expand open stays on (✓): it folds finished branches now and
+  as they finish (the plugin's auto-close); Expand all or Collapse all turns it off. Fold state lives in
+  the plugin, so the plugin pane and the view agree.
+- A status filter (a dropdown of checkboxes: active, open, waiting, done, dropped) picks which rows the
+  task tree shows; a row whose status is filtered out still shows while anything under it is shown. It
+  is saved with the conversation (setting `hidden`); the plugin pane's Hide done follows it.
+- Auto-compact (on/off and its depth) sits in the Usage card under the context bar it frees.
 - Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
   for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open
   decision, a running figure for work in progress), the full id, smaller and lighter than the title (T.1.3.2, D.2.2; a click puts it in the

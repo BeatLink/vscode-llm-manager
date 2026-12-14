@@ -90,6 +90,8 @@ export type Saved = {
   expanded: string[]
   folded?: string[]
   showDone: boolean
+  // statuses the view's task tree leaves out (absent: done and dropped when showDone is off)
+  hidden?: string[]
   autoClose?: boolean
   shutSections?: string[]
   noteKind?: NoteKind

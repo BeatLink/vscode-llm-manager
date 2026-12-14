@@ -19,6 +19,8 @@ let last: ToView | undefined
 // what the person has typed in each box, kept across redraws
 const drafts = new Map<string, string>()
 let askingDelete = false
+// the status filter's dropdown stays open across redraws
+let filterOpen = false
 
 function where(): Where | undefined {
   return last === undefined ? undefined : { cwd: last.cwd, home: last.home, files: last.files }
@@ -305,7 +307,10 @@ function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement
 }
 
 function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: boolean): HTMLElement {
-  const shown = pane.showDone !== false ? nodes : nodes.filter(n => !is_finished(n))
+  const hidden = hidden_statuses(pane)
+  // a row whose status is filtered out still shows while anything under it is shown
+  const visible = (n: Node): boolean => !hidden.has(n.status) || n.children.some(visible)
+  const shown = hidden.size === 0 ? nodes : nodes.filter(visible)
   return h(
     'ul',
     { class: top ? 'tree roots' : 'tree' },
@@ -329,6 +334,45 @@ function fold_tools(section: 'tasks' | 'decisions', apply: (mode: 'expand' | 'co
   return h('div', { class: 'tools' }, link_button('Expand all', go('expand')), link_button('Collapse all', go('collapse')), link_button('Expand open', go('open')))
 }
 
+const STATUSES: { status: ItemStatus; label: string }[] = [
+  { status: 'active', label: 'Active' },
+  { status: 'open', label: 'Open' },
+  { status: 'waiting', label: 'Waiting' },
+  { status: 'done', label: 'Done' },
+  { status: 'dropped', label: 'Dropped' },
+]
+
+function hidden_statuses(pane: PaneState): Set<string> {
+  return new Set(pane.hidden ?? (pane.showDone === false ? ['done', 'dropped'] : []))
+}
+
+// Which statuses the tree shows: a dropdown of checkboxes
+function status_filter(pane: PaneState): HTMLElement {
+  const hidden = hidden_statuses(pane)
+  const shownLabels = STATUSES.filter(s => !hidden.has(s.status)).map(s => s.label.toLowerCase())
+  const summary = hidden.size === 0 ? 'Showing all' : shownLabels.length === 0 ? 'Showing none' : `Showing ${shownLabels.join(', ')}`
+  const box = h('details', { class: 'filter' }) as HTMLDetailsElement
+  box.open = filterOpen
+  box.addEventListener('toggle', () => (filterOpen = box.open))
+  box.append(
+    h('summary', { title: 'Which task statuses to show' }, summary),
+    h(
+      'div',
+      { class: 'filter-menu' },
+      STATUSES.map(({ status, label }) => {
+        const input = h('input', { type: 'checkbox' }) as HTMLInputElement
+        input.checked = !hidden.has(status)
+        input.addEventListener('change', () => {
+          const next = STATUSES.map(s => s.status).filter(st => (st === status ? !input.checked : hidden.has(st)))
+          soon(p => (p.hidden = next), { type: 'setting', key: 'hidden', value: next })
+        })
+        return h('label', {}, input, ` ${label}`)
+      }),
+    ),
+  )
+  return box
+}
+
 function setting_toggle(label: string, on: boolean, key: 'autoCompact' | 'autoClose' | 'showDone', show: [string, string] = ['on', 'off']): HTMLElement {
   return link_button(`${label}${on ? show[0] : show[1]}`, () => soon(p => (p[key] = !on), { type: 'setting', key, value: !on }))
 }
@@ -337,10 +381,29 @@ function tasks_card(pane: PaneState): HTMLElement {
   const nodes = tree_of(pane.tasks.items)
   const all = branches(nodes)
   const staged = new Set(pane.tasks.pendingDelete ?? [])
-  const tools = fold_tools('tasks', mode => {
-    pane.folded = mode === 'expand' ? [] : mode === 'collapse' ? all.map(n => n.id) : all.filter(is_finished).map(n => n.id)
-    draw()
-  })
+  // Expand open stays on: finished branches fold now and as they finish (the plugin's auto-close).
+  // Expand all and Collapse all turn it off
+  const keepOpen = pane.autoClose !== false
+  const fold = (mode: 'expand' | 'collapse' | 'open') => () => {
+    const close = mode === 'open' ? !keepOpen : false
+    soon(
+      p => {
+        p.autoClose = close
+        if (mode === 'expand') p.folded = []
+        else if (mode === 'collapse') p.folded = all.map(n => n.id)
+        else if (close) p.folded = all.filter(is_finished).map(n => n.id)
+      },
+      { type: 'setting', key: 'autoClose', value: close },
+    )
+    if (mode !== 'open' || close) send({ type: 'foldAll', section: 'tasks', mode })
+  }
+  const tools = h(
+    'div',
+    { class: 'tools' },
+    link_button('Expand all', fold('expand')),
+    link_button('Collapse all', fold('collapse')),
+    link_button(keepOpen ? '✓ Expand open' : 'Expand open', fold('open'), keepOpen ? 'On: finished branches fold as they finish; press to turn off' : 'Fold finished branches, now and as they finish', keepOpen ? 'ghost on' : 'ghost'),
+  )
   const counts = h(
     'div',
     { class: 'counts' },
@@ -350,21 +413,7 @@ function tasks_card(pane: PaneState): HTMLElement {
     h('span', { class: 's-open' }, mdi(STATUS_ICON.open), ` ${count(nodes, 'open')} open`),
     h('span', { class: 's-done' }, mdi(STATUS_ICON.done), ` ${count(nodes, 'done')} done`),
   )
-  const autoCompact = pane.autoCompact !== false
-  const settings = h(
-    'div',
-    { class: 'settings' },
-    setting_toggle('Auto-compact: ', autoCompact, 'autoCompact'),
-    autoCompact &&
-      h(
-        'label',
-        { class: 'inline' },
-        'after ',
-        select('compact-depth', String(pane.compactDepth ?? 1), COMPACT_DEPTHS, v => soon(p => (p.compactDepth = Number(v)), { type: 'setting', key: 'compactDepth', value: Number(v) }), 'Auto-compact after'),
-      ),
-    setting_toggle('Auto-close: ', pane.autoClose !== false, 'autoClose'),
-    setting_toggle('', pane.showDone !== false, 'showDone', ['Hide done', 'Show done']),
-  )
+  const settings = h('div', { class: 'settings' }, status_filter(pane))
   return card(
     pane,
     'tasks',
@@ -479,6 +528,23 @@ function bar(percent: number): HTMLElement {
   return h('div', { class: `bar${p >= 80 ? ' hot' : ''}` }, fill)
 }
 
+// Auto-compact sits with the context it frees
+function auto_compact(pane: PaneState): HTMLElement {
+  const on = pane.autoCompact !== false
+  return h(
+    'span',
+    { class: 'auto-compact' },
+    setting_toggle('Auto-compact: ', on, 'autoCompact'),
+    on &&
+      h(
+        'label',
+        { class: 'inline' },
+        ' after ',
+        select('compact-depth', String(pane.compactDepth ?? 1), COMPACT_DEPTHS, v => soon(p => (p.compactDepth = Number(v)), { type: 'setting', key: 'compactDepth', value: Number(v) }), 'Auto-compact after'),
+      ),
+  )
+}
+
 function usage_card(pane: PaneState, now: number): HTMLElement {
   const ctx = pane.context
   const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
@@ -493,7 +559,12 @@ function usage_card(pane: PaneState, now: number): HTMLElement {
         bar(pct),
         h('span', { class: 'pct' }, `${Math.round(pct)}%`),
         button('Compact', () => send({ type: 'compact' }), 'secondary', 'Compact the conversation now'),
-        h('span', { class: 'when' }, ctx.tokens !== undefined ? `${kilo(ctx.tokens)} / ${kilo(ctx.window)} tokens` : ''),
+        h(
+          'span',
+          { class: 'when split' },
+          auto_compact(pane),
+          h('span', {}, ctx.tokens !== undefined ? `${kilo(ctx.tokens)} / ${kilo(ctx.window)} tokens` : ''),
+        ),
       ),
     )
   }
