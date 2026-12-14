@@ -157,19 +157,20 @@ so a tab's label matches a listed title whole or by that cut form.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has
   Expand all, Collapse all and Expand open (open items only). Fold state lives in the plugin, so the
   plugin pane and the view agree.
-- Each item is one linked chip: status icon (Material Design, bare glyphs with no ring: a dot for open,
-  an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open decision,
-  a running figure for work in progress), id (`T.3.6.5`, decisions `D.2.2`, notes `N.2`), title, then
-  ▶ ✓ ✕ on open tasks, shown while the row is hovered. Titles are all the same weight, top level included. A folded branch shows `+N`;
-  an item's note sits in its expanded details, under its title.
-- Only the status segment is coloured, lightly: blue for open and active work, yellow for anything
-  waiting on the person (an open decision, or a branch holding one), purple for a task waiting on
-  something outside (CI, a review), green for done, grey for dropped. The id, title and actions sit on
-  `editor.background`, and every chip has the same thin hairline edge (as light as Halon's card hairline) whatever its state. The open
-  (expanded) row is marked by its status segment turning the full colour with a white icon, and its
-  details hang straight under it, the row's bottom edge shared as their top edge.
-- Rows run the full width: the chip stretches and its title takes the room, so ▶ ✓ ✕ line up on the
-  right; rows are 32px apart and each level indents 26px.
+- Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
+  for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open
+  decision, a running figure for work in progress), this level's number only (`2.`), then the title.
+  The full id (T.2.1.2, D.2.2) is read down the path, shown on hover, and is what a click puts in the
+  prompt; the Decisions card, which has no tree, shows full ids. ▶ ✓ ✕ show on hover at the right.
+  Titles are all one weight. A folded branch shows `+N`.
+- The icon's colour carries the state: blue for open and active work, yellow for anything waiting on
+  the person (an open decision, or a branch holding one), purple for a task waiting on something outside
+  (CI, a review), green for done, grey for dropped.
+- An expanded row becomes the header of its details card: a faint fill and a hairline frame that the
+  details continue below; the details drop their own copy of the title and give the description, note,
+  thread and reply box room to breathe.
+- Every horizontal line (the branch, a leaf's stub) is drawn the same way and lands on the same pixel
+  row at any font size; each level indents 16px.
 - Colours come from the editor's theme wherever it has one (`foreground`, `editor.background`,
   `charts.blue`, `charts.green`, `charts.purple`, `charts.red`); waiting on the person is a true yellow,
   not the theme's amber. No other colour is fixed in the stylesheet except as a fallback, so light, dark
