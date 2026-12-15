@@ -4,6 +4,15 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.53.2
+
+- A fold or an opened row in the VS Code view stays as you set it: a pane the plugin read before your
+  click can no longer arrive after it and undo the click. The plugin sends one pane at a time and says
+  with each how many clicks it has applied; the view keeps showing a click until a pane that has it comes.
+- Smart expand opens a branch you folded when new work lands under it (an item added there, or one
+  started or reopened); otherwise your folds stay. It still folds a branch when it finishes and opens a
+  new decision, and it never opens or closes a task's details.
+
 ## 0.53.1
 
 - The extension's marketplace page has a full description, and this changelog ships with it.

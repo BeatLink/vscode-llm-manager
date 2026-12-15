@@ -24,6 +24,8 @@ let ancestors: number[] | undefined
 let connecting = false
 let seq = 0
 let after = 0
+// how many of the view's clicks (counted as the extension counts them) the plugin has applied
+let taken = 0
 
 const URL = 'http://vscode-llm-manager'
 
@@ -44,6 +46,17 @@ async function send($: EngineInterface, socket: string, method: string, path: st
 function drop(): void {
   link = undefined
   after = 0
+  taken = 0
+}
+
+// The clicks handed out by the last actions reply have all been applied
+export function bridge_took(): void {
+  taken = after
+}
+
+// What a pane read now has applied: read before the pane, so the pane holds at least these clicks
+export function bridge_taken(): number {
+  return taken
 }
 
 export function bridge_linked(): boolean {
@@ -123,6 +136,7 @@ export async function bridge_connect($: EngineInterface): Promise<boolean> {
 
     link = { socket, session, extensionVersion: hello.extensionVersion }
     after = 0
+    taken = 0
     $.ui.log(`vscode-llm-manager: connected to VS Code window ${win.pid} (extension ${hello.extensionVersion})`, { to: 'debug' })
     return true
   } catch {
@@ -143,11 +157,13 @@ async function current($: EngineInterface): Promise<Link | undefined> {
   return undefined
 }
 
-export async function bridge_post_state($: EngineInterface, pane: PaneState): Promise<void> {
+// `took` is bridge_taken() read before the pane was: the extension keeps showing the view's later
+// clicks over this pane until one that has taken them comes.
+export async function bridge_post_state($: EngineInterface, pane: PaneState, took: number): Promise<void> {
   const l = await current($)
   if (l === undefined) return
   seq += 1
-  const ok = await send($, l.socket, 'POST', '/state', { v: PROTOCOL, session: l.session, seq, pane })
+  const ok = await send($, l.socket, 'POST', '/state', { v: PROTOCOL, session: l.session, seq, pane, taken: took })
   if (ok === undefined) drop()
 }
 

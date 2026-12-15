@@ -49,7 +49,9 @@ export type Setting =
 export type Hello = { v: number; session: string; pluginVersion: string; cwd: string }
 export type HelloReply = { v: number; extensionVersion: string }
 
-export type StateMessage = { v: number; session: string; seq: number; pane: PaneState }
+// `taken`: how many of the view's clicks the plugin had applied when it read this pane (counted as
+// the actions long poll counts them); absent from plugins before 0.53.2
+export type StateMessage = { v: number; session: string; seq: number; pane: PaneState; taken?: number }
 
 export type ActivityKind = 'prompt' | 'turn' | 'press' | 'focus'
 export type Activity = { v: number; session: string; at: number; kind: ActivityKind }

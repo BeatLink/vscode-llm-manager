@@ -432,6 +432,25 @@ export function auto_fold_ids(beforeItems: Item[], afterItems: Item[], currentFo
   return fresh.length > 0 ? [...new Set([...currentFolded, ...fresh])] : currentFolded
 }
 
+// Smart expand's other half: a folded branch opens when new work lands under it (an item added
+// there, or one reopened or started), so the new row shows. Nothing else changes a fold the person set.
+export function auto_unfold_ids(beforeItems: Item[], afterItems: Item[], currentFolded: string[]): string[] {
+  if (currentFolded.length === 0) return currentFolded
+  const was = new Map(beforeItems.map(i => [i.uid ?? i.id, i]))
+  const fresh = afterItems.filter(i => {
+    if (is_closed(i.status)) return false
+    const old = was.get(i.uid ?? i.id)
+    return old === undefined || is_closed(old.status) || (i.status === 'active' && old.status !== 'active')
+  })
+  if (fresh.length === 0) return currentFolded
+  const by_id = new Map(afterItems.map(i => [i.id, i]))
+  const open = new Set<string>()
+  for (const item of fresh) {
+    for (let at = item.parent == null ? undefined : by_id.get(item.parent); at !== undefined; at = at.parent == null ? undefined : by_id.get(at.parent)) open.add(at.id)
+  }
+  return open.size === 0 ? currentFolded : currentFolded.filter(id => !open.has(id))
+}
+
 // 1 for a top-level item, 2 for its child, and so on
 export function depth_of(items: Item[], item: Item): number {
   let depth = 1

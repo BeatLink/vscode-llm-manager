@@ -20,6 +20,7 @@ import {
   USAGE_OPTIONS,
   apply,
   auto_fold_ids,
+  auto_unfold_ids,
   awaits_decision,
   branches,
   by_ref,
@@ -74,7 +75,7 @@ import {
   worktree_path,
 } from '../core/index.ts'
 import { drawn, home_now } from './media.ts'
-import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state } from './bridge.ts'
+import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import type { ContextFill, Effect, Note, NoteNode, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
@@ -275,12 +276,17 @@ async function link_up($: EngineInterface): Promise<void> {
   if (!(await bridge_connect($))) return
   await update($, companion, () => ({ linked: true, extensionVersion: bridge_extension_version() }))
   await update($, offerExtension, () => false)
-  await bridge_post_state($, await pane_state($))
+  push_state($, 0)
   await place_pane($)
   for (;;) {
     const actions = await bridge_actions($)
     if (actions === undefined) break
     for (const action of actions) await act($, action).catch(() => undefined)
+    if (actions.length > 0) {
+      bridge_took()
+      // answered even when the clicks changed nothing, so the view stops holding them
+      push_state($)
+    }
   }
   await update($, companion, () => ({ linked: false, extensionVersion: '' }))
   await place_pane($)
@@ -347,13 +353,30 @@ async function plugin_version($: EngineInterface): Promise<string> {
   return ownVersion
 }
 
-// After a change; a burst of changes goes as one post.
-function push_state($: EngineInterface): void {
-  if (!bridge_linked() || stateDue) return
+// After a change; a burst of changes goes as one post. One push runs at a time, each reading the
+// pane after the one before it posted, so a pane read before a click can never land after one read
+// after it (the view would show the click undone).
+let pushing = false
+
+function push_state($: EngineInterface, delayMs = 100): void {
+  if (!bridge_linked()) return
   stateDue = true
-  $.clock.after(100, () => {
-    stateDue = false
-    void (async () => bridge_post_state($, await pane_state($)))()
+  if (pushing) return
+  pushing = true
+  $.clock.after(delayMs, () => {
+    void (async () => {
+      try {
+        while (stateDue && bridge_linked()) {
+          stateDue = false
+          const took = bridge_taken()
+          await bridge_post_state($, await pane_state($), took)
+        }
+      } catch {
+        // the pane could not be read or sent; the next change pushes again
+      } finally {
+        pushing = false
+      }
+    })()
   })
 }
 
@@ -487,7 +510,7 @@ async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks):
   }
 
   if (isAuto) {
-    await update($, folded, current => auto_fold_ids(start, afterItems, current, true))
+    await update($, folded, current => auto_unfold_ids(start, afterItems, auto_fold_ids(start, afterItems, current, true)))
   }
 
   const asked = isAuto ? newly_asked(before, afterItems) : []

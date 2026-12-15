@@ -74,7 +74,7 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 | Direction | Request | Body | Meaning |
 |---|---|---|---|
 | plugin → ext | `POST /hello` | `{ v, session, pluginVersion, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
-| plugin → ext | `POST /state` | `{ v, session, seq, pane }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `seq` grows by one each time; the extension ignores an older one. |
+| plugin → ext | `POST /state` | `{ v, session, seq, pane, taken }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `seq` grows by one each time; the extension ignores an older one. The plugin posts one at a time, reading each pane after the last post, so a higher `seq` is never an older pane. `taken` is how many of the view's actions (counted as `/actions` counts them) the plugin had applied when it read the pane; after a batch of actions it posts a pane even when they changed nothing. |
 | plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
 | plugin → ext | `GET /actions?session=&after=` | `{ v, next, actions }` | A long poll: answered at once when actions wait after the `after`-th, else held up to 25 s. The plugin asks again with `after=next`; an action is dropped only once a later ask shows it arrived, so a lost answer is sent again. (The mods API's fetch resolves once the body is read, so a held stream can't be read line by line.) |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
@@ -159,13 +159,15 @@ so a tab's label matches a listed title whole or by that cut form.
   directory; web links open in the browser.
 - Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has Expand all,
   Collapse all and Expand open, each acting once. On Tasks, Smart expand (✓ when on; setting
-  `autoClose`) is the standing behaviour: while the agent works, a branch folds when it finishes and a
-  new decision opens; off, the tree stays as the person leaves it. Fold state lives in the plugin, so
+  `autoClose`) is the standing behaviour: while the agent works, a branch folds when it finishes, a
+  folded branch opens when new work lands under it (an item added, started or reopened there), and a
+  new decision opens. It acts only on those changes: a fold or open row the person set stays until one
+  comes, and it never opens or closes a task's details. Off, the tree stays as the person leaves it. Fold state lives in the plugin, so
   the plugin pane and the view agree.
 - A click shows at once. The extension tells the view how many clicks the plugin hasn't been sent yet
   (`queued`, shown as a line under the bar) and how many it should keep showing (`holding`: those plus
-  the ones the plugin has taken but not yet answered with a newer pane, for up to 3 s), so a pane that
-  comes in between doesn't undo the click.
+  the ones the plugin has taken but not yet answered with a pane whose `taken` covers them, for up to
+  3 s), so a pane that comes in between doesn't undo the click.
 - A status filter (a dropdown of checkboxes: active, open, waiting, done, dropped) picks which rows the
   task tree shows; a row whose status is filtered out still shows while anything under it is shown. It
   is saved with the conversation (setting `hidden`); the plugin pane's Hide done follows it.
