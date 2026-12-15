@@ -232,7 +232,9 @@ export class BridgeServer {
     if (seq <= s.seq) return [200, { v: PROTOCOL, kept: false }]
     s.seq = seq
     s.pane = msg.pane as PaneState
-    s.settling = undefined
+    // a pane read before the plugin applied the latest clicks still has them laid over it in the view
+    const left = typeof msg.taken === 'number' ? Math.max(0, (s.sent ?? 0) - msg.taken) : 0
+    s.settling = left > 0 && s.settling !== undefined ? { count: Math.min(left, s.settling.count), since: s.settling.since } : undefined
     const items = s.pane?.tasks?.items?.length ?? 0
     const notes = s.pane?.tasks?.notes?.length ?? 0
     this.log(`state ${seq}: session ${s.id}, ${items} items, ${notes} notes`)

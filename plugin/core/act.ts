@@ -7,7 +7,7 @@ import type { HostProfile } from './capabilities.ts'
 import type { Action } from './protocol.ts'
 import { ASK_AT, COMPACT_DEPTHS } from './protocol.ts'
 import { PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
-import { NOTE_ID, PATH_ID, apply, auto_fold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
+import { NOTE_ID, PATH_ID, apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
@@ -51,7 +51,7 @@ export function migrate_saved(saved: Saved): Saved {
 }
 
 // A change to the tree, with what follows it: open rows and folds follow renamed ids, a closed
-// branch folds when auto-close is on, and auto-compact comes due when a task at its depth closes.
+// branch folds and one that gets new work unfolds when auto-close is on, and auto-compact comes due when a task at its depth closes.
 export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: HostProfile): Saved {
   const before = saved.tasks.items
   const tasks = change(saved.tasks)
@@ -64,7 +64,7 @@ export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: 
     next = { ...next, compactDue: true }
   }
   if (next.autoClose ?? true) {
-    next = { ...next, folded: auto_fold_ids(start, tasks.items, next.folded ?? [], true) }
+    next = { ...next, folded: auto_unfold_ids(start, tasks.items, auto_fold_ids(start, tasks.items, next.folded ?? [], true)) }
   }
   // a decision just put to the person opens, so its question shows without a click
   const asked = (next.autoClose ?? true) ? newly_asked(before, tasks.items) : []

@@ -844,6 +844,28 @@ test('auto-close leaves a parent its own status when its children close, and fol
   await ui.unmount()
 })
 
+test('smart expand keeps a fold the person set until new work lands under it, then opens that branch', async ($, on) => {
+  quiet(on)
+  await run($, [
+    { op: 'add', title: 'Root' },
+    { op: 'add', parent: 'T.1', title: 'Leaf one' },
+    { op: 'add', title: 'Other' },
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'fold-T.1', link: { href: 'https://act.invalid/fold/T.1' } })
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
+
+  // work elsewhere leaves the fold as the person set it
+  await run($, [{ op: 'update', id: 'T.2', status: 'active' }, { op: 'add', parent: 'T.2', title: 'Elsewhere' }])
+  expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
+
+  // a new item under it opens the branch
+  await run($, [{ op: 'add', parent: 'T.1', title: 'Leaf two' }])
+  expect(await ui.find({ key: 'ref-T.1.2' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('with auto-close off, parents stay open and nothing folds', async ($, on) => {
   quiet(on)
   await run($, [

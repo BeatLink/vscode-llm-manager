@@ -449,7 +449,7 @@ function tasks_card(pane: PaneState): HTMLElement {
     link_button(
       smart ? '✓ Smart expand' : 'Smart expand',
       () => soon(p => (p.autoClose = !smart), { type: 'setting', key: 'autoClose', value: !smart }),
-      smart ? 'On: while the agent works, finished branches fold and new decisions open; press to turn off' : 'Off: the tree stays as you leave it; press to fold finished branches and open new decisions as they come',
+      smart ? 'On: finished branches fold, branches with new work open and new decisions open; your own folds stay until one of those happens. Press to turn off' : 'Off: the tree stays as you leave it; press to fold finished branches and open new work and decisions as they come',
       smart ? 'ghost on' : 'ghost',
     ),
   )

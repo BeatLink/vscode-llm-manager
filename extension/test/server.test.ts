@@ -117,3 +117,19 @@ test('a click the plugin has taken is held until its new pane comes, so the view
   assert.equal(unsettled(s()), 1)
   assert.equal(unsettled(s(), Date.now() + SETTLE_MS + 1), 0)
 })
+
+test('a pane read before the plugin applied a click does not settle it; one that says it took it does', async () => {
+  await call('POST', '/hello', { v: PROTOCOL, session: 's10', pluginVersion: '', cwd: '/r' })
+  const s = () => server.sessions.get('s10')!
+
+  server.queue('s10', { type: 'expand', id: 'T.1', on: false })
+  await call('GET', '/actions?session=s10&after=0')
+  assert.equal(unsettled(s()), 1)
+
+  // a push read before the click was applied (taken 0 of 1): the view keeps laying the click over it
+  await call('POST', '/state', { v: PROTOCOL, session: 's10', seq: 1, pane: { tasks: { items: [] } }, taken: 0 })
+  assert.equal(unsettled(s()), 1, 'still held: that pane predates the click')
+
+  await call('POST', '/state', { v: PROTOCOL, session: 's10', seq: 2, pane: { tasks: { items: [] } }, taken: 1 })
+  assert.equal(unsettled(s()), 0, 'the pane that took it settles it')
+})
