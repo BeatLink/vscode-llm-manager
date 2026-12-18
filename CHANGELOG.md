@@ -4,6 +4,13 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.54.2
+
+- A pull request merged with `gh pr merge` is said in the conversation (*PR #6 … is now done:
+  merged*), as a merge the poll sees is.
+- `gh pr merge --auto` no longer marks the PR merged at once: it stays waiting (*auto-merge on*)
+  until the poll sees GitHub merge it.
+
 ## 0.54.1
 
 - **Watches keep going.** The minute's check of pull requests, runs and commits restarts itself:

@@ -387,6 +387,7 @@ test('worktrees, commits and PRs are tracked under the active item and closed wh
     'gh pr merge 42 --squash': '',
     'git worktree remove .claude/worktrees/fix': '',
   }
+  const rows = mock.session(on)
   on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
     e.tool === 'Bash'
       ? ({ result: { stdout: outputs[e.command ?? ''] ?? '', stderr: '' }, text: '', isError: false }) as never
@@ -409,6 +410,22 @@ test('worktrees, commits and PRs are tracked under the active item and closed wh
   expect(tree).toMatch(/    T.1\.1\.1 \[done\] Worktree fix \(landed\)/)
   expect(tree).toMatch(/      T.1\.1\.1\.1 \[done\] Commit fix: the thing \(1a2b3c4\)/)
   expect(tree).toMatch(/      T.1\.1\.1\.2 \[done\] PR #42 Fix the thing \(merged\)/)
+  // the merge is said in the conversation, as a poll's is
+  expect(JSON.stringify(rows.appended())).toMatch(/T.1.1.1.2 \(PR #42 Fix the thing\) is now done: merged/)
+})
+
+test('gh pr merge --auto leaves the PR waiting for the poll to see the merge', async ($, on) => {
+  quiet(on)
+  const rows = mock.session(on)
+  on('tool.call', (_: unknown, e: { command?: string }) =>
+    ({ result: { stdout: e.command?.includes('create') === true ? 'https://github.com/o/r/pull/7' : '', stderr: '' }, text: '', isError: false }) as never,
+  )
+  await run($, [{ op: 'add', title: 'Ship', status: 'active' }])
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --title "Ship it" --body x' })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr merge 7 --auto --rebase' })
+
+  expect(await run($, [])).toMatch(/T.1.1 \[waiting\] PR #7 Ship it \(auto-merge on: merges when CI passes\)/)
+  expect(JSON.stringify(rows.appended())).not.toMatch(/is now done/)
 })
 
 test('a commit outside a worktree is done at once and a failed call tracks nothing', async ($, on) => {

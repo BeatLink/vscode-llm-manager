@@ -216,7 +216,10 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
       const n = (w[gh + 3] ?? '').match(/(\d+)$/)?.[1]
       const item = n === undefined ? undefined : [...items].reverse().find(i => i.ref?.endsWith(`#${n}`) === true)
 
-      if (item !== undefined) {
+      // --auto only asks GitHub to merge once the checks pass: the poll sees the merge itself
+      if (item !== undefined && w.includes('--auto')) {
+        ops.push({ op: 'update', id: item.id, status: 'waiting', note: 'auto-merge on: merges when CI passes' })
+      } else if (item !== undefined) {
         ops.push({ op: 'update', id: item.id, status: 'done', note: 'merged' })
       }
     }
