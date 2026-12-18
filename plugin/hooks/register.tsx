@@ -2347,6 +2347,14 @@ export const register: Register = on => {
 
         if (JSON.stringify(after) !== JSON.stringify(before)) {
           await write_tasks($, s => track(s, steps, output, facts, hasFailed))
+          // a pull request this command merged is said in the conversation, as a poll's merge is
+          for (const item of after.items) {
+            const was = before.items.find(i => i.id === item.id)
+            if (item.ref?.startsWith('pr:') === true && item.status === 'done' && was !== undefined && was.status !== 'done') {
+              dbg($, 'settle', `${item.id} ${item.ref} → done: ${item.note} (from the command)`)
+              await tell($, `${item.id} (${item.title}) is now done: ${item.note}.`)
+            }
+          }
         }
       }
 

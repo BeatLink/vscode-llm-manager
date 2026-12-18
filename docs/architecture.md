@@ -85,6 +85,8 @@ A hook on Claude's Bash tool calls reads each command (`git worktree add/remove`
 `gh pr create`, `gh pr merge`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
 adds or closes items under the deepest active task. Open PR items are polled every minute with
 `gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
+A `gh pr merge` closes its PR item at once and says so; with `--auto` the item waits instead, since
+GitHub merges only once the checks pass, and the poll closes it then.
 
 The poll is a `$.clock.every`, and the engine ends one for good when a period is refused and stops
 it at a hot reload. So each prompt, turn, click in the pane or the view, and `tasks` call checks the
