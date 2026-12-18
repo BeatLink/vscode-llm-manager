@@ -699,6 +699,13 @@ ul.notes .id {
 .details-note.external {
   color: var(--external);
 }
+.details-check {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.details-check.failed {
+  color: var(--vscode-errorForeground);
+}
 .details.asking {
   border-color: var(--yellow);
 }

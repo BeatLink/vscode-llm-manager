@@ -52,6 +52,9 @@ export type McpServer = {
 }
 export type McpSettings = { offAtStart: boolean; startOn: string[] }
 
+// a watch's last check (core/debug.ts)
+export type WatchCheck = { at: number; error?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'vscode-llm-manager': {
@@ -85,6 +88,7 @@ declare module 'claude-code' {
       // the session's MCP servers, and the person's choices for them (mirrored from the store)
       mcpServers: McpServer[]
       mcpSettings: McpSettings
+      watchChecks: Record<string, WatchCheck>
     }
   }
 }

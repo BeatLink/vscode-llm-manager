@@ -193,6 +193,10 @@ The plugin follows what Claude starts and reports when it ends, without Claude p
   run or every run on a commit or tag (`pr:owner/repo#12`, `run:owner/repo/<id>`,
   `ci:owner/repo@<sha or tag>`, or the GitHub URL), and the plugin checks it the same way.
 
+An expanded watched task says when it was last checked, or why the check failed. If the minute's
+check ever stops, the next prompt or click starts it again and checks at once. What the plugin did
+is logged to `~/.claude/plugins/logs/vscode-llm-manager/<session id>.log` (and to `claude --debug`).
+
 Each change arrives in the conversation as a message, so Claude picks up where the work left off.
 Antigravity follows git, pull requests and CI the same way; it has no background commands to watch.
 

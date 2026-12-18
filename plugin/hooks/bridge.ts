@@ -8,6 +8,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import {
+  POLL_HOLD_MS,
   PROTOCOL,
   info_name,
   is_window_info,
@@ -16,6 +17,7 @@ import {
   socket_name,
 } from '../core/protocol.ts'
 import type { Action, ActionsReply, ActivityKind, HelloReply, PaneState, WindowInfo } from '../core/protocol.ts'
+import { dbg } from './debug.ts'
 
 type Link = { socket: string; session: string; extensionVersion: string }
 
@@ -29,16 +31,26 @@ let taken = 0
 
 const URL = 'http://vscode-llm-manager'
 
-async function send($: EngineInterface, socket: string, method: string, path: string, body?: unknown): Promise<string | undefined> {
+// `timeoutMs`: give up after that long (a post the view never answers would hold every later one)
+async function send($: EngineInterface, socket: string, method: string, path: string, body?: unknown, timeoutMs?: number): Promise<string | undefined> {
   try {
-    const r = await $.http.fetch(`${URL}${path}`, {
+    const fetched = $.http.fetch(`${URL}${path}`, {
       method,
       socketPath: socket,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
+    const r = timeoutMs === undefined ? await fetched : await Promise.race([fetched, $.clock.sleep(timeoutMs).then(() => undefined)])
+    // the search for the window tries every socket it finds: its misses are not worth a line
+    const quiet = path === '/hello'
+    if (r === undefined) {
+      if (!quiet) dbg($, 'link', `${method} ${path}: no answer in ${timeoutMs} ms`)
+      return undefined
+    }
+    if (!r.ok && !quiet) dbg($, 'link', `${method} ${path.split('?')[0]}: HTTP ${r.status}`)
     return r.ok ? r.text : undefined
-  } catch {
+  } catch (e) {
+    if (path !== '/hello') dbg($, 'link', `${method} ${path.split('?')[0]}: ${String(e)}`)
     return undefined
   }
 }
@@ -159,20 +171,25 @@ async function current($: EngineInterface): Promise<Link | undefined> {
 
 // `took` is bridge_taken() read before the pane was: the extension keeps showing the view's later
 // clicks over this pane until one that has taken them comes.
-export async function bridge_post_state($: EngineInterface, pane: PaneState, took: number): Promise<void> {
+// Whether the view took it; a post that fails drops the link, which the retry makes again
+export async function bridge_post_state($: EngineInterface, pane: PaneState, took: number): Promise<boolean> {
   const l = await current($)
-  if (l === undefined) return
+  if (l === undefined) return false
   seq += 1
-  const ok = await send($, l.socket, 'POST', '/state', { v: PROTOCOL, session: l.session, seq, pane, taken: took })
+  const ok = await send($, l.socket, 'POST', '/state', { v: PROTOCOL, session: l.session, seq, pane, taken: took }, POST_TIMEOUT_MS)
   if (ok === undefined) drop()
+  return ok !== undefined
 }
+
+const POST_TIMEOUT_MS = 10_000
 
 // One long poll: the actions that came since the last answer (none when the hold ran out), or
 // undefined once the link is gone.
 export async function bridge_actions($: EngineInterface): Promise<Action[] | undefined> {
   const l = link
   if (l === undefined) return undefined
-  const reply = await send($, l.socket, 'GET', `/actions?session=${encodeURIComponent(l.session)}&after=${after}`)
+  // the view holds this for POLL_HOLD_MS when it has no clicks; one held far longer is lost
+  const reply = await send($, l.socket, 'GET', `/actions?session=${encodeURIComponent(l.session)}&after=${after}`, undefined, POLL_HOLD_MS * 3)
   if (link !== l) return undefined
   if (reply === undefined) {
     drop()

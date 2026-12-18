@@ -7,6 +7,7 @@ import { pane_act, with_tasks } from '../core/act.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
+import { ago, check_label, debug_add, debug_line, debug_path, poll_stalled } from '../core/debug.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -701,6 +702,47 @@ test('open PRs are polled: CI and review in the note, a merge closes the item an
   expect(await run($, [])).toMatch(/T.1.2 \[done\] PR #8 Real \(merged\)/)
   expect(await run($, [])).toMatch(/T.1.1 \[waiting\] PR #7 Ship it \(CI and merge\)/)
   expect(JSON.stringify(rows.appended())).toMatch(/T.1.2 \(PR #8 Real\) is now done: merged/)
+})
+
+test('watch checks: when each was checked, a failed gh says why, and a stalled poll is seen', async () => {
+  expect(check_label(undefined, 1_000)).toBe('not checked yet')
+  expect(check_label({ at: 0 }, 42_000)).toBe('checked 42 s ago')
+  expect(check_label({ at: 0, error: 'HTTP 502' }, 5 * 60_000)).toBe('check failed 5 min ago: HTTP 502')
+  expect(ago(3 * 3_600_000)).toBe('3 h ago')
+  expect(poll_stalled(0, 120_000, 60_000)).toBe(false)
+  expect(poll_stalled(0, 120_001, 60_000)).toBe(true)
+
+  const log = { lines: [] as string[] }
+  for (let i = 0; i < 5; i++) debug_add(log, `l${i}`, 3)
+  expect(log.lines).toEqual(['l2', 'l3', 'l4'])
+  expect(debug_line(0, 'poll', 'a\n  b')).toBe('1970-01-01T00:00:00.000Z poll   a ⏎ b')
+  expect(debug_path('/home/x', 'abc')).toBe('/home/x/.claude/plugins/logs/vscode-llm-manager/abc.log')
+})
+
+test('a watched item shows its last check in the pane, and a failed gh call shows its error', async ($, on) => {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  const clock = mock.clock(on)
+  mock.session(on)
+  mock.store(on)
+  let fail = false
+  const view = { state: 'OPEN', reviewDecision: '', statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: null }] }
+  on('process.run', () => ({ value: fail ? { exitCode: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway\nmore' } : { exitCode: 0, stdout: JSON.stringify(view), stderr: '' } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  await run($, [{ op: 'add', title: 'PR #8 Real', status: 'waiting', ref: 'pr:o/r#8' } as never])
+  await clock.advance(60_000)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
+  expect((await ui.find({ key: 'detail-T.1' }))?.text).toMatch(/CI runningpr:o\/r#8 · checked \d+ s ago/)
+
+  fail = true
+  await clock.advance(60_000)
+  expect((await ui.find({ key: 'detail-T.1' }))?.text).toMatch(/pr:o\/r#8 · check failed \d+ s ago: HTTP 502: Bad Gateway/)
+  await ui.unmount()
 })
 
 test('comments on a task show under it when expanded, the person first and Claude replying', async ($, on) => {
