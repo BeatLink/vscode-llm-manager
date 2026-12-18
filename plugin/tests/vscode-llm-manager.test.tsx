@@ -6,6 +6,7 @@ import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from 
 import { pane_act, with_tasks } from '../core/act.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
+import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -1595,4 +1596,124 @@ test('a command left in the background gets a task that its notification closes'
 
   await $.prompt.submit({ text: '<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command "npm test" completed (exit code 0)</summary>\n</task-notification>' } as never)
   expect(await run($, [])).toMatch(/T\.1\.1 \[done\] Run the tests \(exit 0\)/)
+})
+
+// ---------------------------------------------------------------- MCP servers
+
+test('mcp: tool names, holds, counts and the tools left once a server is off', () => {
+  expect(tool_segment('claude.ai Claude Docs')).toBe('claude_ai_Claude_Docs')
+  expect(tool_segment('x-dev')).toBe('x-dev')
+  expect(segment_of('mcp__claude_ai_Claude_Docs__read')).toBe('claude_ai_Claude_Docs')
+  expect(segment_of('Bash')).toBeUndefined()
+
+  const on = settings_of(undefined)
+  expect(on).toEqual({ offAtStart: true, startOn: [] })
+  expect(should_hold('x-dev', on, true, 'vscode-llm-manager')).toBe(true)
+  expect(should_hold('x-dev', on, false, 'vscode-llm-manager')).toBe(false)
+  expect(should_hold('x-dev', { offAtStart: true, startOn: ['x-dev'] }, true, 'vscode-llm-manager')).toBe(false)
+  expect(should_hold('x-dev', { offAtStart: false, startOn: [] }, true, 'vscode-llm-manager')).toBe(false)
+  expect(should_hold('plugin:vscode-llm-manager:x', on, true, 'vscode-llm-manager')).toBe(false)
+
+  const tools = [
+    { name: 'Bash', mcp: false },
+    { name: 'mcp__vscode-llm-manager__tasks', mcp: true },
+    { name: 'mcp__claude_ai_Claude_Docs__read', mcp: true },
+    { name: 'mcp__claude_ai_Claude_Docs__batch', mcp: true },
+    { name: 'mcp__npm__search', mcp: true },
+  ]
+  const list = with_tools([{ name: 'claude.ai Claude Docs', status: 'on' }, { name: 'x-dev', status: 'held' }], tools, 'vscode-llm-manager')
+  expect(list).toEqual([
+    { name: 'claude.ai Claude Docs', status: 'on', tools: 2 },
+    { name: 'x-dev', status: 'held' },
+    { name: 'npm', status: 'on', tools: 1 },
+  ])
+  expect(without_off(tools, ['claude.ai Claude Docs']).map(t => t.name)).toEqual(['Bash', 'mcp__vscode-llm-manager__tasks', 'mcp__npm__search'])
+})
+
+// The test's $ raises neither mcp.connect nor tool.list as the engine does, so the hold at the start
+// and the tools left out are covered by should_hold and without_off above. Here the servers come in
+// through the plugin's own read of the tool list at the start, as after a reload.
+function mcp_session(on: any, kv: Record<string, unknown> = {}) {
+  quiet(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  shared_store(on, kv)
+  const told = mock.session(on)
+  const invalidated: string[] = []
+  on('ui.invalidate', (_: unknown, e: { event: string }) => (invalidated.push(e.event), { value: undefined }))
+  on('tool.list', () => ({
+    value: [
+      { name: 'Bash', description: 'shell', mcp: false },
+      { name: 'mcp__vscode-llm-manager__tasks', description: 'tasks', mcp: true },
+      { name: 'mcp__docs__read', description: 'read', mcp: true },
+      { name: 'mcp__docs__write', description: 'write', mcp: true },
+    ],
+  }))
+  return { told, invalidated }
+}
+
+test('mcp: the card lists the servers in the session; Switch off takes the tools of one out, Switch on puts them back', async ($, on) => {
+  const { told, invalidated } = mcp_session(on)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ key: 'mcp-docs' })).toBeDefined()
+    // the plugin's own tools are not a server to switch
+    expect(await ui.find({ key: 'mcp-vscode-llm-manager' })).toBeUndefined()
+    expect(await ui.find({ key: 'mcp-switch-docs', label: /Switch off/ })).toBeDefined()
+    await ui.unmount()
+  }
+
+  let ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'mcp-switch-docs' })
+  await ui.unmount()
+  expect(invalidated).toEqual(['tool.list'])
+  expect(JSON.stringify(told.appended())).toMatch(/switched off MCP server docs/)
+
+  ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ key: 'mcp-switch-docs', label: /Switch on/ })).toBeDefined()
+  await ui.press({ key: 'mcp-switch-docs' })
+  expect(await ui.find({ key: 'mcp-switch-docs', label: /Switch off/ })).toBeDefined()
+  await ui.unmount()
+  expect(invalidated).toEqual(['tool.list', 'tool.list'])
+  expect(JSON.stringify(told.appended())).toMatch(/switched on MCP server docs/)
+})
+
+test('mcp: All off switches every server off; Off at start and Starts on are kept in the store', async ($, on) => {
+  const kv: Record<string, unknown> = {}
+  mcp_session(on, kv)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'mcp-all-off' })
+  expect(await ui.find({ key: 'mcp-switch-docs', label: /Switch on/ })).toBeDefined()
+  expect(await ui.find({ key: 'mcp-all-off' })).toBeUndefined()
+  await ui.press({ key: 'mcp-start-docs' })
+  expect(kv['mcp-settings']).toEqual({ offAtStart: true, startOn: ['docs'] })
+  await ui.press({ key: 'mcp-off-at-start' })
+  expect(kv['mcp-settings']).toEqual({ offAtStart: false, startOn: ['docs'] })
+  await ui.unmount()
+})
+
+test('mcp: a usage question offers switching MCP servers off, which compacts', async ($, on) => {
+  weekly_at_85(on)
+  shared_store(on, {})
+  mock.session(on)
+  mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
+  on('ui.invalidate', () => ({ value: undefined }))
+  on('tool.list', () => ({ value: [{ name: 'mcp__docs__read', description: 'read', mcp: true }] }))
+  const submitted: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (submitted.push(e.text), { text: e.text }) as never)
+  let compacted = 0
+  on('session.compact', () => ((compacted += 1), { skip: 'test' }) as never)
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  expect(await run($, [])).toMatch(/D.1 \[decision, waiting\] Weekly usage at 85%/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'pick-list-D.1-3' })
+  await ui.unmount()
+  expect(compacted).toBe(1)
+  expect(submitted.join('\n')).toMatch(/Switch off MCP servers and reduce token usage\. MCP servers docs are off/)
 })

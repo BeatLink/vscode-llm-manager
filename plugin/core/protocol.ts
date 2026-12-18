@@ -6,6 +6,7 @@
 // the installed plugin and the extension build from the same text. No Node or engine imports.
 
 import type { HostCapabilities, HostId } from './capabilities.ts'
+import type { McpPane } from './mcp.ts'
 import type { ContextFill, NoteKind, Saved, UsageWindow } from './types.ts'
 
 // The bridge's own version. Both halves refuse a message with another one; the plugin then keeps
@@ -27,7 +28,8 @@ export type SessionInfo = { id: string; transcript?: string; scratchpad?: string
 // which agent the pane belongs to, so the view names it and shows only the controls its host has
 export type HostInfo = { id: HostId; agent: string; capabilities: HostCapabilities }
 
-export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo; host?: HostInfo }
+// mcp: the session's MCP servers, where the host switches them (absent from plugins before 0.54)
+export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo; host?: HostInfo; mcp?: McpPane }
 
 // The choices both panes offer for auto-compact's depth and the usage thresholds.
 export const COMPACT_DEPTHS = [
@@ -88,6 +90,12 @@ export type Action =
   | { type: 'lean'; on: boolean }
   | { type: 'pause'; at: number }
   | { type: 'resume' | 'clearResume' }
+  // MCP servers (hosts with mcpControl): one switched on or off now; all of them off now; the
+  // servers held at each session's start, and the ones that start on anyway
+  | { type: 'mcp'; server: string; on: boolean }
+  | { type: 'mcpAllOff' }
+  | { type: 'mcpOffAtStart'; on: boolean }
+  | { type: 'mcpStartOn'; server: string; on: boolean }
 
 // GET /actions?session=<id>&after=<n> answers the actions after the n-th, and `next` to ask
 // after next time. An empty list means the hold ran out; the plugin asks again.

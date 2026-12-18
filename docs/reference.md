@@ -94,6 +94,7 @@ Claude reads on its next turn.
 | press Sync tasks | prompt: update the tree to match the conversation, changing no code |
 | press Summarize | prompt: print About, Done, Open and a one-line Next, changing nothing |
 | press Proceed | prompt: carry out the step last recommended, without asking again |
+| switch an MCP server off or on | note: `The person switched off MCP server docs in the conversation pane: ...` |
 | press Finalize | note with the close-out rules, then prompt: `Finalize this conversation now.` |
 
 The pane also tells Claude, on its own:

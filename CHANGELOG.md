@@ -4,6 +4,16 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.54.0
+
+- **MCP servers.** A new MCP servers card, in the pane and the VS Code view, lists the session's MCP
+  servers with their state and tool count. Every server is held at the start of each session (*Off
+  at start*, on by default), so none costs context until you switch it on; star a server to let it
+  start on. *Switch off* takes a connected server's tools out of the session, *All off* does so for
+  every one.
+- A usage question has a fourth answer, *Switch off MCP servers and reduce token usage*: Lean mode,
+  every MCP server off, and a compaction so their tools leave the context.
+
 ## 0.53.2
 
 - A fold or an opened row in the VS Code view stays as you set it: a pane the plugin read before your

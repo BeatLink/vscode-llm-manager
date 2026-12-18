@@ -1,4 +1,11 @@
 export const USAGE_OPTIONS = ['Reduce token usage', 'Halt and resume at reset', 'Stop and wait for instructions']
+// Where the host switches MCP servers, a usage question also offers switching them all off (and
+// compacting, so their tools leave the context) on top of working leaner
+export const USAGE_MCP_OFF = 'Switch off MCP servers and reduce token usage'
+export function usage_options(mcp: boolean): string[] {
+  return mcp ? [...USAGE_OPTIONS, USAGE_MCP_OFF] : USAGE_OPTIONS
+}
+
 export const RESET_OPTIONS = ['Resume where it stopped', 'Wait for my instructions']
 
 export const LEAN_MODE_INSTRUCTION =
