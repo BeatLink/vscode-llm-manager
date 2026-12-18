@@ -73,7 +73,21 @@ import {
   usage_label,
   usage_order,
   worktree_path,
+  MCP_SETTINGS_KEY,
+  USAGE_MCP_OFF,
+  mcp_off_message,
+  mcp_on_message,
+  mcp_status_label,
+  off_names,
+  settings_of,
+  should_hold,
+  sort_servers,
+  upsert,
+  usage_options,
+  with_tools,
+  without_off,
 } from '../core/index.ts'
+import type { McpServer, McpSettings, McpStatus } from '../core/index.ts'
 import { drawn, home_now } from './media.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
@@ -112,6 +126,9 @@ const noteKind = atom({ plugin: 'vscode-llm-manager', key: 'noteKind' } as const
 const companion = atom({ plugin: 'vscode-llm-manager', key: 'companion' } as const, { linked: false, extensionVersion: '' })
 const showHere = atom({ plugin: 'vscode-llm-manager', key: 'showHere' } as const, false)
 const offerExtension = atom({ plugin: 'vscode-llm-manager', key: 'offerExtension' } as const, false)
+// the session's MCP servers as the plugin has seen them, and the person's choices (kept in the store)
+const mcpServers = atom({ plugin: 'vscode-llm-manager', key: 'mcpServers' } as const, [] as McpServer[])
+const mcpSettings = atom({ plugin: 'vscode-llm-manager', key: 'mcpSettings' } as const, { offAtStart: true, startOn: [] } as McpSettings)
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
@@ -177,6 +194,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     context: await read($, context),
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
+    ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
   }
 }
 
@@ -200,6 +218,21 @@ async function act($: EngineInterface, action: Action): Promise<void> {
       await answer($, it, action.text)
       return
     }
+  }
+
+  switch (action.type) {
+    case 'mcp':
+      await mcp_switch($, action.server, action.on)
+      return
+    case 'mcpAllOff':
+      await mcp_all_off($, false)
+      return
+    case 'mcpOffAtStart':
+      await mcp_settings_set($, s => ({ ...s, offAtStart: action.on }))
+      return
+    case 'mcpStartOn':
+      await mcp_settings_set($, s => ({ ...s, startOn: action.on ? [...new Set([...s.startOn, action.server])] : s.startOn.filter(x => x !== action.server) }))
+      return
   }
 
   const before = { ...(await saved_now($)), compactDue: await read($, compactDue) }
@@ -728,6 +761,12 @@ async function resume_after_limit($: EngineInterface): Promise<void> {
 }
 
 async function usage_reply($: EngineInterface, item: Item, reply: string): Promise<string> {
+  if (reply === USAGE_MCP_OFF) {
+    await update($, leanMode, () => true)
+    const names = await mcp_all_off($, true)
+    return `${reply}. ${names.length === 0 ? 'No MCP server was on.' : `MCP servers ${names.join(', ')} are off and the conversation is compacting so their tools leave the context; don't call them.`} ${LEAN_MODE_INSTRUCTION}`
+  }
+
   if (reply === USAGE_OPTIONS[0]) {
     await update($, leanMode, () => true)
     return `${reply}. ${LEAN_MODE_INSTRUCTION}`
@@ -885,8 +924,8 @@ async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): 
             op: 'add',
             kind: 'decision',
             title: `${usage_label(w.kind)} usage at ${w.percentUsed}%: how should Claude go on?`,
-            description: `The ${usage_label(w.kind).toLowerCase()} limit passed the ${limit}% threshold${w.resetsAt === undefined ? '' : `; it resets at ${w.resetsAt}`}. Reduce keeps working leaner, Halt stops now and resumes at the reset, Stop waits for new instructions.`,
-            options: USAGE_OPTIONS,
+            description: `The ${usage_label(w.kind).toLowerCase()} limit passed the ${limit}% threshold${w.resetsAt === undefined ? '' : `; it resets at ${w.resetsAt}`}. Reduce keeps working leaner, Halt stops now and resumes at the reset, Stop waits for new instructions${CAPS.mcpControl === true ? ', Switch off MCP servers works leaner with every MCP server off and compacts so their tools leave the context' : ''}.`,
+            options: usage_options(CAPS.mcpControl === true),
             ref,
           },
         ],
@@ -1069,6 +1108,94 @@ async function tell($: EngineInterface, text: string): Promise<void> {
   await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
 }
 
+// ---------------------------------------------------------------- MCP servers (Claude Code)
+//
+// core/mcp.ts has the rules. The engine asks before it connects each server at a session's start and
+// the plugin holds the ones the person keeps off; switching one on connects it. There is no
+// disconnect: switching a connected server off takes its tools out of the session's tool list.
+
+const OWN = 'vscode-llm-manager'
+
+type Connected = { isConnected: true; server: string } | { isConnected: false; reason: string; message: string }
+const REFUSALS: readonly McpStatus[] = ['disabled', 'auth', 'failed', 'unapproved', 'policy', 'unlisted']
+
+function connected_status(r: Connected | undefined): { status: McpStatus; message?: string } {
+  if (r === undefined) return { status: 'failed' }
+  if (r.isConnected) return { status: 'on' }
+  const status = REFUSALS.find(x => x === r.reason) ?? 'failed'
+  return { status, message: r.message }
+}
+
+async function mcp_settings_now($: EngineInterface): Promise<McpSettings> {
+  return settings_of(await $.store.get(MCP_SETTINGS_KEY).catch(() => undefined))
+}
+
+async function mcp_settings_set($: EngineInterface, change: (s: McpSettings) => McpSettings): Promise<void> {
+  const next = change(await mcp_settings_now($))
+  await $.store.set(MCP_SETTINGS_KEY, next)
+  await update($, mcpSettings, () => next)
+}
+
+async function mcp_put($: EngineInterface, server: McpServer): Promise<void> {
+  await update($, mcpServers, list => upsert(list, server))
+}
+
+// Reads the session's tools into the list: tool counts, and servers no connect was seen for (a
+// reload raises none). This plugin's own tool.list hook is skipped on its own call, so the list
+// still holds the tools of the servers it switched off.
+async function mcp_refresh($: EngineInterface): Promise<void> {
+  const tools = await $.tool.list().catch(() => undefined)
+  if (tools === undefined) return
+  await update($, mcpServers, list => with_tools(list, tools, OWN))
+}
+
+// One server on or off now, from the pane
+async function mcp_switch($: EngineInterface, name: string, on: boolean): Promise<void> {
+  const was = (await read($, mcpServers)).find(s => s.name === name)
+  if (!on) {
+    if (was === undefined || was.status !== 'on') return
+    await mcp_put($, { ...was, status: 'off' })
+    $.ui.invalidate('tool.list')
+    await tell($, mcp_off_message([name]))
+    return
+  }
+  if (was?.status === 'on') return
+  // connected, its tools only taken out: they go back in
+  if (was?.status === 'off') {
+    await mcp_put($, { ...was, status: 'on' })
+    $.ui.invalidate('tool.list')
+    await tell($, mcp_on_message(name))
+    return
+  }
+  $.ui.toast(`Connecting ${name}…`)
+  const got = (await $.mcp.connect(name).catch((e: unknown) => ({
+    isConnected: false as const,
+    reason: 'failed',
+    message: e instanceof Error ? e.message : String(e),
+  }))) as Connected
+  const { status, message } = connected_status(got)
+  await mcp_put($, { name, status, ...(was?.tools === undefined ? {} : { tools: was.tools }), ...(message === undefined ? {} : { message }) })
+  if (status === 'on') {
+    $.ui.invalidate('tool.list')
+    await mcp_refresh($)
+    await tell($, mcp_on_message(name))
+  } else {
+    $.ui.toast(`${name}: ${message ?? status}`)
+  }
+}
+
+// Every server that is on goes off; with compact, the conversation compacts so their tools, already
+// declared to the model, leave the context too. Answers the servers it switched off.
+async function mcp_all_off($: EngineInterface, compact: boolean): Promise<string[]> {
+  const names = (await read($, mcpServers)).filter(s => s.status === 'on').map(s => s.name)
+  if (names.length === 0) return names
+  await update($, mcpServers, list => list.map(s => (s.status === 'on' ? { ...s, status: 'off' as const } : s)))
+  $.ui.invalidate('tool.list')
+  if (compact) await compact_now($)
+  else await tell($, mcp_off_message(names))
+  return names
+}
+
 // ---------------------------------------------------------------- hooks
 
 export const register: Register = on => {
@@ -1086,6 +1213,33 @@ export const register: Register = on => {
     return out
   })
 
+  if (CAPS.mcpControl === true) {
+    // each server the engine is about to connect: held while the person keeps it off at the start
+    on('mcp.connect', async ($, e, next) => {
+      const was = (await read($, mcpServers)).find(s => s.name === e.server)
+      // switched on in this session already: a later raise (a reconnect) goes through
+      const chosen = was !== undefined && was.status !== 'held'
+      if (!chosen && should_hold(e.server, await mcp_settings_now($), next.origin.plugin === 'engine', OWN)) {
+        await mcp_put($, { name: e.server, status: 'held' })
+        return { value: { isConnected: false, reason: 'disabled', message: 'Held by vscode-llm-manager: switch it on in the conversation pane.' } } as never
+      }
+      const done = await next(e)
+      await mcp_put($, { name: e.server, ...connected_status((done as { value?: Connected }).value) })
+      return done
+    })
+
+    // the tool list counts each server's tools and leaves out those of the servers switched off
+    on('tool.list', async ($, e, next) => {
+      const listed = await next(e)
+      if (listed.value === undefined) return listed
+      const list = await read($, mcpServers)
+      const counted = with_tools(list, listed.value, OWN)
+      if (JSON.stringify(counted) !== JSON.stringify(list)) await update($, mcpServers, () => counted)
+      const off = off_names(counted)
+      return off.length === 0 ? listed : { value: without_off(listed.value, off) }
+    })
+  }
+
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA, isDeferred: false })
     if (CAPS.deleteConversation) {
@@ -1101,6 +1255,11 @@ export const register: Register = on => {
     })
     await restore_once($)
     await migrate_ids($)
+    if (CAPS.mcpControl === true) {
+      const ms = await mcp_settings_now($)
+      await update($, mcpSettings, () => ms)
+      await mcp_refresh($)
+    }
     paneHidden = false
     void $.ui.open({ id: PANE, title: 'Conversation' })
     // a reload keeps the pane's state but not the link; it is made again below
@@ -1176,7 +1335,10 @@ export const register: Register = on => {
 
   on('state.set', { plugin: 'vscode-llm-manager' }, async ($, e, next) => {
     const done = await next(e)
-    await save($)
+    // the MCP list is live, not part of the saved pane, and it is written at the start before the
+    // pane is restored: a save then would write an empty pane over the saved one
+    const key = (e as { key?: string }).key
+    if (key !== 'mcpServers' && key !== 'mcpSettings') await save($)
     push_state($)
     return done
   })
@@ -1314,6 +1476,8 @@ export const register: Register = on => {
       />
     )
     const windows = await read($, usage)
+    const mcp_list = CAPS.mcpControl === true ? sort_servers(await read($, mcpServers)) : []
+    const mcp_prefs = await read($, mcpSettings)
     const limits = { session: await read($, threshold), weekly: await read($, weeklyThreshold) }
     const fill = await read($, context)
     // the right-hand column, as wide as the Compact button: a label beside a Select stacks above it
@@ -1886,6 +2050,54 @@ export const register: Register = on => {
             </Box>
           )}
         </Box>
+        {CAPS.mcpControl === true && (
+          <Box key="card-mcp" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+            {heading('mcp', 'MCP servers')}
+            {!shut_sections.includes('mcp') && (
+              <Box key="mcp-tools" flexDirection="row" gap={2} alignItems="center" justifyContent="space-between">
+                <Button
+                  key="mcp-off-at-start"
+                  plain
+                  label={`Off at start: ${mcp_prefs.offAtStart ? 'on' : 'off'}`}
+                  onPress={() => mcp_settings_set($, s => ({ ...s, offAtStart: !s.offAtStart }))}
+                />
+                {mcp_list.some(sv => sv.status === 'on') && <Button key="mcp-all-off" variant="secondary" label="All off" onPress={() => mcp_all_off($, false)} />}
+              </Box>
+            )}
+            {!shut_sections.includes('mcp') && mcp_list.length === 0 && <Text dimColor>No MCP servers seen in this session.</Text>}
+            {!shut_sections.includes('mcp') &&
+              mcp_list.map(sv => {
+                const starts = mcp_prefs.startOn.includes(sv.name)
+                return (
+                  <Box key={`mcp-${sv.name}`} flexDirection="row" gap={2} alignItems="center">
+                    <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                      <Text wrap="truncate-end">{sv.name}</Text>
+                      <Text dimColor size="caption">{mcp_status_label(sv)}</Text>
+                    </Box>
+                    {mcp_prefs.offAtStart && (
+                      <Box flexShrink={0}>
+                        <Button
+                          key={`mcp-start-${sv.name}`}
+                          plain
+                          dimColor={!starts}
+                          label={starts ? '★ starts on' : '☆ starts off'}
+                          onPress={() => mcp_settings_set($, s => ({ ...s, startOn: starts ? s.startOn.filter(x => x !== sv.name) : [...s.startOn, sv.name] }))}
+                        />
+                      </Box>
+                    )}
+                    <Box width={RIGHT} flexShrink={0}>
+                      <Button
+                        key={`mcp-switch-${sv.name}`}
+                        variant="secondary"
+                        label={sv.status === 'on' ? '\u00a0Switch off\u00a0' : '\u00a0Switch on\u00a0'}
+                        onPress={() => mcp_switch($, sv.name, sv.status !== 'on')}
+                      />
+                    </Box>
+                  </Box>
+                )
+              })}
+          </Box>
+        )}
         {CAPS.usageBars && (
           <Box key="card-usage" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
             {heading('usage', 'Usage')}

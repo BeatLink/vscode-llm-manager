@@ -8,6 +8,7 @@ import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMediu
 import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, descendants, is_closed, is_finished, note_title, note_tree, tree_of } from '../../../plugin/core/tree.ts'
 import type { NoteNode, Rolled } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
+import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import type { Where } from './markdown.ts'
@@ -841,6 +842,49 @@ function session_card(pane: PaneState, now: number): HTMLElement {
   return card(pane, 'usage', 'Session', undefined, rows)
 }
 
+// The session's MCP servers (hosts that switch them): each on or off now, all off, and which are held
+// at each session's start. A switch shows at once; the plugin's next pane says how it went.
+function mcp_card(pane: PaneState): HTMLElement[] {
+  const m = pane.mcp
+  if (m === undefined) return []
+  const servers = sort_servers(m.servers)
+  const tools = h(
+    'span',
+    { class: 'tools' },
+    link_button(
+      `Off at start: ${m.offAtStart ? 'on' : 'off'}`,
+      () => soon(p => p.mcp !== undefined && (p.mcp.offAtStart = !m.offAtStart), { type: 'mcpOffAtStart', on: !m.offAtStart }),
+      'Hold every MCP server at the start of each session, but those marked to start on',
+      m.offAtStart ? 'ghost on' : 'ghost',
+    ),
+    servers.some(s => s.status === 'on') &&
+      link_button(
+        'All off',
+        () => soon(p => p.mcp?.servers.forEach(s => s.status === 'on' && (s.status = 'off')), { type: 'mcpAllOff' }),
+        'Switch every MCP server off now: their tools leave this session',
+      ),
+  )
+  const rows = servers.map(s => {
+    const on = s.status === 'on'
+    const starts = m.startOn.includes(s.name)
+    return h(
+      'div',
+      { class: 'session-row mcp-row', 'data-mcp': s.name },
+      h('span', { class: 'label mono', title: s.message ?? s.name }, s.name),
+      h('span', { class: `value mcp-${s.status}` }, mcp_status_label(s)),
+      m.offAtStart &&
+        link_button(
+          starts ? '★ starts on' : '☆ starts off',
+          () => soon(p => p.mcp !== undefined && (p.mcp.startOn = set_in(p.mcp.startOn, s.name, !starts)), { type: 'mcpStartOn', server: s.name, on: !starts }),
+          starts ? 'Held at the start of each session like the others' : 'Let it connect at the start of each session',
+          starts ? 'ghost on' : 'ghost',
+        ),
+      button(on ? 'Switch off' : 'Switch on', () => soon(p => p.mcp?.servers.forEach(x => x.name === s.name && (x.status = on ? 'off' : 'on')), { type: 'mcp', server: s.name, on: !on }), 'secondary', on ? 'Take its tools out of this session' : 'Connect it now'),
+    )
+  })
+  return [card(pane, 'mcp', 'MCP servers', tools, rows.length === 0 ? h('p', { class: 'muted' }, 'No MCP servers seen in this session.') : rows)]
+}
+
 // Where usage has its own card (Claude Code), the ids get a Session card of their own
 function ids_card(pane: PaneState): HTMLElement[] {
   const rows = id_rows(pane)
@@ -995,7 +1039,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
 
   if (focusKey !== undefined) {
     const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)

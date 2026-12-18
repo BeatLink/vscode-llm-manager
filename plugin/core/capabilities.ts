@@ -15,6 +15,8 @@ export interface HostCapabilities {
   sessionIds: boolean
   // the host times a pause's resume itself, so an open page doesn't have to
   scheduledResume: boolean
+  // lists the session's MCP servers and switches them on and off (core/mcp.ts); absent from plugins before 0.54
+  mcpControl?: boolean
 }
 
 export interface HostProfile {
@@ -44,6 +46,7 @@ export const CLAUDE_CODE_HOST: HostProfile = {
     deleteConversation: true,
     sessionIds: true,
     scheduledResume: true,
+    mcpControl: true,
   },
 }
 
@@ -65,5 +68,6 @@ export const ANTIGRAVITY_HOST: HostProfile = {
     deleteConversation: true,
     sessionIds: false,
     scheduledResume: false,
+    mcpControl: false,
   },
 }

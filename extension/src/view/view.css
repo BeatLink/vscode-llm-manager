@@ -1195,6 +1195,33 @@ details.filter[open] > summary::after {
   gap: 8px;
 }
 
+/* the MCP card: a server's name, its state, then its switches on the right */
+.session-row.mcp-row {
+  flex-wrap: nowrap;
+}
+.session-row.mcp-row > .label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+.session-row.mcp-row > .value {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.session-row.mcp-row > .value.mcp-on {
+  color: var(--vscode-testing-iconPassed, inherit);
+}
+.session-row.mcp-row > .ghost.on {
+  font-weight: 600;
+}
+.session-row.mcp-row > button:last-child {
+  flex: 0 0 auto;
+}
+
 /* pacing under the usage bars: set apart by a hairline */
 .pacing {
   margin-top: 8px;

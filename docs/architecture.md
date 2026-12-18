@@ -28,6 +28,7 @@ graph LR
 | `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
 | `core/git.ts` | Reading git and gh commands into worktree, commit and PR items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
+| `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
@@ -82,6 +83,27 @@ A hook on Claude's Bash tool calls reads each command (`git worktree add/remove`
 `gh pr create`, `gh pr merge`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
 adds or closes items under the deepest active task. Open PR items are polled every minute with
 `gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
+
+## MCP servers
+
+The engine raises `mcp.connect` for each server it is about to connect at a session's start; the
+plugin's hook answers without `next` for every server the person keeps off (all of them by default,
+but those starred to start on, and never the plugin's own), so it never connects and `/mcp` lists it
+as held by the plugin. Switch on calls `$.mcp.connect`, which brings a held server in.
+
+There is no disconnect. Switch off marks the server off and invalidates `tool.list`; the plugin's
+`tool.list` hook leaves that server's tools (`mcp__<server>__*`) out of the session's tool pool, for
+the model and every agent. Tools a thread already declared stay declared until a compaction, so the
+usage question's *Switch off MCP servers* option compacts after switching them off.
+
+The list itself is the plugin's: the servers seen at `mcp.connect` (with the engine's answer:
+connected, sign-in needed, failed, off in `/mcp`, ...), and the session's tools read with
+`$.tool.list()` at the start and after a connect, which also finds servers a reload brought in. The
+choices (*Off at start*, the starred servers) are kept in the plugin store, across sessions; which
+servers are on is the session's own.
+
+A server switched off in `/mcp` (`disabledMcpServers` in `~/.claude.json`) stays off: `$.mcp.connect`
+answers `disabled` for it and the card says so.
 
 ## Deleting a conversation
 

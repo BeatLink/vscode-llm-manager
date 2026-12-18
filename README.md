@@ -21,6 +21,10 @@ summarize, carry on or wrap up.
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
 - **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click
   Compact, and a question before you run past a limit.
+- **MCP servers under control.** Every MCP server is held at the start of each session, so none
+  costs context until you switch it on in the pane's MCP servers card; star the ones that should
+  start on. Switch one off mid-session and its tools leave the session. A usage question also offers
+  switching them all off and compacting.
 - **One-click actions:** Sync tasks, Summarize, Proceed, Finalize and Delete.
 - **It survives restarts.** The pane is saved with the conversation and comes back when you resume it.
 

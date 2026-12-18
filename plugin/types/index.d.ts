@@ -43,6 +43,15 @@ export type Tasks = {
   pendingDelete?: string[]
 }
 
+// an MCP server as the pane lists it (core/mcp.ts)
+export type McpServer = {
+  name: string
+  status: 'on' | 'held' | 'off' | 'disabled' | 'auth' | 'failed' | 'unapproved' | 'policy' | 'unlisted'
+  tools?: number
+  message?: string
+}
+export type McpSettings = { offAtStart: boolean; startOn: string[] }
+
 declare module 'claude-code' {
   interface PluginState {
     'vscode-llm-manager': {
@@ -73,6 +82,9 @@ declare module 'claude-code' {
       showHere: boolean
       // offer to install the extension (VS Code, no view after a while, not declined)
       offerExtension: boolean
+      // the session's MCP servers, and the person's choices for them (mirrored from the store)
+      mcpServers: McpServer[]
+      mcpSettings: McpSettings
     }
   }
 }
