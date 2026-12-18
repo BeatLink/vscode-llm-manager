@@ -35,6 +35,8 @@ import {
   watch_query,
   watch_answer,
   is_polled,
+  check_label,
+  poll_stalled,
   focus_of,
   count,
   descendants,
@@ -87,7 +89,8 @@ import {
   with_tools,
   without_off,
 } from '../core/index.ts'
-import type { McpServer, McpSettings, McpStatus } from '../core/index.ts'
+import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
+import { dbg } from './debug.ts'
 import { drawn, home_now } from './media.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
@@ -129,6 +132,10 @@ const offerExtension = atom({ plugin: 'vscode-llm-manager', key: 'offerExtension
 // the session's MCP servers as the plugin has seen them, and the person's choices (kept in the store)
 const mcpServers = atom({ plugin: 'vscode-llm-manager', key: 'mcpServers' } as const, [] as McpServer[])
 const mcpSettings = atom({ plugin: 'vscode-llm-manager', key: 'mcpSettings' } as const, { offAtStart: true, startOn: [] } as McpSettings)
+// each open watch's last check, by ref: live, not part of the saved pane
+const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as const, {} as Record<string, WatchCheck>)
+// the atoms the saved pane leaves out: a write to one saves nothing
+const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks'])
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
@@ -184,6 +191,42 @@ async function save($: EngineInterface): Promise<void> {
   await save_session(store_of($), await $.session.id(), await saved_now($))
 }
 
+// A burst of changes saves once or twice, not once per change: the store is one file for every
+// session, megabytes long, and a tasks call or a poll sets many atoms in a row. A change while a save
+// runs asks for one more after it, which reads the pane then. No timer: a refused one would lose it.
+let saving: Promise<void> | undefined
+let saveDue = false
+
+async function save_soon($: EngineInterface): Promise<void> {
+  if (saving !== undefined) {
+    saveDue = true
+    return
+  }
+  saving = (async () => {
+    do {
+      saveDue = false
+      const t0 = Date.now()
+      try {
+        await save($)
+        const ms = Date.now() - t0
+        if (ms > 250) dbg($, 'save', `slow: ${ms} ms`)
+      } catch (e) {
+        dbg($, 'save', `failed: ${String(e)}`)
+      }
+    } while (saveDue)
+  })()
+  try {
+    await saving
+  } finally {
+    saving = undefined
+  }
+}
+
+// The save still running finishes before the session ends
+async function save_now_if_due(): Promise<void> {
+  await saving?.catch(() => undefined)
+}
+
 // What the companion extension's view draws: the saved pane, and the usage and context it shows.
 async function pane_state($: EngineInterface): Promise<PaneState> {
   const id = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
@@ -195,6 +238,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
+    ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }
 }
 
@@ -307,6 +351,7 @@ function bridge_start($: EngineInterface): void {
 
 async function link_up($: EngineInterface): Promise<void> {
   if (!(await bridge_connect($))) return
+  dbg($, 'link', `linked to the VS Code view (extension ${bridge_extension_version()})`)
   await update($, companion, () => ({ linked: true, extensionVersion: bridge_extension_version() }))
   await update($, offerExtension, () => false)
   push_state($, 0)
@@ -314,13 +359,18 @@ async function link_up($: EngineInterface): Promise<void> {
   for (;;) {
     const actions = await bridge_actions($)
     if (actions === undefined) break
-    for (const action of actions) await act($, action).catch(() => undefined)
+    if (actions.length > 0) {
+      dbg($, 'view', `clicks: ${actions.map(a => a.type).join(', ')}`)
+      void ensure_polling($, 'view click')
+    }
+    for (const action of actions) await act($, action).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
     if (actions.length > 0) {
       bridge_took()
       // answered even when the clicks changed nothing, so the view stops holding them
       push_state($)
     }
   }
+  dbg($, 'link', 'the VS Code view link dropped')
   await update($, companion, () => ({ linked: false, extensionVersion: '' }))
   await place_pane($)
 }
@@ -402,10 +452,14 @@ function push_state($: EngineInterface, delayMs = 100): void {
         while (stateDue && bridge_linked()) {
           stateDue = false
           const took = bridge_taken()
-          await bridge_post_state($, await pane_state($), took)
+          const t0 = Date.now()
+          const sent = await bridge_post_state($, await pane_state($), took)
+          const ms = Date.now() - t0
+          if (!sent || ms > 1_000) dbg($, 'push', `${sent ? 'sent' : 'NOT sent'} to the view in ${ms} ms`)
         }
-      } catch {
+      } catch (e) {
         // the pane could not be read or sent; the next change pushes again
+        dbg($, 'push', `failed: ${String(e)}`)
       } finally {
         pushing = false
       }
@@ -680,30 +734,86 @@ async function facts_of($: EngineInterface, steps: Step[], home: string): Promis
 
 // Every watched item still open (a pull request, an Actions run, the runs on a commit or tag) is read
 // with gh and its status and note set from the answer; the agent is told of each change.
+//
+// The poll runs on a `$.clock.every`, which ends for good when one period is refused and stops at a
+// hot reload. So each prompt, turn, click in the pane or the view, and tasks call checks it is still
+// ticking (ensure_polling) and arms it again, with a check at once, when two periods went by without one.
 const firstPolled = new Map<string, number>()
+let pollTimer: { cancel: () => void } | undefined
+let lastTick = 0
+let polling = false
+
+function arm_poll($: EngineInterface, now: number): void {
+  pollTimer?.cancel()
+  lastTick = now
+  pollTimer = $.clock.every(POLL_MS, () => void tick($))
+}
+
+async function tick($: EngineInterface): Promise<void> {
+  lastTick = await $.clock.now().catch(() => Date.now())
+  await poll_prs($)
+}
+
+export async function ensure_polling($: EngineInterface, why: string): Promise<void> {
+  if (!CAPS.prPolling) return
+  const now = await $.clock.now().catch(() => Date.now())
+  if (pollTimer !== undefined && !poll_stalled(lastTick, now, POLL_MS)) return
+  dbg($, 'poll', pollTimer === undefined ? `armed (${why})` : `stalled ${Math.round((now - lastTick) / 1000)} s; armed again (${why})`)
+  try {
+    arm_poll($, now)
+  } catch (e) {
+    dbg($, 'poll', `could not arm: ${String(e)}`)
+    return
+  }
+  void poll_prs($)
+}
 
 async function poll_prs($: EngineInterface): Promise<void> {
   if (!CAPS.prPolling) return
-  const items = (await read($, tasks)).items.filter(i => is_polled(i.ref) && !is_closed(i.status))
-  const now = await $.clock.now()
+  if (polling) {
+    dbg($, 'poll', 'skipped: the last poll is still running')
+    return
+  }
+  polling = true
+  try {
+    const items = (await read($, tasks)).items.filter(i => is_polled(i.ref) && !is_closed(i.status))
+    const now = await $.clock.now()
+    dbg($, 'poll', `tick: ${items.length} open watch${items.length === 1 ? '' : 'es'}`)
+    const checks: Record<string, WatchCheck> = {}
 
-  for (const item of items) {
-    const ref = item.ref ?? ''
-    const query = watch_query(ref)
-    if (query === undefined) continue
-    if (!firstPolled.has(ref)) firstPolled.set(ref, now)
+    for (const item of items) {
+      const ref = item.ref ?? ''
+      const query = watch_query(ref)
+      if (query === undefined) continue
+      if (!firstPolled.has(ref)) firstPolled.set(ref, now)
 
-    let read_back: unknown
-    try {
-      const ran = await $.process.run(query)
-      if (ran.exitCode !== 0) continue
-      read_back = JSON.parse(ran.stdout)
-    } catch {
-      continue
+      let read_back: unknown
+      try {
+        const ran = await $.process.run(query, { timeoutMs: 30_000 })
+        if (ran.exitCode !== 0) {
+          const error = (ran.stderr.trim().split('\n')[0] ?? '').slice(0, 200) || `gh exited ${ran.exitCode}`
+          checks[ref] = { at: now, error }
+          dbg($, 'watch', `${item.id} ${ref}: gh exit ${ran.exitCode}: ${error}`)
+          continue
+        }
+        read_back = JSON.parse(ran.stdout)
+      } catch (e) {
+        const error = (e instanceof Error ? e.message : String(e)).slice(0, 200)
+        checks[ref] = { at: now, error }
+        dbg($, 'watch', `${item.id} ${ref}: ${error}`)
+        continue
+      }
+
+      checks[ref] = { at: now }
+      const next = watch_answer(ref, read_back, now - (firstPolled.get(ref) ?? now), pr_status as never)
+      dbg($, 'watch', `${item.id} ${ref}: ${next === undefined ? 'no change' : `${next.status}: ${next.note}`}`)
+      if (next !== undefined) await settle_watch($, ref, next)
     }
-
-    const next = watch_answer(ref, read_back, now - (firstPolled.get(ref) ?? now), pr_status as never)
-    if (next !== undefined) await settle_watch($, ref, next)
+    await update($, watchChecks, () => checks)
+  } catch (e) {
+    dbg($, 'poll', `failed: ${String(e)}`)
+  } finally {
+    polling = false
   }
 }
 
@@ -712,6 +822,7 @@ async function settle_watch($: EngineInterface, ref: string, next: { status: Ite
   const item = by_ref((await read($, tasks)).items, ref)
   if (item === undefined || is_closed(item.status) || (next.status === item.status && next.note === item.note)) return
   await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, ...next }], HOST.defaultAuthor).state)
+  dbg($, 'settle', `${item.id} ${ref} → ${next.status}: ${next.note}`)
   await tell($, `${item.id} (${item.title}) is now ${next.status}: ${next.note}.`)
 }
 
@@ -1266,8 +1377,10 @@ export const register: Register = on => {
     await update($, companion, () => ({ linked: false, extensionVersion: '' }))
     bridge_start($)
     $.clock.after(OFFER_AFTER_MS, () => void maybe_offer($))
+    dbg($, 'start', `session ${await $.session.id().catch(() => '?')}, plugin ${await plugin_version($)}`)
     if (CAPS.prPolling) {
-      $.clock.every(POLL_MS, () => void poll_prs($))
+      pollTimer = undefined
+      await ensure_polling($, 'session start')
     }
 
     if (CAPS.usageBars) {
@@ -1335,10 +1448,10 @@ export const register: Register = on => {
 
   on('state.set', { plugin: 'vscode-llm-manager' }, async ($, e, next) => {
     const done = await next(e)
-    // the MCP list is live, not part of the saved pane, and it is written at the start before the
-    // pane is restored: a save then would write an empty pane over the saved one
-    const key = (e as { key?: string }).key
-    if (key !== 'mcpServers' && key !== 'mcpSettings') await save($)
+    // the MCP list and the watch checks are live, not part of the saved pane, and the MCP list is
+    // written at the start before the pane is restored: a save then would write an empty pane over it
+    const key = (e as { key?: string }).key ?? ''
+    if (!UNSAVED.has(key)) await save_soon($)
     push_state($)
     return done
   })
@@ -1346,6 +1459,7 @@ export const register: Register = on => {
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
+    void ensure_polling($, 'prompt')
     // a background command ended: the task that watches it takes its outcome
     const ended = notification_result(e.text)
     if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
@@ -1357,11 +1471,15 @@ export const register: Register = on => {
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) bridge_activity($, 'turn')
+    if (e.agentId === undefined) {
+      bridge_activity($, 'turn')
+      void ensure_polling($, 'turn')
+    }
     return next(e)
   })
   on('ui.press', { requestId: PANE }, async ($, e, next) => {
     bridge_activity($, 'press')
+    void ensure_polling($, 'pane click')
     return next(e)
   })
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
@@ -1369,12 +1487,15 @@ export const register: Register = on => {
     return next(e)
   })
   on('session.end', async ($, e, next) => {
+    await save_now_if_due()
+    dbg($, 'end', `session ${e.sessionId}`)
     await bridge_bye($, e.sessionId)
     return next(e)
   })
 
   on('tool.run', { tool: `mcp__vscode-llm-manager__${TOOL}` }, async ($, e) => {
     const ops = ((e as unknown as { ops?: Op[] }).ops ?? []) as Op[]
+    void ensure_polling($, 'tasks call')
     let lines: string[] = []
 
     await write_tasks($, s => {
@@ -1404,6 +1525,10 @@ export const register: Register = on => {
     const cwd = await $.session.cwd().catch(() => '/')
     const home = home_now($)
     const width = e.viewport?.columns ?? 60
+    // each open watch's last check; written every poll, so the pane draws again at least that often
+    const checks = CAPS.prPolling ? await read($, watchChecks) : {}
+    const drawnAt = await $.clock.now().catch(() => Date.now())
+    const check_of = (n: Item) => (is_polled(n.ref) && !is_closed(n.status) ? check_label(checks[n.ref ?? ''], drawnAt) : undefined)
 
     // A picture or diagram, drawn once rendered
     const picture = (p: Part, at: string) => {
@@ -1729,6 +1854,7 @@ export const register: Register = on => {
                       n.description === '' ? <Text dimColor>No description yet.</Text> : <Box flexDirection="column" gap={1}>{rich(`desc-tree-${n.id}`, n.description)}</Box>
                     )}
                     {n.note !== '' && <Text color={n.status === 'waiting' ? 'warning' : 'subtle'}>{n.note}</Text>}
+                    {check_of(n) !== undefined && (checks[n.ref ?? '']?.error === undefined ? <Text dimColor>{`${n.ref} · ${check_of(n)}`}</Text> : <Text color="error">{`${n.ref} · ${check_of(n)}`}</Text>)}
                     {prose(n, 'tree')}
                     {(n.comments ?? []).map((c, k) => (
                       <Box key={`comment-${n.id}-${k}`} flexDirection="row">

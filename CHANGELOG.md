@@ -4,6 +4,18 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.54.1
+
+- **Watches keep going.** The minute's check of pull requests, runs and commits restarts itself:
+  a prompt, a turn, a click in the pane or the view, or a tasks call starts it again (and checks at
+  once) when two minutes passed without one. An expanded watched task shows *checked 40 s ago*, or
+  why the check failed.
+- **Debug log.** The plugin logs its polls, settles, saves, pushes to the VS Code view and the
+  view's clicks to `~/.claude/plugins/logs/vscode-llm-manager/<session id>.log` and to
+  `claude --debug`.
+- A burst of pane changes saves once or twice instead of once per change, and a post to the VS Code
+  view that gets no answer in 10 s no longer holds every later one.
+
 ## 0.54.0
 
 - **MCP servers.** A new MCP servers card, in the pane and the VS Code view, lists the session's MCP

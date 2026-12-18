@@ -9,6 +9,8 @@ import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, coun
 import type { NoteNode, Rolled } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
+import { check_label } from '../../../plugin/core/debug.ts'
+import { is_polled } from '../../../plugin/core/watch.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import type { Where } from './markdown.ts'
@@ -268,13 +270,16 @@ function waiting_on(nodes: Node[], decision: boolean): number {
   )
 }
 
-function details(n: Item, where_: string): HTMLElement {
+function details(pane: PaneState, n: Item, where_: string): HTMLElement {
+  const check = n.ref !== undefined && is_polled(n.ref) && !is_closed(n.status) ? pane.checks?.[n.ref] : undefined
+  const watched = n.ref !== undefined && is_polled(n.ref) && !is_closed(n.status) && pane.checks !== undefined
   return h(
     'div',
     { class: `details${n.kind === 'decision' && !is_closed(n.status) ? ' asking' : ''}` },
     h('div', { class: 'details-title' }, n.title),
     n.description.trim() !== '' ? md(n.description, 'prose', where()) : n.kind !== 'decision' && h('p', { class: 'muted no-desc' }, 'No description yet.'),
     n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? (n.kind === 'decision' ? ' waiting' : ' external') : ''}` }, n.note),
+    watched && h('div', { class: `details-check${check?.error === undefined ? '' : ' failed'}` }, `${n.ref} · ${check_label(check, Date.now())}`),
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
     comments(n),
@@ -365,7 +370,7 @@ function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: 
         'li',
         {},
         row(pane, n, staged),
-        (pane.expanded ?? []).includes(n.id) && details(n, 'tree'),
+        (pane.expanded ?? []).includes(n.id) && details(pane, n, 'tree'),
         n.children.length > 0 && !(pane.folded ?? []).includes(n.id) && tree(pane, n.children, staged, false),
       ),
     ),
@@ -525,7 +530,7 @@ function decisions_card(pane: PaneState): HTMLElement {
         h('button', { class: 'chev', type: 'button', onclick: flip }, mdi(open ? mdiChevronDown : mdiChevronRight)),
         chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
       ),
-      open && details(d, 'list'),
+      open && details(pane, d, 'list'),
     )
   }
   const ids = new Set(all.map(d => d.id))

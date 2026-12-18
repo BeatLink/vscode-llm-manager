@@ -22,6 +22,7 @@ graph LR
 |---|---|
 | `hooks/register.tsx` | The module: hooks, the `tasks` tool, the pane drawing, the store, git and PR tracking, usage. |
 | `hooks/media.ts` | Renders pictures and diagrams to files and keeps what is ready in memory. |
+| `hooks/debug.ts` | The debug log: Claude Code's debug log and a file per session. |
 | `core/types.ts` | The data: items, notes, ops, the saved pane. |
 | `core/tree.ts` | Applying ops, ids and renumbering, the tree, the outline Claude reads. |
 | `core/rules.ts` | Every text Claude is given: the tool description and schema, the button prompts, Finalize's rules, the subagent brief. |
@@ -29,6 +30,7 @@ graph LR
 | `core/git.ts` | Reading git and gh commands into worktree, commit and PR items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
+| `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
@@ -39,7 +41,7 @@ graph LR
 
 The pane's state is a set of `$.state` atoms (the tree, open rows, folds, section folds, settings,
 usage readings). Every change is also written to the plugin store under the conversation's session
-id, and the pane is restored from there when a conversation resumes; Claude is then handed the
+id (a burst of changes as one or two saves, since the store is one file for every conversation), and the pane is restored from there when a conversation resumes; Claude is then handed the
 restored outline. The store keeps the 200 most recent conversations.
 
 Usage answers are kept separately in the store (`usage-answers`), keyed by window and reset time, so
@@ -83,6 +85,20 @@ A hook on Claude's Bash tool calls reads each command (`git worktree add/remove`
 `gh pr create`, `gh pr merge`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
 adds or closes items under the deepest active task. Open PR items are polled every minute with
 `gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
+
+The poll is a `$.clock.every`, and the engine ends one for good when a period is refused and stops
+it at a hot reload. So each prompt, turn, click in the pane or the view, and `tasks` call checks the
+last tick: two minutes without one arms the poll again and checks at once. Each open watch's last
+check (`watchChecks`, live, not saved) shows on the item when it is expanded: *checked 40 s ago*, or
+*check failed … : <gh's error>* in red.
+
+## Debug log
+
+`hooks/debug.ts` logs what the plugin does that the person cannot see: each poll tick and watch
+answer, settles, saves slower than 250 ms, pushes to the VS Code view that fail or take over a
+second, the view link coming and going, and the view's clicks. Each line goes to Claude Code's debug
+log (`claude --debug`) and to `~/.claude/plugins/logs/vscode-llm-manager/<session id>.log`, the last
+2000 lines, written at most every 2 s.
 
 ## MCP servers
 
