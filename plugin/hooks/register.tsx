@@ -4,6 +4,8 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
   ANSWERS,
   CLAUDE_CODE_HOST,
+  COMPACT_AFTER_TASK,
+  COMPACT_ASKED,
   DECISION_ICON,
   FOLLOW_MS,
   ICON,
@@ -63,6 +65,7 @@ import {
   renumber,
   pr_status,
   restored_pane_message,
+  compacted_pane_message,
   save_session,
   short,
   TITLE_MAX,
@@ -545,8 +548,7 @@ async function compact_if_due($: EngineInterface): Promise<void> {
   await update($, compactDue, () => false)
   try {
     await $.session.compact({
-      instructions:
-        'A task just finished. The conversation pane holds the task tree and notes; keep only what the open work needs.',
+      instructions: COMPACT_AFTER_TASK,
     })
   } catch {
     await update($, compactDue, () => true)
@@ -558,7 +560,7 @@ async function compact_now($: EngineInterface): Promise<void> {
   $.ui.toast('Compacting the conversation…')
   try {
     await $.session.compact({
-      instructions: 'The person asked to compact. The conversation pane holds the task tree and notes; keep only what the open work needs.',
+      instructions: COMPACT_ASKED,
     })
   } catch (e) {
     $.ui.toast(`Could not compact: ${e instanceof Error ? e.message : String(e)}`)
@@ -1316,10 +1318,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // lean mode is said in the conversation; a compaction may drop that, so it is said again after one
+  // after a compaction, the plugin's or the host's own, the pane is handed back whole: what was saved to
+  // it survives whatever the summary dropped. Lean mode is said in the conversation, so it is said again
   on('session.compact', async ($, e, next) => {
     const out = await next(e)
     if (e.trigger === 'precompute' || e.agentId !== undefined || 'skip' in out) return out
+    const state = await read($, tasks)
+    if (state.items.length > 0 || (state.notes ?? []).length > 0) await tell($, compacted_pane_message(state))
     if (await read($, leanMode).catch(() => false)) await tell($, LEAN_MODE_REMINDER)
     return out
   })

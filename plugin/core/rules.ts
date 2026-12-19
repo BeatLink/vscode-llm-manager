@@ -55,7 +55,9 @@ export const PROCEED_PROMPT = [
 
 export const SYNC_PROMPT =
   'Update the task tree in the conversation pane to match the current state of this conversation: add missing tasks and steps, ' +
-  'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions. Change no code.'
+  'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions. ' +
+  'Then save as notes every finding, constraint and decision this conversation holds that the pane lacks, each written to stand alone, ' +
+  'so that nothing the work depends on lives only in the conversation. Change no code.'
 
 export function restored_pane_message(state: Tasks): string {
   return [
@@ -66,7 +68,33 @@ export function restored_pane_message(state: Tasks): string {
   ].join('\n')
 }
 
-// Agents that only read and search: they may look at the tree but not write it
+// What a note is for and how one is written: said in the tool description and to every subagent
+export const NOTE_FORM =
+  'Each note stands alone for a reader with none of this conversation: full sentences, exact names and values, ' +
+  'where the thing lives (path#L12), and for a decision its reason and what it ruled out. ' +
+  'What was read to get there is throwaway: file contents, command output and search results are not notes; ' +
+  'note the conclusion and where to find it again.'
+
+// What every compaction the plugin starts is told: the pane comes back whole, so the summary need not carry it
+export const COMPACT_KEEP =
+  'The conversation pane holds the task tree and the notes, and is handed back in full after this compaction, so do not repeat them. ' +
+  "Keep what the open work needs and the pane lacks: the person's latest instructions as they said them, the step in progress and its next action, " +
+  'and files changed but not yet committed. File contents, command output and search results can go.'
+export const COMPACT_AFTER_TASK = `A task just finished. ${COMPACT_KEEP}`
+export const COMPACT_ASKED = `The person asked to compact. ${COMPACT_KEEP}`
+
+// After any compaction, the plugin's or the host's own, the pane is handed back whole
+export function compacted_pane_message(state: Tasks): string {
+  return [
+    '# Conversation pane, after a compaction',
+    'The conversation was compacted. Its summary may have dropped things; the pane below dropped nothing. Work from it: the tasks say what is open,',
+    'the notes hold what was found and decided. Read a file again before relying on what it said, and keep saving what you learn as notes.',
+    '',
+    ...pane_text(state),
+  ].join('\n')
+}
+
+// Agents that only read and search: they read the tree and add notes, and leave the tasks alone
 export const READ_ONLY_AGENTS = new Set([
   'Explore',
   'Plan',
@@ -83,7 +111,10 @@ export function subagent_brief(
 ): string {
   const tool = host.tasksToolName
   if (READ_ONLY_AGENTS.has(agent_type)) {
-    return `[Conversation pane] The person's task tree can be read with the ${tool} tool (a call with no ops). Read it if it helps; do not change it.`
+    return [
+      `[Conversation pane] The person's task tree and the notes are read with the ${tool} tool (a call with no ops). Read it before you search: a note may already hold the answer. Do not change the tasks.`,
+      `Do save what you find, as you find it and not at the end: add each key finding as a note (op note, with a short title). Your context is thrown away when you finish and only your report goes back, so a finding that is not a note can be lost. ${NOTE_FORM}`,
+    ].join('\n')
   }
   const item = working_item(items)
   const under = item
@@ -92,7 +123,8 @@ export function subagent_brief(
   return [
     `[Conversation pane] The person follows this work in a task tree, held by the ${tool} tool; a call with no ops reads it.`,
     `Record each step you take as a child ${under}: add it as active when you start it, and set it done, with its commit, PR or blocker in note, when it ends.`,
-    'Add what you find as notes (op note). Leave the item you work under for the main session to close, and ask the person nothing there: report back instead.',
+    `Save what you find and decide as notes (op note, with a short title), as you go and not at the end: your context is thrown away when you finish and only your report goes back, so a finding that is not a note can be lost. ${NOTE_FORM}`,
+    'Leave the item you work under for the main session to close, and ask the person nothing there: report back instead.',
   ].join('\n')
 }
 
@@ -124,7 +156,15 @@ export const TOOL_DESCRIPTION = [
   'the fifth child of the sixth child of T.3; a decision takes D for T (D.2.2). A move, an add with position, or a confirmed delete',
   'renumbers what follows; the answer lists each rename (renumbered T.4 → T.3), ids that texts in the pane',
   'mention are rewritten, and an id read before is stale after one. Refer to items by id in replies. Notes hold what is not a task: findings, context, and decisions',
-  'once made (op note with kind decision). Give each note a short title and its body in text, and file related notes',
+  'once made (op note with kind decision). The notes are the memory of this work and the conversation is not: a compaction can',
+  'replace the conversation at any moment with a summary that drops what it likes, while the pane outlives every compaction.',
+  'So save as you go, not at the end: the moment you learn something later work depends on, write the note in that same step,',
+  'before the next tool call. That is a finding and its evidence, a cause, a constraint, how something works, a command, id or',
+  'number that took effort to get, what the person said they want, a decision, and what was tried and failed.',
+  NOTE_FORM,
+  'Rewrite a note that turned out wrong instead of adding a second one. Before setting a task done, note what it taught: closing a',
+  'task can compact the conversation. After a compaction work from the pane (read it with a call with no ops if it was not',
+  'handed to you). Give each note a short title and its body in text, and file related notes',
   'under one another by topic (parent: a note id), so the notes read as a tree sorted by topic: N.2.1 is the first note',
   'under N.2. Reorganize them as topics emerge: update a note with parent moves it, and the notes under it, there',
   "('' for the top level). op remove deletes a note with the notes under it; update with a note id rewrites its title",

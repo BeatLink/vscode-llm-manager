@@ -16,7 +16,7 @@ summarize, carry on or wrap up.
   the Decisions section with its full reasoning, often with a diagram or before/after screenshot, a
   button per option and a box to answer in your own words. Answered decisions stay listed with what
   you picked.
-- **Notes** for findings and decisions that aren't tasks, from Claude or from you.
+- **Notes** for findings and decisions that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets the whole pane back after every compaction, so a compaction loses nothing that was noted.
 - **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
 - **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click

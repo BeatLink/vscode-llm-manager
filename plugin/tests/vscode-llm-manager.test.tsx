@@ -4,6 +4,7 @@ import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, sa
 import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
 import { pane_act, with_tasks } from '../core/act.ts'
+import { COMPACT_AFTER_TASK, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
@@ -1254,7 +1255,7 @@ test('Delete asks first, then runs the bundled delete script on this conversatio
   expect(ran.filter(a => /delete-conversation/.test(a[1] ?? '')).at(-1)?.slice(2)).toEqual(['abc123'])
 })
 
-test('a subagent starts briefed on the tree, under the deepest task being worked on, and a reader only to read it', async ($, on) => {
+test('a subagent starts briefed on the tree, under the deepest task being worked on, and a reader to read it and add notes', async ($, on) => {
   quiet(on)
   const prompts: Record<string, string> = {}
   on('agent.spawn', (_: unknown, e: { prompt: string; subagentType: string }) => ((prompts[e.subagentType] = e.prompt), { model: 'test' }) as never)
@@ -1267,9 +1268,11 @@ test('a subagent starts briefed on the tree, under the deepest task being worked
   expect(prompts['general-purpose']).toMatch(/mcp__vscode-llm-manager__tasks/)
   expect(prompts['general-purpose']).toMatch(/under item T.1.1 \("X-Budget"\)/)
   expect(prompts['general-purpose']).toMatch(/Port X-Budget\.$/)
+  expect(prompts['general-purpose']).toMatch(/as notes \(op note.*as you go and not at the end.*stands alone/)
 
   await $.agent.spawn({ prompt: 'Find the charts.', subagentType: 'Explore' })
-  expect(prompts.Explore).toMatch(/do not change it/)
+  expect(prompts.Explore).toMatch(/Do not change the tasks/)
+  expect(prompts.Explore).toMatch(/add each key finding as a note \(op note.*stands alone/)
   expect(prompts.Explore).not.toMatch(/Record each step/)
 })
 
@@ -1512,6 +1515,38 @@ test('Lean mode is said in the conversation: on and off from the pane, and again
   expect(JSON.stringify(rows.appended())).not.toMatch(/still ON/)
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
   expect(JSON.stringify(rows.appended())).toMatch(/Lean mode is still ON in the conversation pane\. Work leaner/)
+})
+
+test('after a compaction the pane is handed back whole, tasks and notes, and not after a precompute or with an empty pane', async ($, on) => {
+  quiet(on)
+  mock.store(on)
+  const rows = mock.session(on)
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'hi', toolUses: [] }] }) as never)
+  const compact = (trigger: string) => $.session.compact({ trigger, messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+
+  await compact('auto')
+  expect(JSON.stringify(rows.appended())).not.toMatch(/after a compaction/)
+
+  await run($, [
+    { op: 'add', title: 'Port the charts', status: 'active' },
+    { op: 'note', title: 'Chart source', text: 'The charts are drawn in src/charts/draw.ts#L40 from /api/series.' },
+  ])
+  await compact('precompute')
+  expect(JSON.stringify(rows.appended())).not.toMatch(/after a compaction/)
+
+  await compact('auto')
+  const told = JSON.stringify(rows.appended())
+  expect(told).toMatch(/Conversation pane, after a compaction/)
+  expect(told).toMatch(/T.1 \[active\] Port the charts/)
+  expect(told).toMatch(/N.1 \[note\] Chart source: The charts are drawn in src\/charts\/draw.ts#L40 from \/api\/series\./)
+})
+
+test('the tool description and the compaction instructions put findings in notes and let the rest go', () => {
+  expect(TOOL_DESCRIPTION).toMatch(/save as you go, not at the end/)
+  expect(TOOL_DESCRIPTION).toMatch(/file contents, command output and search results are not notes/)
+  expect(TOOL_DESCRIPTION).toMatch(/Before setting a task done, note what it taught/)
+  expect(COMPACT_AFTER_TASK).toMatch(/handed back in full after this compaction/)
+  expect(SYNC_PROMPT).toMatch(/save as notes every finding, constraint and decision/)
 })
 
 test('a comment on a settled decision keeps its answer; an answer settles an open one', () => {
