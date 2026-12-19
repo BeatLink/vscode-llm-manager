@@ -4,6 +4,17 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.55.0
+
+- **Notes are the conversation's memory.** Claude is told to save each finding, constraint and
+  decision as a note the moment it learns it, written to stand alone, and to treat what it read to
+  get there (file contents, command output, search results) as throwaway. Subagents are told the
+  same, and read-only agents (Explore, Plan, research) now add notes too instead of only reading.
+- **The pane comes back after every compaction.** After a compaction, the plugin's or Claude Code's
+  own, the whole pane (tasks and notes) is handed back to Claude, so what was saved to it survives
+  whatever the summary dropped.
+- **Sync tasks** also saves as notes what the conversation holds and the pane lacks.
+
 ## 0.54.2
 
 - A pull request merged with `gh pr merge` is said in the conversation (*PR #6 … is now done:

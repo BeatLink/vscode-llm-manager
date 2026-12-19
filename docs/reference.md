@@ -100,6 +100,8 @@ Claude reads on its next turn.
 The pane also tells Claude, on its own:
 
 - when a conversation resumes: the restored pane (outline and notes);
+- after every compaction, the plugin's or Claude Code's own: the whole pane again (outline and
+  notes), so what was saved to it survives whatever the summary dropped;
 - when a tracked pull request changes: `T.1.3 (PR #42 ...) is now done: merged.`;
 - when a usage limit passes its threshold, and when a decision about it was answered in another
   conversation;
@@ -108,9 +110,20 @@ The pane also tells Claude, on its own:
 ## Subagents
 
 Every subagent Claude starts is told about the tree: it records its steps with the `tasks` tool under
-the deepest task being worked on, adds findings as notes, and leaves that task for the main
-conversation to close. Read-only agents (Explore, Plan, research and similar) are told they may read
-the tree but not change it. Forks and resumed agents are left as they are.
+the deepest task being worked on, saves findings and decisions as notes as it goes, and leaves that
+task for the main conversation to close. Read-only agents (Explore, Plan, research and similar) are
+told to read the tree and the notes first, to add each key finding as a note, and to leave the tasks
+alone. Forks and resumed agents are left as they are.
+
+## Notes as the conversation's memory
+
+A compaction replaces the conversation with a summary, and what the summary keeps is not yours to
+choose. The pane is kept apart from the conversation and is never summarized. So Claude is told to
+write a note the moment it learns something later work depends on (a finding, a cause, a constraint,
+a decision with its reason, what was tried and failed), each written to stand alone, and to treat
+what it read to get there (file contents, command output, search results) as throwaway. After every
+compaction the pane is handed back whole. **Sync tasks** also saves, as notes, what the conversation
+holds and the pane lacks.
 
 ## Tracked git and GitHub work
 
