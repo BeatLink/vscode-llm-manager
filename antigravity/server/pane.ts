@@ -14,6 +14,8 @@ import {
   migrate_saved,
   pane_act,
   pane_text,
+  guide_lines,
+  shown_notes,
   save_session,
   with_tasks,
 } from '../../plugin/core/index.ts'
@@ -138,7 +140,10 @@ export class PaneService {
 
   // The tasks tool: ops from the agent, answered with what changed, the pane updates the person made
   // since its last call, and the outline.
-  async tasks(ops: Op[], explicit?: string): Promise<{ text: string; snapshot: Snapshot }> {
+  // the guide leaves each session has been shown
+  private guidesSeen = new Map<string, Set<string>>()
+
+  async tasks(ops: Op[], explicit?: string, ask: { guide?: unknown; read?: unknown } = {}): Promise<{ text: string; snapshot: Snapshot }> {
     const sessionId = await this.session_id(explicit)
     const current = await this.load(sessionId)
     let lines: string[] = []
@@ -155,7 +160,16 @@ export class PaneService {
       await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
     }
     const pending = await this.store.drainPending(sessionId)
-    const text = [...lines, ...(pending.length > 0 ? ['', 'Pane updates since your last call:', ...pending] : []), '', ...pane_text(next.tasks)].join('\n').trim()
+    if (!this.guidesSeen.has(sessionId)) this.guidesSeen.set(sessionId, new Set())
+    const guide = guide_lines(ops, ask.guide, this.guidesSeen.get(sessionId) as Set<string>)
+    const shown = shown_notes(ops, lines, ask.read)
+    const text = [
+      ...lines,
+      ...(guide.length > 0 ? ['', ...guide] : []),
+      ...(pending.length > 0 ? ['', 'Pane updates since your last call:', ...pending] : []),
+      '',
+      ...pane_text(next.tasks, shown),
+    ].join('\n').trim()
     return { text, snapshot: await this.snapshot(sessionId) }
   }
 

@@ -5,6 +5,7 @@ import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
 import { pane_act, with_tasks } from '../core/act.ts'
 import { COMPACT_AFTER_TASK, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
+import { GUIDE_TOPICS } from '../core/guide.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
@@ -455,7 +456,7 @@ test('notes are added, rewritten and removed by the tool and listed after the ou
     { op: 'note', text: 'Keep /delete', kind: 'decision' },
   ])
   expect(added).toMatch(/added N.1\nadded N.2/)
-  expect(added).toMatch(/Notes:\nN.1 \[note\] The store is per plugin\nN.2 \[decision\] Keep \/delete/)
+  expect(added).toMatch(/Notes \(by title; read: \[ids\] shows a body\):\nN.1 \[note\] The store is per plugin\nN.2 \[decision\] Keep \/delete/)
 
   const changed = await run($, [
     { op: 'update', id: 'N.1', note: 'The store is per plugin name' },
@@ -465,6 +466,45 @@ test('notes are added, rewritten and removed by the tool and listed after the ou
   expect(changed).toMatch(/N.1 \[note\] The store is per plugin name/)
   expect(changed).not.toMatch(/N.2 \[/)
   expect(changed).toMatch(/skipped: no note T.1/)
+})
+
+test('an answer shows note bodies only for notes it wrote or was asked to read', async ($, on) => {
+  quiet(on)
+  await run($, [{ op: 'note', title: 'Cache', text: 'Forecasts are cached for 10 minutes.' }])
+  const later = await run($, [{ op: 'note', title: 'Retry', text: 'Three tries, then fail.' }])
+  expect(later).toMatch(/N.1 \[note\] Cache\n/)
+  expect(later).not.toMatch(/10 minutes/)
+  expect(later).toMatch(/N.2 \[note\] Retry: Three tries, then fail\./)
+  const asked = String((await $.tool.call({ tool: TOOL, ops: [], read: ['N.1'] })).text)
+  expect(asked).toMatch(/N.1 \[note\] Cache: Forecasts are cached for 10 minutes\./)
+  expect(asked).toMatch(/N.2 \[note\] Retry\n?/)
+  expect(asked).not.toMatch(/Three tries/)
+})
+
+test('guide leaves come with the first use of what they cover, again on request, and again after a compaction', async ($, on) => {
+  quiet(on)
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'hi', toolUses: [] }] }) as never)
+  const first = await run($, [{ op: 'add', kind: 'decision', title: 'Pick', options: ['a', 'b'], explanation: 'why' }])
+  expect(first).toMatch(/Guide: decisions\. A decision is added with kind decision/)
+  expect(first).toMatch(/Guide: format\./)
+  const second = await run($, [{ op: 'add', kind: 'decision', title: 'Pick again', options: ['a', 'b'], explanation: 'why' }])
+  expect(second).not.toMatch(/Guide: decisions/)
+  const asked = String((await $.tool.call({ tool: TOOL, ops: [], guide: ['decisions', 'nope'] })).text)
+  expect(asked).toMatch(/Guide: decisions\./)
+  expect(asked).toMatch(/Unknown guide topic nope/)
+  const watched = await run($, [{ op: 'add', title: 'Ship', watch: 'pr:o/r#1' }])
+  expect(watched).toMatch(/Guide: tasks\./)
+  expect(watched).toMatch(/Guide: watch\./)
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  const after = await run($, [{ op: 'add', kind: 'decision', title: 'Pick once more', options: ['a', 'b'], explanation: 'why' }])
+  expect(after).toMatch(/Guide: decisions\./)
+})
+
+test('the root description holds the rules for every turn and stays small', () => {
+  expect(TOOL_DESCRIPTION.length).toBeLessThan(2500)
+  expect(TOOL_DESCRIPTION).toMatch(/decision item/)
+  expect(TOOL_DESCRIPTION).toMatch(/guide: \[topics\]/)
+  for (const t of GUIDE_TOPICS) expect(TOOL_DESCRIPTION).toMatch(new RegExp(`\\b${t}\\b`))
 })
 
 test('the person adds and removes notes from the pane and Claude is told', async ($, on) => {

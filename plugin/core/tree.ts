@@ -576,20 +576,25 @@ export function note_title(n: Note): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
-function note_lines(nodes: NoteNode[], depth = 0): string[] {
-  return nodes.flatMap(({ note: n, children }) => [
-    `${'  '.repeat(depth)}${n.id} [${n.kind}] ${n.title === undefined ? n.text : `${n.title}: ${n.text}`}`,
-    ...note_lines(children, depth + 1),
-  ])
+// bodies: 'all' shows every note in full; a set shows those notes in full and the rest by title
+export type NoteBodies = 'all' | ReadonlySet<string>
+
+function note_lines(nodes: NoteNode[], bodies: NoteBodies, depth = 0): string[] {
+  return nodes.flatMap(({ note: n, children }) => {
+    const full = bodies === 'all' || bodies.has(n.id)
+    const head = `${'  '.repeat(depth)}${n.id} [${n.kind}] `
+    const line = full ? (n.title === undefined ? n.text : `${n.title}: ${n.text}`) : note_title(n)
+    return [head + line, ...note_lines(children, bodies, depth + 1)]
+  })
 }
 
-export function pane_text(state: Tasks): string[] {
-  const notes = note_lines(note_tree(state.notes ?? []))
+export function pane_text(state: Tasks, bodies: NoteBodies = 'all'): string[] {
+  const notes = note_lines(note_tree(state.notes ?? []), bodies)
   const staged = state.pendingDelete ?? []
 
   return [
     ...outline(tree_of(state.items)),
-    ...(notes.length > 0 ? ['', 'Notes:', ...notes] : []),
+    ...(notes.length > 0 ? ['', bodies === 'all' ? 'Notes:' : 'Notes (by title; read: [ids] shows a body):', ...notes] : []),
     ...(staged.length > 0 ? ['', `Awaiting the person's confirmation to delete: ${staged.join(', ')}`] : []),
   ]
 }

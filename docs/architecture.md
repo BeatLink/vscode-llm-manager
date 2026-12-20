@@ -25,7 +25,8 @@ graph LR
 | `hooks/debug.ts` | The debug log: Claude Code's debug log and a file per session. |
 | `core/types.ts` | The data: items, notes, ops, the saved pane. |
 | `core/tree.ts` | Applying ops, ids and renumbering, the tree, the outline Claude reads. |
-| `core/rules.ts` | Every text Claude is given: the tool description and schema, the button prompts, Finalize's rules, the subagent brief. |
+| `core/rules.ts` | Every text Claude is given: the tool description (the rules for every turn) and schema, the button prompts, Finalize's rules, the subagent brief. |
+| `core/guide.ts` | The tool's guide leaves (tasks, ids, delete, watch, comments, decisions, notes, format), which reach Claude with the first use of what they cover or on request, and which notes an answer shows in full. |
 | `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
 | `core/git.ts` | Reading git and gh commands into worktree, commit and PR items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |

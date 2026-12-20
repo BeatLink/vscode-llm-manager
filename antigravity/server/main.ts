@@ -107,7 +107,7 @@ async function main(): Promise<void> {
       },
     },
     async input => {
-      const { text, snapshot } = await service.tasks((input.ops ?? []) as Op[], input.sessionId as string | undefined)
+      const { text, snapshot } = await service.tasks((input.ops ?? []) as Op[], input.sessionId as string | undefined, { guide: input.guide, read: input.read })
       return { content: [{ type: 'text', text: text || '(empty pane)' }], structuredContent: snapshot as unknown as Record<string, unknown> }
     },
   )

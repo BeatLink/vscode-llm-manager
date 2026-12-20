@@ -56,6 +56,8 @@ import {
   PATH_ID,
   NOTE_ID,
   pane_text,
+  guide_lines,
+  shown_notes,
   pane_act,
   renames_between,
   newly_asked,
@@ -149,6 +151,15 @@ const COLOR: Record<ItemStatus, string> = {
   waiting: 'warning',
   done: 'success',
   dropped: 'inactive',
+}
+
+// the guide leaves each session has been shown since its last compaction
+const GUIDES_SEEN = new Map<string, Set<string>>()
+async function guides_seen($: { session: { id(): Promise<string> } }): Promise<Set<string>> {
+  const id = await $.session.id().catch(() => '')
+  let seen = GUIDES_SEEN.get(id)
+  if (seen === undefined) GUIDES_SEEN.set(id, (seen = new Set()))
+  return seen
 }
 
 export function subagent_brief(items: Item[], agent_type: string): string {
@@ -1323,6 +1334,8 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     const out = await next(e)
     if (e.trigger === 'precompute' || e.agentId !== undefined || 'skip' in out) return out
+    // the guides shown before were in the context the compaction dropped
+    GUIDES_SEEN.delete(await $.session.id().catch(() => ''))
     const state = await read($, tasks)
     if (state.items.length > 0 || (state.notes ?? []).length > 0) await tell($, compacted_pane_message(state))
     if (await read($, leanMode).catch(() => false)) await tell($, LEAN_MODE_REMINDER)
@@ -1499,7 +1512,8 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: `mcp__vscode-llm-manager__${TOOL}` }, async ($, e) => {
-    const ops = ((e as unknown as { ops?: Op[] }).ops ?? []) as Op[]
+    const input = e as unknown as { ops?: Op[]; guide?: unknown; read?: unknown }
+    const ops = (input.ops ?? []) as Op[]
     void ensure_polling($, 'tasks call')
     let lines: string[] = []
 
@@ -1509,7 +1523,9 @@ export const register: Register = on => {
       return applied.state
     })
 
-    const text = [...lines, '', ...pane_text(await read($, tasks))].join('\n')
+    const guide = guide_lines(ops, input.guide, await guides_seen($))
+    const shown = shown_notes(ops, lines, input.read)
+    const text = [...lines, ...(guide.length > 0 ? ['', ...guide] : []), '', ...pane_text(await read($, tasks), shown)].join('\n')
 
     return { result: text, text } as never
   })

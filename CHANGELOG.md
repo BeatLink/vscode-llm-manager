@@ -4,6 +4,15 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.56.0
+
+- **The tasks tool costs less context.** Its description holds only the rules for every turn (about a
+  third of its old length); the rest is split into guide topics (tasks, ids, delete, watch, comments,
+  decisions, notes, format) that come with the first call using what they cover, once a session and
+  again after a compaction, or on request with `guide: [topics]`. Field descriptions are shorter.
+- **Answers list notes by title.** A note's body shows when the call writes it, or with
+  `read: [ids]`; the pane handed back after a compaction or a restart still shows every note whole.
+
 ## 0.55.0
 
 - **Notes are the conversation's memory.** Claude is told to save each finding, constraint and
