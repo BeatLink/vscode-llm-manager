@@ -1,0 +1,124 @@
+// The tasks tool's documentation as a tree: a short root (the tool description, rules.ts) that every
+// request carries, and these leaves, which reach the model only when it uses what they cover (once a
+// session, until a compaction) or asks for them with guide: [topics].
+import type { Op } from './types.ts'
+
+export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format'] as const
+export type GuideTopic = (typeof GUIDE_TOPICS)[number]
+
+// What a note is for and how one is written: said in the notes guide and to every subagent
+export const NOTE_FORM =
+  'Each note stands alone for a reader with none of this conversation: full sentences, exact names and values, ' +
+  'where the thing lives (path#L12), and for a decision its reason and what it ruled out. ' +
+  'What was read to get there is throwaway: file contents, command output and search results are not notes; ' +
+  'note the conclusion and where to find it again.'
+
+export const GUIDES: Record<GuideTopic, string> = {
+  tasks: [
+    'Group related work under what triggered it: a step goes under the task it serves, a fix found while testing goes',
+    'under that test step, a follow-up under the item it follows, a question under the step that raised it. Nest as deep',
+    'as the causes go rather than flattening related items into siblings. add takes parent (absent only for a new',
+    'request), title, description (what it is and why, shown when the row is expanded), status and note. Move a',
+    "misplaced item with update and parent ('' for the top level) and position (1 for first; absent, last).",
+    'Statuses: active while working on it, waiting when it waits on the person or on CI, open when not started,',
+    'done or dropped when finished; finished or abandoned work is marked done or dropped, not deleted.',
+  ].join(' '),
+  ids: [
+    'An id is its place: T.1 is the first top-level task, T.3.6.5 the fifth child of the sixth child of T.3; a',
+    'decision takes D for T (D.2.2), a note N (N.2.1 is the first note under N.2). A move, an add with position, or a',
+    'confirmed delete renumbers what follows; the answer lists each rename (renumbered T.4 → T.3), ids that texts in',
+    'the pane mention are rewritten, and an id read before is stale after one.',
+  ].join(' '),
+  delete: [
+    'op delete with ids (several at once is fine) asks the person to delete items, each with everything under it, for',
+    'clutter or mistakes: they stay until the person presses Delete in the pane, and the outcome arrives as a message.',
+    'Finished or abandoned work is marked done or dropped instead.',
+  ].join(' '),
+  watch: [
+    'A task that waits on something outside can watch it: watch takes pr:owner/repo#12, run:owner/repo/<run id>,',
+    "ci:owner/repo@<sha or tag> (every Actions run on it), or a pull request or run URL; '' stops watching. The plugin",
+    'checks it every minute and sets the status and note itself (done when it passes or merges, open with the failure,',
+    'dropped when closed), so do not poll it. git push, gh pr create and gh release create in Bash, and a command run',
+    'in the background, add such a task on their own.',
+  ].join(' '),
+  comments: [
+    "update with comment adds to the item's thread in the pane. Absent by, the comment is yours; with by person it",
+    "records the person's answer or words given in the chat, quoted as said, so the pane shows them as theirs. A",
+    'comment the person sends on an item arrives as a message naming its id: reply in its thread with comment as well',
+    'as in the chat.',
+  ].join(' '),
+  decisions: [
+    'A decision is added with kind decision, options (the choices) and explanation: the full prose the person needs',
+    'to choose, since text written in the chat may not be on their screen: the context and what you found, what each',
+    'option means and costs, and which you recommend and why, in as many paragraphs as it takes (separate them with',
+    'blank lines). The person answers from the pane and the answer arrives as a message naming the id; then set it',
+    'done with the answer in note. Show each decision visually where a picture says it faster than prose, both the',
+    'open choice and the decision once made: before/after screenshots of a UI change, a mermaid diagram of the',
+    'architecture as it is and as proposed (or one diagram with the change marked), a small table comparing the',
+    'options. Keep each visual concise, labelled and readable at a glance, and skip it where words are clearer.',
+  ].join(' '),
+  notes: [
+    'Notes hold what is not a task: findings, context, and decisions once made (op note with kind decision). Save',
+    'one in the same step you learn it, before the next tool call: a finding and its evidence, a cause, a constraint,',
+    'how something works, a command, id or number that took effort to get, what the person said they want, a',
+    `decision, and what was tried and failed. ${NOTE_FORM} Give each note a short title and its body in text. Rewrite`,
+    'a note that turned out wrong instead of adding a second one: update with a note id rewrites its title from title',
+    'and its text from note. File related notes under one another by topic (parent: a note id), so the notes read as',
+    'a tree sorted by topic, and reorganize them as topics emerge: update a note with parent moves it, and the notes',
+    "under it, there ('' for the top level). op remove deletes a note with the notes under it.",
+  ].join(' '),
+  format: [
+    'Descriptions, explanations, notes and comments are markdown the pane draws in full: tables, code, links (a URL',
+    'opens in the browser; a file path, absolute or ~/, or a markdown link to a path relative to the working',
+    'directory, with #L12 for a line, links to the file in the editor; a picture path is drawn as the picture),',
+    'images (![alt](path or https URL)) and ```mermaid or ```svg diagrams.',
+  ].join(' '),
+}
+
+// the topics an op draws on, so their leaves can come with its answer the first time
+export function topics_of(op: Op): GuideTopic[] {
+  const o = op as Op & Record<string, unknown>
+  const out: GuideTopic[] = []
+  const is_decision = o.kind === 'decision' || o.options !== undefined || o.explanation !== undefined
+  if (op.op === 'add') out.push(is_decision ? 'decisions' : 'tasks')
+  if (op.op === 'update' && is_decision) out.push('decisions')
+  if (op.op === 'note' || op.op === 'remove' || (op.op === 'update' && /^N/i.test(String(o.id ?? '')))) out.push('notes')
+  if (o.position !== undefined || (op.op === 'update' && o.parent !== undefined)) out.push('ids')
+  if (op.op === 'delete') out.push('delete')
+  if (o.watch !== undefined) out.push('watch')
+  if (o.comment !== undefined) out.push('comments')
+  if (is_decision || op.op === 'note' || o.description !== undefined) out.push('format')
+  return out
+}
+
+export function is_topic(t: unknown): t is GuideTopic {
+  return typeof t === 'string' && (GUIDE_TOPICS as readonly string[]).includes(t)
+}
+
+// The leaves an answer carries: the ones asked for, then those the ops use that this session has not
+// been shown yet. seen is updated in place.
+export function guide_lines(ops: Op[], asked: unknown, seen: Set<string>): string[] {
+  const wanted = (Array.isArray(asked) ? asked : typeof asked === 'string' ? [asked] : []).map(String)
+  const unknown = wanted.filter(t => !is_topic(t))
+  const topics: GuideTopic[] = [...wanted.filter(is_topic)]
+  for (const op of ops) for (const t of topics_of(op)) if (!seen.has(t) && !topics.includes(t)) topics.push(t)
+  const lines: string[] = []
+  if (unknown.length > 0) lines.push(`Unknown guide topic ${unknown.join(', ')}; topics: ${GUIDE_TOPICS.join(', ')}.`)
+  for (const t of topics) {
+    seen.add(t)
+    lines.push(`Guide: ${t}. ${GUIDES[t]}`)
+  }
+  return lines
+}
+
+// the note ids an answer shows in full: those asked for, and those the call wrote
+export function shown_notes(ops: Op[], lines: string[], read: unknown): Set<string> {
+  const ids = new Set<string>()
+  for (const r of Array.isArray(read) ? read : typeof read === 'string' ? [read] : []) ids.add(String(r).toUpperCase())
+  for (const op of ops) {
+    const id = (op as { id?: unknown }).id
+    if (op.op === 'update' && typeof id === 'string' && /^N/i.test(id)) ids.add(id.toUpperCase())
+  }
+  for (const line of lines) for (const m of line.matchAll(/\b(?:added|updated) (N(?:\.\d+)+)/g)) ids.add(m[1])
+  return ids
+}

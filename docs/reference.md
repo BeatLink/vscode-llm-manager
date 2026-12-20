@@ -30,6 +30,11 @@ the pane.
 
 Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
 
+Besides `ops`, a call takes `read` (note ids whose bodies to show) and `guide` (topics: `tasks`, `ids`,
+`delete`, `watch`, `comments`, `decisions`, `notes`, `format`). The tool description holds only the rules
+for every turn; each topic's details come with the first call that uses what it covers (once a session,
+and again after a compaction), or on request with `guide`.
+
 ### Ids
 
 An item's id is its place: `T.1` is the first top-level item, `T.3.6.5` the fifth child of the sixth
@@ -55,13 +60,13 @@ T.1 [active] Fix the login redirect
     > person: only for a release
 T.2 [open] Update the docs
 
-Notes:
-N.1 [note] The redirect drops the query string
+Notes (by title; read: [ids] shows a body):
+N.1 [note] Redirects
 
 Awaiting the person's confirmation to delete: T.2
 ```
 
-Each line is `id [kind, status] title (note)`. A comment thread follows its item, one level in, oldest
+Each line is `id [kind, status] title (note)`. Notes are listed by title; a note's body shows when the call writes it, or with `read: ["N.1"]`. The pane handed back after a compaction or a restart shows every note in full. A comment thread follows its item, one level in, oldest
 first, as `> author: text` (`person`, `claude` or `agent`); a multi-line comment's later lines are
 indented under its text.
 
