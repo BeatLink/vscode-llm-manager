@@ -4,7 +4,8 @@ import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, sa
 import type { WindowInfo } from '../core/protocol.ts'
 import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
 import { pane_act, with_tasks } from '../core/act.ts'
-import { COMPACT_AFTER_TASK, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
+import { COMPACT_AFTER_TASK, HANDOFF_PROMPT, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
+import { ANTIGRAVITY_HOST, CLAUDE_CODE_HOST } from '../core/capabilities.ts'
 import { GUIDE_TOPICS } from '../core/guide.ts'
 import { HANDOFF_KEEP_MS, handoff_token, handoff_token_of, import_handoff, mark_handed, pick_handoff, prefill, sibling_url, stale_handoffs } from '../core/handoff.ts'
 import { steps_of, track } from '../core/git.ts'
@@ -45,7 +46,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ key: 'phase' })).toBeUndefined()
     expect(await ui.find({ key: 'mode' })).toBeUndefined()
-    for (const key of ['sync-tasks', 'summarize', 'proceed', 'finalize', 'delete']) expect(await ui.find({ key })).toBeDefined()
+    for (const key of ['sync-tasks', 'summarize', 'proceed', 'hand-off', 'finalize', 'delete']) expect(await ui.find({ key })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -1970,4 +1971,24 @@ test('a handoff with no prompt, or no tab to open, hands nothing over', async ($
   expect(opened[0]![1]).toMatch(/^claude-cli:\/\/open\?cwd=%2Fr&q=Go%0A%0A%5Bhandoff%20h-/)
   expect(failed).toMatch(/handoff failed: no tab or window could be opened/)
   expect(failed).toMatch(/T.1 \[active\] Stay/)
+})
+
+test('the Hand off button asks Claude to pick the work that can go on apart and hand it to sibling sessions', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'hand-off' })
+  await ui.unmount()
+
+  expect(sent).toEqual([HANDOFF_PROMPT])
+  expect(HANDOFF_PROMPT).toMatch(/^The person pressed Hand off/)
+  expect(HANDOFF_PROMPT).toMatch(/op handoff/)
+  expect(HANDOFF_PROMPT).toMatch(/Do not ask before handing off/)
+
+  // the view's click does the same, and a host without sibling sessions does nothing
+  const saved = { tasks: { items: [], roots: 0, counters: {} }, expanded: [], showDone: true } as never
+  expect(pane_act(saved, { type: 'bar', name: 'handoff' }, CLAUDE_CODE_HOST).effects).toEqual([{ type: 'submit', text: HANDOFF_PROMPT }])
+  expect(pane_act(saved, { type: 'bar', name: 'handoff' }, ANTIGRAVITY_HOST).effects).toEqual([])
 })

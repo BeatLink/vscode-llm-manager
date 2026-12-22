@@ -54,6 +54,18 @@ export const PROCEED_PROMPT = [
   'Record it in the pane as active and keep it current as usual.',
 ].join(' ')
 
+export const HANDOFF_PROMPT = [
+  'The person pressed Hand off in the conversation pane: move work out of this session into sibling sessions.',
+  'Read the pane first (a tasks call with no ops). Pick the open tasks that can go on without this conversation:',
+  'not waiting on what this session is doing, not touching the same files or worktree, and described well enough',
+  'in the pane and the notes for a reader who has never seen this conversation. Keep here the task in progress',
+  'and anything tied to it. Hand off each independent piece of work to its own sibling with op handoff (guide:',
+  'handoff): ids naming its tasks and the notes it needs, and text a self-contained first prompt. Save as notes',
+  'first anything the picked work depends on that the pane lacks. Do not ask before handing off: the press is the',
+  'go-ahead. Then say, one line per sibling, what went to it, and what stays here and why. If nothing is worth',
+  'handing off, hand off nothing and say why in one line.',
+].join(' ')
+
 export const SYNC_PROMPT =
   'Update the task tree in the conversation pane to match the current state of this conversation: add missing tasks and steps, ' +
   'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions. ' +

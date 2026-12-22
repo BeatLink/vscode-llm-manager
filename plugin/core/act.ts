@@ -6,7 +6,7 @@
 import type { HostProfile } from './capabilities.ts'
 import type { Action } from './protocol.ts'
 import { ASK_AT, COMPACT_DEPTHS } from './protocol.ts'
-import { PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
+import { HANDOFF_PROMPT, PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
 import { NOTE_ID, PATH_ID, apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
@@ -189,6 +189,8 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
           return { saved, effects: [{ type: 'submit', text: SUMMARIZE_PROMPT }] }
         case 'proceed':
           return { saved, effects: [{ type: 'submit', text: PROCEED_PROMPT }] }
+        case 'handoff':
+          return host.capabilities.siblingSessions === true ? { saved, effects: [{ type: 'submit', text: HANDOFF_PROMPT }] } : none(saved)
         case 'finalize':
           return {
             saved,
