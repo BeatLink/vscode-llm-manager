@@ -90,7 +90,11 @@ export type RemoveOp = { op: 'remove'; id: string }
 // asks the person to delete items, each with its whole subtree
 export type DeleteOp = { op: 'delete'; ids?: string[]; id?: string }
 
-export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp
+// opens a sibling session in its own tab, its first prompt filled in from text, and hands it the tasks
+// (each with its subtree) and notes the ids name (core/handoff.ts)
+export type HandoffOp = { op: 'handoff'; text: string; ids?: string[] }
+
+export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp
 
 export type Saved = {
   tasks: Tasks

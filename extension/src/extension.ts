@@ -15,6 +15,8 @@ import { PaneView, VIEW_ID, watch_css, watch_tabs } from './view.ts'
 
 let server: BridgeServer | undefined
 
+const CLAUDE_CODE_ID = 'anthropic.claude-code'
+
 function workspace_folders(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath)
 }
@@ -44,6 +46,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const stateFile = ctx.storageUri === undefined ? undefined : path.join(path.dirname(ctx.storageUri.fsPath), 'state.vscdb')
   const view = new PaneView(ctx.extensionUri, bridge, new TabList(stateFile, line => out.info(line)), version)
   bridge.onChange = () => view.refresh()
+  // a sibling session (the plugin's op handoff): a new Claude Code tab in this window, its prompt
+  // filled in and left for the person to send
+  bridge.onOpen = async prompt => {
+    if (vscode.extensions.getExtension(CLAUDE_CODE_ID) === undefined) return false
+    await vscode.commands.executeCommand('claude-vscode.editor.open', undefined, prompt)
+    return true
+  }
 
   // the plugin's half of the pair: offered once when missing, its version checked against ours
   setTimeout(() => void check_plugin(ctx, version, line => out.info(line)).catch(e => out.error(`Plugin check failed: ${(e as Error).message}`)), 3_000)

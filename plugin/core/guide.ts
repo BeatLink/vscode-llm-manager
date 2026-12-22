@@ -3,7 +3,7 @@
 // session, until a compaction) or asks for them with guide: [topics].
 import type { Op } from './types.ts'
 
-export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format'] as const
+export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'handoff'] as const
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 // What a note is for and how one is written: said in the notes guide and to every subagent
@@ -73,6 +73,16 @@ export const GUIDES: Record<GuideTopic, string> = {
     'directory, with #L12 for a line, links to the file in the editor; a picture path is drawn as the picture),',
     'images (![alt](path or https URL)) and ```mermaid or ```svg diagrams.',
   ].join(' '),
+  handoff: [
+    'op handoff opens a sibling session: a new, independent session in its own tab, in this working directory, to',
+    'take work off this one, when the person asks for one or a piece of work is better done apart. text is its first',
+    'prompt, written for a reader with none of this conversation: the goal, the files (absolute paths), what is',
+    "decided, what done means, and what this session keeps so the two don't overlap. ids names the tasks (each with",
+    'everything under it) and notes (each with the notes under it) to hand over: the tasks move, so the open ones are',
+    'dropped here with a note saying where they went; the notes are copied and stay here too. The prompt waits in the',
+    "new tab's box until the person sends it, and the tasks and notes load into that session's pane then. The new",
+    'session is told how to message this one back. Runs after the other ops of its call; one handoff per sibling.',
+  ].join(' '),
 }
 
 // the topics an op draws on, so their leaves can come with its answer the first time
@@ -85,6 +95,7 @@ export function topics_of(op: Op): GuideTopic[] {
   if (op.op === 'note' || op.op === 'remove' || (op.op === 'update' && /^N/i.test(String(o.id ?? '')))) out.push('notes')
   if (o.position !== undefined || (op.op === 'update' && o.parent !== undefined)) out.push('ids')
   if (op.op === 'delete') out.push('delete')
+  if (op.op === 'handoff') out.push('handoff')
   if (o.watch !== undefined) out.push('watch')
   if (o.comment !== undefined) out.push('comments')
   if (is_decision || op.op === 'note' || o.description !== undefined) out.push('format')

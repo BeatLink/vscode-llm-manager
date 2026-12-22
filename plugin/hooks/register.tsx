@@ -93,11 +93,24 @@ import {
   usage_options,
   with_tools,
   without_off,
+  HANDOFF_PREFIX,
+  PREFILL_MAX,
+  handoff_context,
+  handoff_key,
+  handoff_token,
+  handoff_token_of,
+  import_handoff,
+  mark_handed,
+  pick_handoff,
+  prefill,
+  sibling_url,
+  stale_handoffs,
 } from '../core/index.ts'
+import type { Handoff, HandoffOp } from '../core/index.ts'
 import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
 import { drawn, home_now } from './media.ts'
-import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
+import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import type { ContextFill, Effect, Note, NoteNode, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, Saved, Step, Store, Tasks, UsageWindow } from '../core/index.ts'
@@ -1320,6 +1333,93 @@ async function mcp_all_off($: EngineInterface, compact: boolean): Promise<string
   return names
 }
 
+// ---------------------------------------------------------------- sibling sessions (op handoff)
+//
+// core/handoff.ts has the rules. The handed tasks and notes wait in the store under a token; the new
+// tab's prompt carries it, and the session that sends that prompt claims them.
+
+// Opens a new session with its prompt box filled in: a Claude Code tab through the companion
+// extension, else the vscode:// link in VS Code, else a terminal window. Answers where, or undefined.
+async function open_sibling($: EngineInterface, text: string, cwd: string): Promise<string | undefined> {
+  if (await bridge_open($, text)) return 'a new Claude Code tab'
+  const surfaces = await $.session.surfaces().catch(() => [] as string[])
+  const inEditor = surfaces.includes('vscode')
+  const platform = (await $.session.info().catch(() => undefined))?.platform
+  const opener = platform === 'macos' ? 'open' : 'xdg-open'
+  const ran = await $.process.run([opener, sibling_url(inEditor, cwd, text)], { timeoutMs: 15_000 }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) {
+    dbg($, 'handoff', `${opener} failed: ${ran?.stderr.trim() ?? 'did not run'}`)
+    return undefined
+  }
+  return inEditor ? 'a new VS Code tab' : `a new terminal window in ${cwd}`
+}
+
+async function sweep_handoffs($: EngineInterface, now: number): Promise<void> {
+  const keys = (await $.store.keys().catch(() => [] as string[])).filter(k => k.startsWith(HANDOFF_PREFIX))
+  const entries: [string, unknown][] = []
+  for (const k of keys) entries.push([k, await $.store.get(k).catch(() => undefined)])
+  for (const k of stale_handoffs(entries, now)) await $.store.delete(k).catch(() => undefined)
+}
+
+async function hand_off($: EngineInterface, op: HandoffOp): Promise<string[]> {
+  const prompt = typeof op.text === 'string' ? op.text : ''
+  const ids = Array.isArray(op.ids) ? op.ids.map(String) : []
+  const picked = pick_handoff(await read($, tasks), ids)
+  const lines = picked.missing.length > 0 ? [`handoff: no item or note ${picked.missing.join(', ')}`] : []
+  if (prompt.trim() === '') return [...lines, 'skipped: a handoff needs text, the new session\'s first prompt; nothing was opened']
+
+  const now = await $.clock.now()
+  const from = await $.session.id().catch(() => '')
+  const peer = from === '' ? { name: '', address: '' } : await peer_of($, from, now).catch(() => ({ name: '', address: '' }))
+  const cwd = await $.session.cwd().catch(() => '')
+  const token = handoff_token(Array.from(crypto.getRandomValues(new Uint8Array(10))))
+  const h: Handoff = { token, from, ...(peer.name === '' ? {} : { fromPeer: peer.name }), cwd, prompt, items: picked.items, notes: picked.notes, at: now }
+
+  await sweep_handoffs($, now)
+  await $.store.set(handoff_key(token), h)
+  const where = await open_sibling($, prefill(prompt, token), cwd)
+  if (where === undefined) {
+    await $.store.delete(handoff_key(token)).catch(() => undefined)
+    return [...lines, 'handoff failed: no tab or window could be opened, so nothing was handed over; tell the person, and give them the prompt to start a session with by hand']
+  }
+
+  if (picked.items.length > 0) await write_tasks($, s => mark_handed(s, picked.items, token))
+  const roots = picked.items.filter(i => i.parent === null).map(i => i.id)
+  const tops = picked.notes.filter(n => !picked.notes.some(o => o.id === n.id.split('.').slice(0, -1).join('.'))).map(n => n.id)
+  const handed = [...roots, ...tops]
+  dbg($, 'handoff', `${token}: ${where}, ${picked.items.length} items, ${picked.notes.length} notes`)
+  return [
+    ...lines,
+    `opened a sibling session in ${where} (${token}) with its first prompt filled in; it starts when the person sends it` +
+      (handed.length === 0 ? '' : `, and ${handed.join(', ')} load into its pane then`) +
+      (roots.length === 0 ? '' : `. ${roots.join(', ')} ${roots.length === 1 ? 'is' : 'are'} handed over: the open tasks are dropped here`) +
+      (tops.length === 0 ? '' : `. ${tops.join(', ')} ${tops.length === 1 ? 'stays' : 'stay'} here too`),
+  ]
+}
+
+// The first prompt of a sibling session: claims its handoff (once, across sessions), loads the tasks
+// and notes into this pane, and answers what the model reads beside the prompt
+async function claim_handoff($: EngineInterface, token: string): Promise<string> {
+  const key = handoff_key(token)
+  const held = (await $.store.get(key, { isVersioned: true }).catch(() => undefined)) as { value?: unknown; version: number } | undefined
+  const h = held?.value as Handoff | undefined
+  if (held === undefined || h === undefined || h === null || h.token !== token) {
+    return `# Handoff ${token}\nThe tasks and notes handed with this prompt were already claimed by another session or have expired; work from the prompt alone, and read the pane.`
+  }
+  const claimed = await $.store.delete(key, { ifVersion: held.version }).catch(() => undefined)
+  if (claimed === undefined || !claimed.isDeleted) {
+    return `# Handoff ${token}\nAnother session claimed the tasks and notes handed with this prompt; work from the prompt alone, and read the pane.`
+  }
+  let ids: string[] = []
+  await write_tasks($, s => {
+    const done = import_handoff(s, h)
+    ids = done.ids
+    return done.state
+  })
+  dbg($, 'handoff', `${token}: claimed from session ${h.from}`)
+  return handoff_context(h, await read($, tasks), ids, h.prompt.trim().length > PREFILL_MAX)
+}
+
 // ---------------------------------------------------------------- hooks
 
 export const register: Register = on => {
@@ -1481,6 +1581,9 @@ export const register: Register = on => {
     // a background command ended: the task that watches it takes its outcome
     const ended = notification_result(e.text)
     if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
+    // the first prompt of a sibling session brings the tasks and notes handed with it
+    const token = CAPS.siblingSessions === true && e.command === undefined ? handoff_token_of(e.text) : undefined
+    if (token !== undefined) return next({ ...e, context: [...(e.context ?? []), await claim_handoff($, token)] })
     return next(e)
   })
   on('session.receive', async ($, e, next) => {
@@ -1517,11 +1620,15 @@ export const register: Register = on => {
     void ensure_polling($, 'tasks call')
     let lines: string[] = []
 
+    // a handoff opens a session, which a pure apply cannot: it runs after the call's other ops
+    const handoffs = CAPS.siblingSessions === true ? (ops.filter(o => o.op === 'handoff') as HandoffOp[]) : []
+    const rest = CAPS.siblingSessions === true ? ops.filter(o => o.op !== 'handoff') : ops
     await write_tasks($, s => {
-      const applied = apply(s, ops, HOST.defaultAuthor)
+      const applied = apply(s, rest, HOST.defaultAuthor)
       lines = applied.lines
       return applied.state
     })
+    for (const op of handoffs) lines.push(...(await hand_off($, op)))
 
     const guide = guide_lines(ops, input.guide, await guides_seen($))
     const shown = shown_notes(ops, lines, input.read)

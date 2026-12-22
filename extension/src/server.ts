@@ -80,6 +80,8 @@ function unlink_quiet(file: string): void {
 export class BridgeServer {
   readonly sessions = new Map<string, Session>()
   onChange: (session: Session) => void = () => {}
+  // opens a new Claude Code tab with its prompt box filled in (POST /open); none until the window sets it
+  onOpen: ((prompt: string) => Promise<boolean>) | undefined
 
   private readonly folder: string
   private readonly pid: number
@@ -199,6 +201,8 @@ export class BridgeServer {
           return reply(...this.activity(msg as Record<string, unknown> & { session: string }))
         case '/bye':
           return reply(200, this.bye(msg.session))
+        case '/open':
+          return reply(...(await this.open(msg as Record<string, unknown> & { session: string })))
         default:
           return reply(404, { error: 'path' })
       }
@@ -251,6 +255,20 @@ export class BridgeServer {
     this.log(`activity: session ${s.id}, ${kind}`)
     this.onChange(s)
     return [200, { v: PROTOCOL }]
+  }
+
+  private async open(msg: { session: string } & Record<string, unknown>): Promise<[number, unknown]> {
+    if (!this.sessions.has(msg.session)) return [404, { error: 'say hello first' }]
+    if (typeof msg.prompt !== 'string') return [400, { error: 'prompt' }]
+    if (this.onOpen === undefined) return [200, { v: PROTOCOL, opened: false, error: 'this window cannot open tabs' }]
+    try {
+      const opened = await this.onOpen(msg.prompt)
+      this.log(`open: a sibling tab for session ${msg.session}${opened ? '' : ' could not open'}`)
+      return [200, { v: PROTOCOL, opened }]
+    } catch (e) {
+      this.log(`open: failed for session ${msg.session}: ${(e as Error).message}`)
+      return [200, { v: PROTOCOL, opened: false, error: (e as Error).message }]
+    }
   }
 
   private bye(session: string): unknown {

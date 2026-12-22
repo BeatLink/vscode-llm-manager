@@ -6,6 +6,7 @@ import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from 
 import { pane_act, with_tasks } from '../core/act.ts'
 import { COMPACT_AFTER_TASK, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
 import { GUIDE_TOPICS } from '../core/guide.ts'
+import { HANDOFF_KEEP_MS, handoff_token, handoff_token_of, import_handoff, mark_handed, pick_handoff, prefill, sibling_url, stale_handoffs } from '../core/handoff.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
@@ -1850,4 +1851,123 @@ test('mcp: a usage question offers switching MCP servers off, which compacts', a
   await ui.unmount()
   expect(compacted).toBe(1)
   expect(submitted.join('\n')).toMatch(/Switch off MCP servers and reduce token usage\. MCP servers docs are off/)
+})
+
+test('a handoff picks tasks with their subtrees and notes with theirs; the new pane renumbers them and the ids they mention', () => {
+  const source = apply({ items: [], roots: 0, counters: {} }, [
+    { op: 'add', title: 'Keep here' },
+    { op: 'add', title: 'Hand over', status: 'active' },
+    { op: 'add', parent: 'T.2', title: 'Step, see T.2.2' },
+    { op: 'add', parent: 'T.2', title: 'Done step', status: 'done' },
+    { op: 'note', text: 'stays' },
+    { op: 'note', title: 'Topic', text: 'about T.2' },
+    { op: 'note', parent: 'N.2', text: 'detail of N.2' },
+  ]).state
+  const picked = pick_handoff(source, ['T.2', 'n2', 'T.9'])
+  expect(picked.items.map(i => i.id)).toEqual(['T.2', 'T.2.1', 'T.2.2'])
+  expect(picked.items[0]!.parent).toBeNull()
+  expect(picked.notes.map(n => n.id)).toEqual(['N.2', 'N.2.1'])
+  expect(picked.missing).toEqual(['T.9'])
+
+  const here = mark_handed(source, picked.items, 'h-0123456789')
+  expect(here.items.map(i => `${i.id} ${i.status} ${i.note}`)).toEqual([
+    'T.1 open ',
+    'T.2 dropped handed to a sibling session (h-0123456789)',
+    'T.2.1 dropped handed to a sibling session (h-0123456789)',
+    'T.2.2 done ',
+  ])
+
+  const sibling = apply({ items: [], roots: 0, counters: {} }, [{ op: 'add', title: 'Its own' }, { op: 'note', text: 'own note' }]).state
+  const got = import_handoff(sibling, picked)
+  expect(got.ids).toEqual(['T.2', 'N.2'])
+  const text = pane_text(got.state).join('\n')
+  expect(got.state.items.find(i => i.id === 'T.2')!.status).toBe('active')
+  expect(text).toMatch(/T.1 \[open\] Its own\nT.2 \[open\] Hand over\n  T.2.1 \[open\] Step, see T.2.2\n  T.2.2 \[done\] Done step/)
+  expect(text).toMatch(/N.1 \[note\] own note\nN.2 \[note\] Topic: about T.2\n  N.2.1 \[note\] detail of N.2/)
+  // a second handoff lands after the first, its mentions following it
+  const again = import_handoff(got.state, picked)
+  expect(pane_text(again.state).join('\n')).toMatch(/T.3 \[open\] Hand over\n  T.3.1 \[open\] Step, see T.3.2/)
+  expect(pane_text(again.state).join('\n')).toMatch(/N.3 \[note\] Topic: about T.3\n  N.3.1 \[note\] detail of N.3/)
+  expect(new Set(again.state.items.map(i => i.uid)).size).toBe(again.state.items.length)
+})
+
+test('a handoff token, the prefilled prompt, the links and the sweep', () => {
+  const token = handoff_token([1, 2, 3, 4, 5, 6, 7, 8, 9, 35.5])
+  expect(token).toBe('h-123456789z')
+  const box = prefill('Do the thing', token)
+  expect(box).toBe('Do the thing\n\n[handoff h-123456789z]')
+  expect(handoff_token_of(`typed more\n${box}`)).toBe(token)
+  expect(handoff_token_of('no mark')).toBeUndefined()
+  expect(prefill('x'.repeat(50), token, 10)).toMatch(/^x{10}… \(the rest comes with the handoff\)\n\n\[handoff/)
+  expect(sibling_url(true, '/r', 'a b\n')).toBe('vscode://anthropic.claude-code/open?prompt=a%20b%0A')
+  expect(sibling_url(false, '/r x', 'q')).toBe('claude-cli://open?cwd=%2Fr%20x&q=q')
+  expect(stale_handoffs([['handoff:a', { at: 0 }], ['handoff:b', { at: HANDOFF_KEEP_MS }], ['other', { at: 0 }], ['handoff:c', 'junk']], HANDOFF_KEEP_MS + 1)).toEqual(['handoff:a', 'handoff:c'])
+})
+
+test('op handoff opens a sibling tab with the prompt and token, drops the handed tasks here, and the sibling claims them once', async ($, on) => {
+  quiet(on, 'src1')
+  mock.store(on)
+  mock.clock(on, { now: 1000 })
+  on('ui.log', () => ({ value: undefined }))
+  const contexts: string[][] = []
+  on('prompt.submit', (_: unknown, e: { text: string; context?: string[] }) => (contexts.push([...(e.context ?? [])]), { text: e.text }) as never)
+  on('session.cwd', () => ({ value: '/r' }))
+  on('session.surfaces', () => ({ value: ['vscode'] }))
+  const opened: string[][] = []
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    if (e.argv[0] === 'xdg-open') opened.push([...e.argv])
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+
+  await run($, [
+    { op: 'add', title: 'Mine' },
+    { op: 'add', title: 'Theirs', status: 'active' },
+    { op: 'add', parent: 'T.2', title: 'Their step' },
+    { op: 'note', title: 'Context', text: 'what T.2 needs' },
+  ])
+  const said = await run($, [{ op: 'handoff', text: 'Finish T.2 in /r/x.ts', ids: ['T.2', 'N.1'] }])
+  expect(said).toMatch(/opened a sibling session in a new VS Code tab \(h-[0-9a-z]{10}\)/)
+  expect(said).toMatch(/T.2, N.1 load into its pane then\. T.2 is handed over: the open tasks are dropped here\. N.1 stays here too/)
+  expect(said).toMatch(/Guide: handoff\./)
+  expect(said).toMatch(/T.2 \[dropped\] Theirs \(handed to a sibling session \(h-/)
+  expect(said).toMatch(/T.2.1 \[dropped\] Their step/)
+  expect(said).toMatch(/N.1 \[note\] Context/)
+
+  expect(opened.length).toBe(1)
+  const url = decodeURIComponent(opened[0]![1]!.replace('vscode://anthropic.claude-code/open?prompt=', ''))
+  expect(url).toMatch(/^Finish T.2 in \/r\/x.ts\n\n\[handoff h-[0-9a-z]{10}\]$/)
+  const token = handoff_token_of(url)!
+
+  // the sibling: its first prompt carries the token
+  await $.prompt.submit({ text: url } as never)
+  const ctx = contexts[0]!.join('\n')
+  expect(ctx).toMatch(/# Handoff from a sibling session/)
+  expect(ctx).toMatch(/Session src1 opened this session and handed it work: T.3, N.2/)
+  expect(ctx).toMatch(/T.3 \[\w+\] Theirs/)
+  expect(ctx).toMatch(/  T.3.1 \[open\] Their step/)
+  expect(ctx).toMatch(/N.2 \[note\] Context: what T.3 needs/)
+
+  // a second send of the same prompt finds it claimed
+  await $.prompt.submit({ text: url } as never)
+  expect(contexts[1]!.join('\n')).toMatch(new RegExp(`# Handoff ${token}\\nThe tasks and notes handed with this prompt were already claimed`))
+})
+
+test('a handoff with no prompt, or no tab to open, hands nothing over', async ($, on) => {
+  quiet(on, 'src2')
+  mock.store(on)
+  mock.clock(on, { now: 1000 })
+  on('session.cwd', () => ({ value: '/r' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  const opened: string[][] = []
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    if (e.argv[0] === 'xdg-open') opened.push([...e.argv])
+    return { value: { exitCode: e.argv[0] === 'xdg-open' ? 3 : 0, stdout: '', stderr: 'no display', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  await run($, [{ op: 'add', title: 'Stay', status: 'active' }])
+
+  expect(await run($, [{ op: 'handoff', text: ' ', ids: ['T.1'] }])).toMatch(/skipped: a handoff needs text/)
+  const failed = await run($, [{ op: 'handoff', text: 'Go', ids: ['T.1'] }])
+  expect(opened[0]![1]).toMatch(/^claude-cli:\/\/open\?cwd=%2Fr&q=Go%0A%0A%5Bhandoff%20h-/)
+  expect(failed).toMatch(/handoff failed: no tab or window could be opened/)
+  expect(failed).toMatch(/T.1 \[active\] Stay/)
 })

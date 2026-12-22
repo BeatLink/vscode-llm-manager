@@ -122,7 +122,13 @@ export function subagent_brief(
   ].join('\n')
 }
 
-export const TOOL_DESCRIPTION = [
+export function tool_description(host: HostProfile = CLAUDE_CODE_HOST): string {
+  return [...TOOL_DESCRIPTION_LINES, ...(host.capabilities.siblingSessions === true ? [HANDOFF_LINE] : [])].join(' ')
+}
+
+const HANDOFF_LINE = 'To hand work to a new session in its own tab, op handoff (guide: handoff).'
+
+const TOOL_DESCRIPTION_LINES = [
   "Keeps the conversation's task tree and notes, shown to the person in the always-open conversation pane. The pane",
   'outlives every compaction and the conversation does not. Rules for every turn:',
   '(1) Every request from the person is a top-level task, unless it continues an earlier one, when it goes under that',
@@ -142,23 +148,25 @@ export const TOOL_DESCRIPTION = [
   'Details come with the first use of what they cover, or with guide: [topics]: tasks (nesting, moving, statuses),',
   'ids (numbering, renames), delete, watch (pull requests, CI runs), comments, decisions (explanation, options,',
   'visuals), notes (what to save, how to write and file them), format (markdown, file links, images, diagrams).',
-].join(' ')
+]
 
-export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string } = {}) {
-  const { opsRequired = true, includeSessionId = false, author = 'claude' } = options
+export const TOOL_DESCRIPTION = tool_description(CLAUDE_CODE_HOST)
+
+export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string; handoff?: boolean } = {}) {
+  const { opsRequired = true, includeSessionId = false, author = 'claude', handoff = false } = options
   const properties: Record<string, unknown> = {
     ops: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete'] },
-          text: { type: 'string', description: 'note: its body (markdown)' },
+          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', ...(handoff ? ['handoff'] : [])] },
+          text: { type: 'string', description: handoff ? "note: its body (markdown); handoff: the new session's first prompt" : 'note: its body (markdown)' },
           id: { type: 'string', description: 'update: item or note to change; remove: note to delete' },
           ids: {
             type: 'array',
             items: { type: 'string' },
-            description: 'delete: items to delete (guide: delete)',
+            description: handoff ? 'delete: items to delete (guide: delete); handoff: tasks and notes to hand over' : 'delete: items to delete (guide: delete)',
           },
           parent: {
             type: 'string',
@@ -222,4 +230,4 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
   }
 }
 
-export const TOOL_SCHEMA = build_tool_schema({ opsRequired: true })
+export const TOOL_SCHEMA = build_tool_schema({ opsRequired: true, handoff: CLAUDE_CODE_HOST.capabilities.siblingSessions === true })

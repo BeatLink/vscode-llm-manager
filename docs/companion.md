@@ -78,6 +78,7 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 | plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
 | plugin → ext | `GET /actions?session=&after=` | `{ v, next, actions }` | A long poll: answered at once when actions wait after the `after`-th, else held up to 25 s. The plugin asks again with `after=next`; an action is dropped only once a later ask shows it arrived, so a lost answer is sent again. (The mods API's fetch resolves once the body is read, so a held stream can't be read line by line.) |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
+| plugin → ext | `POST /open` | `{ v, session, prompt }` | Opens a new Claude Code tab in this window (`claude-vscode.editor.open`) with `prompt` in its box, for op handoff. Answers `{ v, opened }`; `opened` is false (with `error`) when Claude Code is missing or the command failed, and extensions before 0.57 answer 404. Either way the plugin falls back to the `vscode://` link. |
 
 A message for a session that hasn't said hello is answered 404, and the plugin says hello again; a
 different `v` is answered 409.

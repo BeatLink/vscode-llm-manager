@@ -32,6 +32,7 @@ graph LR
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
+| `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
