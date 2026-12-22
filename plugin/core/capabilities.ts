@@ -17,6 +17,8 @@ export interface HostCapabilities {
   scheduledResume: boolean
   // lists the session's MCP servers and switches them on and off (core/mcp.ts); absent from plugins before 0.54
   mcpControl?: boolean
+  // opens sibling sessions in their own tabs and hands them tasks and notes (core/handoff.ts); absent before 0.57
+  siblingSessions?: boolean
 }
 
 export interface HostProfile {
@@ -47,6 +49,7 @@ export const CLAUDE_CODE_HOST: HostProfile = {
     sessionIds: true,
     scheduledResume: true,
     mcpControl: true,
+    siblingSessions: true,
   },
 }
 
@@ -69,5 +72,6 @@ export const ANTIGRAVITY_HOST: HostProfile = {
     sessionIds: false,
     scheduledResume: false,
     mcpControl: false,
+    siblingSessions: false,
   },
 }

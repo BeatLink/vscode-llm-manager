@@ -133,3 +133,23 @@ test('a pane read before the plugin applied a click does not settle it; one that
   await call('POST', '/state', { v: PROTOCOL, session: 's10', seq: 2, pane: { tasks: { items: [] } }, taken: 1 })
   assert.equal(unsettled(s()), 0, 'the pane that took it settles it')
 })
+
+test('open asks the window for a sibling tab with the prompt, and says when it cannot', async () => {
+  assert.equal((await call('POST', '/open', { v: PROTOCOL, session: 'o1', prompt: 'x' })).status, 404)
+  await call('POST', '/hello', { v: PROTOCOL, session: 'o1', pluginVersion: '0.57.0', cwd: '/r' })
+
+  assert.deepEqual((await call('POST', '/open', { v: PROTOCOL, session: 'o1', prompt: 'x' })).body, { v: PROTOCOL, opened: false, error: 'this window cannot open tabs' })
+
+  const asked: string[] = []
+  server.onOpen = async prompt => (asked.push(prompt), true)
+  assert.deepEqual((await call('POST', '/open', { v: PROTOCOL, session: 'o1', prompt: 'do it\n\n[handoff h-0123456789]' })).body, { v: PROTOCOL, opened: true })
+  assert.deepEqual(asked, ['do it\n\n[handoff h-0123456789]'])
+
+  server.onOpen = async () => {
+    throw new Error('no Claude Code')
+  }
+  assert.deepEqual((await call('POST', '/open', { v: PROTOCOL, session: 'o1', prompt: 'x' })).body, { v: PROTOCOL, opened: false, error: 'no Claude Code' })
+  assert.equal((await call('POST', '/open', { v: PROTOCOL, session: 'o1' })).status, 400)
+  server.onOpen = undefined
+  await call('POST', '/bye', { v: PROTOCOL, session: 'o1' })
+})

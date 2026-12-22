@@ -62,6 +62,12 @@ export type Activity = { v: number; session: string; at: number; kind: ActivityK
 
 export type Bye = { v: number; session: string }
 
+// A sibling session opened in a new Claude Code tab of this window, its prompt box filled in with
+// `prompt` (op handoff). `opened` false: Claude Code is missing or refused; the plugin then tries
+// the vscode:// link. Extensions before 0.57 answer 404.
+export type OpenMessage = { v: number; session: string; prompt: string }
+export type OpenReply = { v: number; opened: boolean; error?: string }
+
 export type BarButton = 'sync' | 'summarize' | 'proceed' | 'finalize' | 'delete'
 export type FoldSection = 'tasks' | 'decisions'
 export type FoldMode = 'expand' | 'collapse' | 'open'

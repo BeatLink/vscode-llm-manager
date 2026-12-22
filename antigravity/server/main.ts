@@ -14,7 +14,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 
-import { POLL_MS, TOOL_DESCRIPTION, build_tool_schema, is_closed, is_polled, load_session, pr_status, watch_answer, watch_query } from '../../plugin/core/index.ts'
+import { POLL_MS, build_tool_schema, tool_description, is_closed, is_polled, load_session, pr_status, watch_answer, watch_query } from '../../plugin/core/index.ts'
 import type { Op } from '../../plugin/core/index.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { FileStore } from './file-store.ts'
@@ -94,7 +94,7 @@ async function main(): Promise<void> {
     'tasks',
     {
       title: 'LLM Manager',
-      description: TOOL_DESCRIPTION,
+      description: tool_description(HOST),
       inputSchema: zod_shape(build_tool_schema({ opsRequired: false, includeSessionId: true, author: HOST.defaultAuthor })),
       _meta: {
         ui: { resourceUri: APP_URI, visibility: ['model', 'app'] },

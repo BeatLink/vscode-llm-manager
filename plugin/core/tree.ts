@@ -190,6 +190,11 @@ export function apply(
       ...(typeof r.parent === 'string' && r.parent !== '' ? { parent: found(r.parent) } : {}),
       ...(Array.isArray(r.ids) ? { ids: r.ids.map(found) } : {}),
     } as Op
+    if (op.op === 'handoff') {
+      // the host opens the session (register.tsx); a host that cannot leaves it here
+      lines.push('skipped: handoff opens a sibling session, which this host cannot')
+      continue
+    }
     if (op.op === 'delete') {
       const asked = [...(op.ids ?? []), ...(op.id === undefined ? [] : [op.id])]
       if (asked.length === 0) {

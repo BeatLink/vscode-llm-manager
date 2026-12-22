@@ -4,6 +4,16 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.57.0
+
+- **Sibling sessions.** The tasks tool's new `handoff` op opens a new session in its own tab, with
+  its first prompt filled in, and hands it tasks (with everything under them) and notes (with the
+  notes under them). The tasks move: the open ones are dropped here with a note saying where they
+  went, and they load into the new session's pane once its prompt is sent; the notes are copied. The
+  new session is told how to message the first one back. In VS Code the tab opens through the
+  companion extension (new bridge message `POST /open`), else through the `vscode://` link; outside
+  VS Code a terminal window opens.
+
 ## 0.56.0
 
 - **The tasks tool costs less context.** Its description holds only the rules for every turn (about a

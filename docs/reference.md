@@ -27,11 +27,12 @@ the pane.
 | `note` | `text` (required), `kind` | Adds a note: `note` (•) or `decision` (◆). |
 | `remove` | `id` | Removes a note. |
 | `delete` | `ids` | Asks you to delete items with everything under them. Nothing is removed until you confirm in the pane; the outcome arrives as a message. |
+| `handoff` | `text` (required), `ids` | Opens a sibling session in its own tab with `text` as its first prompt, and hands it the tasks (each with everything under it) and notes (each with the notes under it) that `ids` names. See [Sibling sessions](#sibling-sessions). |
 
 Statuses: `active`, `open`, `waiting`, `done`, `dropped`.
 
 Besides `ops`, a call takes `read` (note ids whose bodies to show) and `guide` (topics: `tasks`, `ids`,
-`delete`, `watch`, `comments`, `decisions`, `notes`, `format`). The tool description holds only the rules
+`delete`, `watch`, `comments`, `decisions`, `notes`, `format`, `handoff`). The tool description holds only the rules
 for every turn; each topic's details come with the first call that uses what it covers (once a session,
 and again after a compaction), or on request with `guide`.
 
@@ -111,6 +112,28 @@ The pane also tells Claude, on its own:
 - when a usage limit passes its threshold, and when a decision about it was answered in another
   conversation;
 - when a halted conversation's usage limit resets: a prompt to resume the work.
+
+## Sibling sessions
+
+Claude can hand work to a new, independent session with `op: "handoff"`: `text` is the new
+session's first prompt and `ids` the tasks and notes to give it.
+
+1. The handed tasks and notes are kept in the plugin store, which every session shares, under a
+   token such as `h-3k9x0b2m7q`.
+2. A new Claude Code tab opens in the same VS Code window, through the companion extension, with the
+   prompt in its box and `[handoff h-…]` at the end. Without the extension, the
+   `vscode://anthropic.claude-code/open` link opens one; outside VS Code, the `claude-cli://open`
+   link opens a terminal window in the same working directory. A prompt over 4,000 characters is cut
+   in the box and arrives whole with the handoff.
+3. Here, the handed tasks that were still open are dropped, with `handed to a sibling session (h-…)`
+   in their note. The notes are copied and stay.
+4. The prompt waits until you send it. Then the new session claims the token (one session only, even
+   if the prompt is sent twice) and loads the tasks and notes into its pane, renumbered after its
+   own, with the ids their texts mention following them. Claude there reads the handed pane, and
+   the first session's name for `SendMessage` so it can report back.
+
+An unclaimed handoff is kept for 7 days. If no tab or window can be opened, nothing is handed over
+and Claude is told so.
 
 ## Subagents
 

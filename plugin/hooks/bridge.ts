@@ -16,7 +16,7 @@ import {
   run_folder,
   socket_name,
 } from '../core/protocol.ts'
-import type { Action, ActionsReply, ActivityKind, HelloReply, PaneState, WindowInfo } from '../core/protocol.ts'
+import type { Action, ActionsReply, ActivityKind, HelloReply, OpenReply, PaneState, WindowInfo } from '../core/protocol.ts'
 import { dbg } from './debug.ts'
 
 type Link = { socket: string; session: string; extensionVersion: string }
@@ -213,6 +213,20 @@ export function bridge_activity($: EngineInterface, kind: ActivityKind): void {
     const ok = await send($, l.socket, 'POST', '/activity', { v: PROTOCOL, session: l.session, at, kind })
     if (ok === undefined) drop()
   })()
+}
+
+// Asks this session's VS Code window to open a new Claude Code tab with the prompt filled in; true
+// once it did. False with no link, an extension without /open, or one that could not.
+export async function bridge_open($: EngineInterface, prompt: string): Promise<boolean> {
+  const l = await current($)
+  if (l === undefined) return false
+  const reply = await send($, l.socket, 'POST', '/open', { v: PROTOCOL, session: l.session, prompt }, POST_TIMEOUT_MS)
+  if (reply === undefined) return false
+  try {
+    return (JSON.parse(reply) as OpenReply).opened === true
+  } catch {
+    return false
+  }
 }
 
 export async function bridge_bye($: EngineInterface, session: string): Promise<void> {
