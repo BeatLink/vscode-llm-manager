@@ -18,7 +18,8 @@ summarize, carry on or wrap up.
   you picked.
 - **Sibling sessions.** Claude can open a new session in its own tab and hand it tasks and notes:
   the prompt is filled in for you to send, the tasks move to the new session's pane, and the new
-  session knows how to message the first one back.
+  session knows how to message the first one back. **Hand off** in the pane's bar asks Claude to
+  pick the work that can go on apart and hand it over.
 - **Notes** for findings and decisions that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets the whole pane back after every compaction, so a compaction loses nothing that was noted.
 - **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
@@ -28,7 +29,7 @@ summarize, carry on or wrap up.
   costs context until you switch it on in the pane's MCP servers card; star the ones that should
   start on. Switch one off mid-session and its tools leave the session. A usage question also offers
   switching them all off and compacting.
-- **One-click actions:** Sync tasks, Summarize, Proceed, Finalize and Delete.
+- **One-click actions:** Sync tasks, Summarize, Proceed, Hand off, Finalize and Delete.
 - **It survives restarts.** The pane is saved with the conversation and comes back when you resume it.
 
 ## Requirements
@@ -71,7 +72,7 @@ To update later: `/plugin marketplace update vscode-llm-manager`, then
 In VS Code or VSCodium, a companion extension shows the pane as a view in the right-hand sidebar,
 drawn with your editor's own look: the **LLM Manager** tab beside Claude Code's chat. It follows the
 conversation tab in front of you, and everything in it works as in the pane: answer decisions,
-comment, add tasks and notes, Sync tasks, Summarize, Proceed, Finalize, Compact. While the view shows
+comment, add tasks and notes, Sync tasks, Summarize, Proceed, Hand off, Finalize, Compact. While the view shows
 a conversation, that conversation's pane is hidden; `/pane` shows it again (and hides it).
 
 <img src="docs/images/vscode-view-close.png" alt="The LLM Manager view in VS Code's right-hand sidebar" width="330">
@@ -268,6 +269,7 @@ Under the bars, in the VS Code view, you pace Claude yourself:
 | Sync tasks | Asks Claude to bring the tree up to date with the conversation. |
 | Summarize | Claude prints what the session was about, what was done, what is open, and a one-line recommendation of what to do next. |
 | Proceed | Claude carries out the next step it last recommended. |
+| Hand off | Claude picks the open work that can go on without this conversation and hands each piece to its own sibling session in a new tab. |
 | Finalize | Claude wraps the conversation up: asks the open questions in one batch, commits and lands the finished work, closes every item, and tells you when you can delete the session. |
 | Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session and moves its transcript to the trash (`~/.local/share/claude-chat-manager/trash`). |
 

@@ -14,6 +14,7 @@ import {
   POLL_MS,
   RESET_OPTIONS,
   RESUME_PROMPT,
+  HANDOFF_PROMPT,
   PROCEED_PROMPT,
   SUMMARIZE_PROMPT,
   SYNC_PROMPT,
@@ -1221,6 +1222,10 @@ async function proceed($: EngineInterface): Promise<void> {
   await $.prompt.submit({ text: PROCEED_PROMPT })
 }
 
+async function hand_off_pressed($: EngineInterface): Promise<void> {
+  await $.prompt.submit({ text: HANDOFF_PROMPT })
+}
+
 // Opens a file in the editor (VSCodium or VS Code, in the current window, at its line), else with
 // the desktop's opener
 async function open_file($: EngineInterface, target: string): Promise<void> {
@@ -2078,6 +2083,7 @@ export const register: Register = on => {
           <Button key="sync-tasks" variant="secondary" label="Sync tasks" onPress={() => sync_tasks($)} />
           <Button key="summarize" variant="secondary" label="Summarize" onPress={() => summarize($)} />
           <Button key="proceed" variant="secondary" label="Proceed" onPress={() => proceed($)} />
+          {CAPS.siblingSessions === true && <Button key="hand-off" variant="secondary" label="Hand off" onPress={() => hand_off_pressed($)} />}
           <Button key="finalize" variant="primary" label="Finalize" onPress={() => finalize($)} />
           {CAPS.deleteConversation &&
             ((await read($, askDelete)) ? (

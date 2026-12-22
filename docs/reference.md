@@ -100,6 +100,7 @@ Claude reads on its next turn.
 | press Sync tasks | prompt: update the tree to match the conversation, changing no code |
 | press Summarize | prompt: print About, Done, Open and a one-line Next, changing nothing |
 | press Proceed | prompt: carry out the step last recommended, without asking again |
+| press Hand off | prompt: pick the open work that can go on apart and hand each piece to its own sibling session with op handoff, without asking first |
 | switch an MCP server off or on | note: `The person switched off MCP server docs in the conversation pane: ...` |
 | press Finalize | note with the close-out rules, then prompt: `Finalize this conversation now.` |
 
@@ -131,6 +132,10 @@ session's first prompt and `ids` the tasks and notes to give it.
    if the prompt is sent twice) and loads the tasks and notes into its pane, renumbered after its
    own, with the ids their texts mention following them. Claude there reads the handed pane, and
    the first session's name for `SendMessage` so it can report back.
+
+**Hand off** in the pane's bar asks Claude to choose: it hands each open piece of work that can go on
+without this conversation to its own sibling session, keeps the task in progress and what is tied to
+it, and says what went where.
 
 An unclaimed handoff is kept for 7 days. If no tab or window can be opened, nothing is handed over
 and Claude is told so.

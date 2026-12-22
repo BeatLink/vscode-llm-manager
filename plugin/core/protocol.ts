@@ -68,7 +68,7 @@ export type Bye = { v: number; session: string }
 export type OpenMessage = { v: number; session: string; prompt: string }
 export type OpenReply = { v: number; opened: boolean; error?: string }
 
-export type BarButton = 'sync' | 'summarize' | 'proceed' | 'finalize' | 'delete'
+export type BarButton = 'sync' | 'summarize' | 'proceed' | 'handoff' | 'finalize' | 'delete'
 export type FoldSection = 'tasks' | 'decisions'
 export type FoldMode = 'expand' | 'collapse' | 'open'
 

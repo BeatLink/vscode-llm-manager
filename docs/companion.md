@@ -97,7 +97,7 @@ Actions:
 | `addNote` | `text, kind?` | The Add a note box, as a note or a decision |
 | `removeNote` | `id` | A note's ✕ |
 | `ref` | `id` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
-| `bar` | `name`: `sync`, `summarize`, `proceed`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
+| `bar` | `name`: `sync`, `summarize`, `proceed`, `handoff`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
 | `compact` | | Compact now |
 | `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
 | `confirmDelete`, `keepDelete` | | The answers to Claude's request to delete items |

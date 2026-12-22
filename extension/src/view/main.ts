@@ -51,10 +51,10 @@ function soon(change: (p: PaneState) => void, action: Action): void {
 function agent(pane: PaneState | undefined): string {
   return pane?.host?.agent ?? 'Claude'
 }
-function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls' | 'scheduledResume' | 'deleteConversation'): boolean {
+function can(pane: PaneState | undefined, cap: 'usageBars' | 'autoCompact' | 'compactReminder' | 'manualUsageControls' | 'scheduledResume' | 'deleteConversation' | 'siblingSessions'): boolean {
   const caps = pane?.host?.capabilities
   // a plugin from before hosts were named is Claude Code
-  return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' || cap === 'deleteConversation' : caps[cap]
+  return caps === undefined ? cap === 'usageBars' || cap === 'autoCompact' || cap === 'deleteConversation' : caps[cap] === true
 }
 
 function set_in(list: string[] | undefined, id: string, on: boolean): string[] {
@@ -951,6 +951,8 @@ function top_bar(pane: PaneState): HTMLElement {
     button('Sync tasks', () => send({ type: 'bar', name: 'sync' }), 'secondary', `Ask ${agent(pane)} to bring the task tree up to date`),
     button('Summarize', () => send({ type: 'bar', name: 'summarize' }), 'secondary', 'What this session was about, what is done and open, and the next step'),
     button('Proceed', () => send({ type: 'bar', name: 'proceed' }), 'secondary', `Carry out the next step ${agent(pane)} recommended`),
+    can(pane, 'siblingSessions') &&
+      button('Hand off', () => send({ type: 'bar', name: 'handoff' }), 'secondary', `${agent(pane)} picks the open work that can go on apart and hands it to sibling sessions in new tabs`),
     button('Finalize', () => send({ type: 'bar', name: 'finalize' }), 'primary', 'Wrap up: land the work and close the tree'),
     can(pane, 'deleteConversation') &&
       button('Delete', () => {

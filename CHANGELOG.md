@@ -4,6 +4,12 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.58.0
+
+- **Hand off button.** The pane's bar (and the VS Code view's) has **Hand off**: Claude reads the
+  pane, picks the open work that can go on without this conversation, and hands each piece to its own
+  sibling session with op `handoff`, keeping the task in progress here. It says what went where.
+
 ## 0.57.0
 
 - **Sibling sessions.** The tasks tool's new `handoff` op opens a new session in its own tab, with
