@@ -13,6 +13,7 @@ From the repo root:
 ```sh
 claude plugin test plugin       # the test suite (plugin/tests/vscode-llm-manager.test.tsx)
 claude plugin validate plugin   # the manifest, the hooks module and the state contract
+python3 -m unittest discover -s plugin/scripts -p 'test_*.py'   # the delete script's leftovers and sweep
 ```
 
 `validate` passes with warnings: it type-checks without `allowImportingTsExtensions`, so every

@@ -34,7 +34,7 @@ graph LR
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
-| `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash. |
+| `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
 | `types/index.d.ts` | The plugin's state contract, checked by `claude plugin validate`. |
 | `tests/vscode-llm-manager.test.tsx` | The test suite, run with `claude plugin test`. |
@@ -134,8 +134,17 @@ Delete and `/delete` run `scripts/delete-conversation.py` with the session id. T
    workspace storage, and asks that editor window to close it over the extension's local MCP
    connection (the lock files in `~/.claude/ide`);
 3. stops the session's process if it is still running, since it would write the transcript back;
-4. moves the transcript and its sidecar folder to `~/.local/share/claude-chat-manager/trash`, named so
-   claude-chat-manager can restore it, and removes the empty transcript a dying session may write back.
+4. moves the transcript and its sidecar folder to `~/.local/share/vscode-llm-manager/trash`, named
+   `<time>-<project>-<session id>.jsonl` (moving it back into `~/.claude/projects/<project>/` restores
+   it), and removes the empty transcript a dying session may write back;
+5. removes what the session left outside the transcript: its scratchpad
+   (`~/.claude/tmp/claude-<uid>/<project>/<id>`), `~/.claude/session-env/<id>` and
+   `~/.claude/file-history/<id>`. Scratchpads are removed, not trashed.
+
+`--sweep` (the `/sweep` command) finds the same three kinds for sessions whose conversation is gone:
+no transcript in a project or in the trash (claude-chat-manager's old trash counts too), no running
+session in `~/.claude/sessions`, and nothing written for a day. It lists them by kind; with
+`--remove` it removes them in the background and logs the space freed.
 
 It detaches from the session before stopping it and logs each step to
 `~/.local/state/claude-delete/delete.log`. It reads `/proc`, so it runs on Linux.

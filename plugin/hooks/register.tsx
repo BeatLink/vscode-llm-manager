@@ -1195,7 +1195,7 @@ async function keep_tasks($: EngineInterface): Promise<void> {
 }
 
 // Deletes a conversation with the bundled script (scripts/delete-conversation.py): closes its editor tab,
-// stops its session and moves its transcript to the trash. The script detaches before it stops the
+// stops its session and moves its transcript to the trash and removes its leftovers. The script detaches before it stops the
 // session, so it outlives this one; what it prints first is what it set out to do
 async function delete_session($: EngineInterface, target: string): Promise<string> {
   const id = target.trim() !== '' ? target.trim() : await $.session.id().catch(() => '')
@@ -1203,6 +1203,16 @@ async function delete_session($: EngineInterface, target: string): Promise<strin
     .run(['python3', `${$.plugin.root}/scripts/delete-conversation.py`, ...(id === '' ? [] : [id])], { timeoutMs: 20_000 })
     .catch((e: unknown) => ({ exitCode: 1, stdout: '', stderr: e instanceof Error ? e.message : String(e) }))
   return (ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'deleting' : 'not deleted')
+}
+
+// /sweep lists the scratchpads, session environments and file histories left by sessions whose
+// conversation is gone; /sweep remove removes them in the background
+async function sweep_leftovers($: EngineInterface, args: string): Promise<string> {
+  const remove = args.trim() === 'remove'
+  const ran = await $.process
+    .run(['python3', `${$.plugin.root}/scripts/delete-conversation.py`, '--sweep', ...(remove ? ['--remove'] : [])], { timeoutMs: 120_000 })
+    .catch((e: unknown) => ({ exitCode: 1, stdout: '', stderr: e instanceof Error ? e.message : String(e) }))
+  return (ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'swept' : 'not swept')
 }
 
 async function delete_conversation($: EngineInterface): Promise<void> {
@@ -1482,6 +1492,11 @@ export const register: Register = on => {
         description: 'Delete a conversation and close its editor tab (this one, or the one a session id or prefix names)',
         argumentHint: '[session id or prefix]',
       })
+      await $.command.register({
+        name: 'sweep',
+        description: 'List the scratchpads, session environments and file histories left by conversations that are gone; /sweep remove removes them',
+        argumentHint: '[remove]',
+      })
     }
     await $.command.register({
       name: 'pane',
@@ -1550,6 +1565,7 @@ export const register: Register = on => {
 
   if (CAPS.deleteConversation) {
     on('command.run', { command: 'delete' }, async ($, e) => ({ text: await delete_session($, e.args) }))
+    on('command.run', { command: 'sweep' }, async ($, e) => ({ text: await sweep_leftovers($, e.args) }))
   }
 
   if (CAPS.autoCompact) {

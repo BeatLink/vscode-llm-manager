@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Deletes one Claude Code conversation: closes its editor tab, stops its session and moves its transcript to the trash.
+"""Deletes one Claude Code conversation: closes its editor tab, stops its session, moves its transcript to the trash and
+removes what the session left outside it (its scratchpad, session environment and file history).
 
 Run with no argument it deletes the conversation it runs inside, which is how the /delete command uses it.
+
+--sweep lists the leftovers of sessions whose conversation is gone; --sweep --remove removes them (the /sweep command).
 """
 
 from __future__ import annotations
@@ -17,8 +20,11 @@ import sqlite3
 import struct
 import sys
 import tempfile
+import re
 import time
 from pathlib import Path
+
+session_id_pattern = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 # ======================================================================================================================================================
 # Locations
@@ -29,7 +35,12 @@ claude_dir = home / ".claude"
 projects_dir = claude_dir / "projects"
 sessions_dir = claude_dir / "sessions"
 bridge_lock_dir = claude_dir / "ide"
-trash_dir = home / ".local/share/claude-chat-manager/trash"
+trash_dir = home / ".local/share/vscode-llm-manager/trash"
+temp_dir = claude_dir / "tmp"
+session_env_dir = claude_dir / "session-env"
+file_history_dir = claude_dir / "file-history"
+# a session this young may not have written its transcript yet, so the sweep leaves it alone
+sweep_min_age_seconds = 24 * 60 * 60
 log_path = home / ".local/state/claude-delete/delete.log"
 editor_storage_dirs = [
     home / ".config/VSCodium/User/workspaceStorage",
@@ -354,7 +365,7 @@ def stop_session(session_id: str) -> str:
 
 
 def move_to_trash(transcript: Path) -> Path:
-    """Move the transcript and its sidecar folder into the trash, named so claude-chat-manager can still restore it."""
+    """Move the transcript and its sidecar folder into the trash, named <time>-<project>-<session id>.jsonl."""
     trash_dir.mkdir(parents=True, exist_ok=True)
     target = trash_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{transcript.parent.name}-{transcript.stem}.jsonl"
     shutil.move(transcript, target)
@@ -378,6 +389,122 @@ def clear_rebirth(transcript: Path) -> str:
         shutil.rmtree(transcript.with_suffix(""), ignore_errors=True)
         removed += 1
     return "removed the empty transcript its session wrote back" if removed else ""
+
+
+# ======================================================================================================================================================
+# What a session leaves outside its transcript
+# ======================================================================================================================================================
+
+
+def leftovers_of(session_id: str) -> list[tuple[str, Path]]:
+    """The scratchpad, session environment and file history a session left, each with its kind."""
+    found = [("scratchpad", path) for path in sorted(temp_dir.glob(f"claude-*/*/{session_id}")) if path.is_dir()]
+    for kind, root in (("session environment", session_env_dir), ("file history", file_history_dir)):
+        if (root / session_id).is_dir():
+            found.append((kind, root / session_id))
+    return found
+
+
+def remove_leftovers(session_id: str) -> str:
+    """Remove what the session left outside its transcript; scratchpads are not trashed, there is no undo for them."""
+    removed = []
+    for kind, path in leftovers_of(session_id):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            removed.append(kind)
+    return f"removed its {', '.join(removed)}" if removed else ""
+
+
+def kept_session_ids() -> set[str]:
+    """The sessions whose leftovers stay: a transcript in a project or in the trash, or a session still running."""
+    kept = {path.stem for path in projects_dir.glob("*/*.jsonl")}
+    # claude-chat-manager's trash, which this one took over, counts too while it is still there
+    for trash in (trash_dir, home / ".local/share/claude-chat-manager/trash"):
+        for path in trash.glob("*.jsonl") if trash.is_dir() else []:
+            kept.add(path.stem[-36:])
+    for record in sessions_dir.glob("*.json"):
+        try:
+            data = json.loads(record.read_text())
+        except (OSError, ValueError):
+            continue
+        pid = int(data.get("pid") or 0)
+        if pid and Path(f"/proc/{pid}").exists() and data.get("sessionId"):
+            kept.add(str(data["sessionId"]))
+    return kept
+
+
+def orphaned_leftovers(now: float) -> list[tuple[str, Path]]:
+    """Every leftover of a session whose conversation is gone, older than a day."""
+    kept = kept_session_ids()
+    candidates = [("scratchpad", path) for path in sorted(temp_dir.glob("claude-*/*/*"))]
+    candidates += [("session environment", path) for path in sorted(session_env_dir.glob("*"))]
+    candidates += [("file history", path) for path in sorted(file_history_dir.glob("*"))]
+    out = []
+    for kind, path in candidates:
+        if not path.is_dir() or not session_id_pattern.match(path.name) or path.name in kept:
+            continue
+        try:
+            if now - path.lstat().st_mtime < sweep_min_age_seconds:
+                continue
+        except OSError:
+            continue
+        out.append((kind, path))
+    return out
+
+
+def size_of(path: Path) -> int:
+    """Bytes under a path, links not followed."""
+    total = 0
+    for parent, _dirs, names in os.walk(path, onerror=lambda _error: None):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(parent, name)).st_size
+            except OSError:
+                continue
+    return total
+
+
+def human(count: int) -> str:
+    """A byte count as a person reads it."""
+    size = float(count)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def counts(found: list[tuple[str, Path]]) -> str:
+    """How many of each kind, as one line."""
+    tally: dict[str, int] = {}
+    for kind, _path in found:
+        tally[kind] = tally.get(kind, 0) + 1
+    plural = {"scratchpad": "scratchpads", "session environment": "session environments", "file history": "file histories"}
+    return ", ".join(f"{n} {kind if n == 1 else plural.get(kind, kind)}" for kind, n in tally.items())
+
+
+def sweep(remove: bool) -> int:
+    """List the orphaned leftovers, or remove them in the background and log what was freed."""
+    found = orphaned_leftovers(time.time())
+    if not found:
+        print("nothing to sweep: every scratchpad, session environment and file history belongs to a conversation")
+        return 0
+    if not remove:
+        print(f"left by sessions whose conversation is gone (older than a day): {counts(found)}; /sweep remove removes them")
+        return 0
+    print(f"removing {counts(found)} in the background; the log is {log_path}")
+    sys.stdout.flush()
+    if not detach():
+        return 0
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "sweeping", counts(found), flush=True)
+    freed = 0
+    for _kind, path in found:
+        size = size_of(path)
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            freed += size
+    print(f"  freed {human(freed)}", flush=True)
+    return 0
 
 
 # ======================================================================================================================================================
@@ -405,7 +532,9 @@ def detach() -> bool:
 
 
 def main() -> int:
-    """Delete the named conversation, or the one this runs inside."""
+    """Delete the named conversation, or the one this runs inside; or sweep the leftovers of those gone."""
+    if len(sys.argv) > 1 and sys.argv[1] == "--sweep":
+        return sweep("--remove" in sys.argv[2:])
     try:
         session_prefix = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].strip() else own_session_id()
         transcript = find_transcript(session_prefix.strip())
@@ -426,6 +555,7 @@ def main() -> int:
         lambda: stop_session(session_id),
         lambda: f"moved to {move_to_trash(transcript)}",
         lambda: clear_rebirth(transcript),
+        lambda: remove_leftovers(session_id),
     ):
         try:
             outcome = step()

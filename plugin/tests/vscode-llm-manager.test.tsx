@@ -40,7 +40,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
   on('tool.register', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(commands).toEqual(['delete', 'pane'])
+  expect(commands).toEqual(['delete', 'sweep', 'pane'])
 
   for (const surface of ['vscode', 'terminal', 'desktop', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -1295,6 +1295,12 @@ test('Delete asks first, then runs the bundled delete script on this conversatio
   const typed = await $.command.run({ command: 'delete', args: 'abc123' } as never)
   expect(String((typed as { text?: string }).text)).toMatch(/deleting/)
   expect(ran.filter(a => /delete-conversation/.test(a[1] ?? '')).at(-1)?.slice(2)).toEqual(['abc123'])
+
+  // /sweep lists the leftovers of conversations that are gone; /sweep remove removes them
+  await $.command.run({ command: 'sweep', args: '' } as never)
+  expect(ran.at(-1)?.slice(2)).toEqual(['--sweep'])
+  await $.command.run({ command: 'sweep', args: 'remove' } as never)
+  expect(ran.at(-1)?.slice(2)).toEqual(['--sweep', '--remove'])
 })
 
 test('a subagent starts briefed on the tree, under the deepest task being worked on, and a reader to read it and add notes', async ($, on) => {

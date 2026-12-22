@@ -26,3 +26,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: The delete script's tests
+        working-directory: .
+        run: python3 -m unittest discover -s plugin/scripts -p 'test_*.py'
