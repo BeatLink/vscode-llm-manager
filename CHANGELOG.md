@@ -4,6 +4,15 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.59.0
+
+- **Delete takes the leftovers.** Delete and `/delete` also remove the conversation's scratchpad,
+  session environment and file history, which piled up outside the transcript.
+- **`/sweep`** lists the scratchpads, session environments and file histories of sessions whose
+  conversation is gone; `/sweep remove` removes them in the background.
+- **The trash moved** to `~/.local/share/vscode-llm-manager/trash` (from claude-chat-manager's
+  folder, which this replaces).
+
 ## 0.58.0
 
 - **Hand off button.** The pane's bar (and the VS Code view's) has **Hand off**: Claude reads the

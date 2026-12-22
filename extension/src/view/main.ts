@@ -974,7 +974,7 @@ function top_bar(pane: PaneState): HTMLElement {
     h(
       'div',
       { class: 'bar-buttons confirm' },
-      h('span', {}, pane.host?.id === 'antigravity' ? 'Delete this conversation? Antigravity deletes it and its pane.' : 'Delete this conversation? Its tab closes and its transcript goes to the trash.'),
+      h('span', {}, pane.host?.id === 'antigravity' ? 'Delete this conversation? Antigravity deletes it and its pane.' : 'Delete this conversation? Its tab closes, its transcript goes to the trash and its scratchpad is removed.'),
       button('Delete', () => {
         askingDelete = false
         send({ type: 'bar', name: 'delete' })

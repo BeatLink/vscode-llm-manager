@@ -42,7 +42,7 @@ summarize, carry on or wrap up.
   - **VS Code** or **VSCodium** on your `PATH` (`code` or `codium`), so file links open in the editor
     (otherwise they open with your desktop's default app).
   - **git** and the **GitHub CLI** (`gh`), for worktree, commit and pull request tracking.
-  - **Python 3** on Linux, for Delete and `/delete`.
+  - **Python 3** on Linux, for Delete, `/delete` and `/sweep`.
 
 ## Installation
 
@@ -271,10 +271,14 @@ Under the bars, in the VS Code view, you pace Claude yourself:
 | Proceed | Claude carries out the next step it last recommended. |
 | Hand off | Claude picks the open work that can go on without this conversation and hands each piece to its own sibling session in a new tab. |
 | Finalize | Claude wraps the conversation up: asks the open questions in one batch, commits and lands the finished work, closes every item, and tells you when you can delete the session. |
-| Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session and moves its transcript to the trash (`~/.local/share/claude-chat-manager/trash`). |
+| Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session, moves its transcript to the trash (`~/.local/share/vscode-llm-manager/trash`) and removes its scratchpad, session environment and file history. |
 
 The same delete is a command: `/delete` deletes the current conversation, `/delete <session id or
 prefix>` another one. A log of each delete is kept in `~/.local/state/claude-delete/delete.log`.
+
+`/sweep` lists the scratchpads, session environments and file histories left by sessions whose
+conversation is gone (no transcript in a project or in the trash, no running session, untouched for a
+day); `/sweep remove` removes them in the background and logs what it freed to the same log.
 
 ### Session
 
