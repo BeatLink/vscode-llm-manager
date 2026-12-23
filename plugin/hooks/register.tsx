@@ -97,6 +97,15 @@ import {
   HANDOFF_PREFIX,
   PREFILL_MAX,
   handoff_context,
+  file_issues,
+  mark_filed,
+  names_issue,
+  offered,
+  ref_url,
+  related_notes,
+  run_file,
+  run_import,
+  watch_ops,
   handoff_key,
   handoff_token,
   handoff_token_of,
@@ -107,7 +116,7 @@ import {
   sibling_url,
   stale_handoffs,
 } from '../core/index.ts'
-import type { Handoff, HandoffOp } from '../core/index.ts'
+import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
 import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
 import { drawn, home_now } from './media.ts'
@@ -336,8 +345,45 @@ async function run_effects($: EngineInterface, effects: Effect[]): Promise<void>
       case 'deleteConversation':
         await delete_conversation($)
         break
+      case 'fileIssues': {
+        const said = await file_issues(run_in($), effect.repo, effect.drafts, (uid, ref) => write_tasks($, s => mark_filed(s, uid, ref)))
+        await $.prompt.submit({ text: said })
+        break
+      }
+      case 'importIssue': {
+        const lines = await import_issue($, { op: 'import', issue: effect.issue })
+        const id = lines[0]?.match(/^added (\S+)$/)?.[1]
+        if (id === undefined) await $.ui.toast(lines.join('; '))
+        else await $.prompt.submit({ text: [`${id}: new task imported from a GitHub issue in the conversation pane.`, ...lines.slice(1)].join('\n') })
+        break
+      }
     }
   }
+}
+
+// gh, for core/issues.ts
+function run_in($: EngineInterface): RunCommand {
+  return (argv, cwd) => $.process.run(argv, { timeoutMs: 30_000, ...(cwd === undefined ? {} : { cwd }) })
+}
+
+// A change to the tree that also answers lines
+async function change_tasks($: EngineInterface, change: (s: TasksState) => { state: TasksState; lines: string[] }): Promise<string[]> {
+  let lines: string[] = []
+  await write_tasks($, s => {
+    const done = change(s)
+    lines = done.lines
+    return done.state
+  })
+  return lines
+}
+
+async function import_issue($: EngineInterface, op: ImportOp): Promise<string[]> {
+  const cwd = await $.session.cwd().catch(() => '')
+  return run_import(run_in($), cwd, op, c => change_tasks($, c), (s, ops) => apply(s, ops, HOST.defaultAuthor))
+}
+
+async function offer_to_file($: EngineInterface, op: FileOp): Promise<string[]> {
+  return run_file(run_in($), await $.session.cwd().catch(() => ''), op, c => change_tasks($, c))
 }
 
 // Writes back each part of the pane pane_act changed.
@@ -848,7 +894,7 @@ async function poll_prs($: EngineInterface): Promise<void> {
 async function settle_watch($: EngineInterface, ref: string, next: { status: ItemStatus; note: string }): Promise<void> {
   const item = by_ref((await read($, tasks)).items, ref)
   if (item === undefined || is_closed(item.status) || (next.status === item.status && next.note === item.note)) return
-  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, ...next }], HOST.defaultAuthor).state)
+  await write_tasks($, s => apply(s, watch_ops(s.items, item, next), HOST.defaultAuthor).state)
   dbg($, 'settle', `${item.id} ${ref} → ${next.status}: ${next.note}`)
   await tell($, `${item.id} (${item.title}) is now ${next.status}: ${next.note}.`)
 }
@@ -1146,6 +1192,9 @@ async function add_task($: EngineInterface, text: string): Promise<void> {
   if (title === '') {
     return
   }
+
+  // an issue's link or number is imported instead
+  if (names_issue(title)) return act($, { type: 'addTask', text: title })
 
   let id = ''
   await write_tasks($, s => {
@@ -1643,12 +1692,17 @@ export const register: Register = on => {
 
     // a handoff opens a session, which a pure apply cannot: it runs after the call's other ops
     const handoffs = CAPS.siblingSessions === true ? (ops.filter(o => o.op === 'handoff') as HandoffOp[]) : []
-    const rest = CAPS.siblingSessions === true ? ops.filter(o => o.op !== 'handoff') : ops
+    const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import' && (o.op !== 'handoff' || CAPS.siblingSessions !== true))
     await write_tasks($, s => {
       const applied = apply(s, rest, HOST.defaultAuthor)
       lines = applied.lines
       return applied.state
     })
+    // so do the issue ops, which ask GitHub
+    for (const op of ops) {
+      if (op.op === 'import') lines.push(...(await import_issue($, op)))
+      if (op.op === 'file') lines.push(...(await offer_to_file($, op)))
+    }
     for (const op of handoffs) lines.push(...(await hand_off($, op)))
 
     const guide = guide_lines(ops, input.guide, await guides_seen($))
@@ -1784,6 +1838,8 @@ export const register: Register = on => {
     const expand_open = () => update($, folded, () => branches(tree).filter(is_finished).map(n => n.id))
 
     const staged = state.pendingDelete ?? []
+    const issues = state.pendingIssues
+    const to_file = offered(state)
     const title_color = (n: Node): string | undefined =>
       staged.includes(n.id) ? 'error' : is_closed(n.status) ? undefined : awaits_decision(n) ? 'warning' : 'suggestion'
 
@@ -2004,6 +2060,7 @@ export const register: Register = on => {
                     )}
                     {n.note !== '' && <Text color={n.status === 'waiting' ? 'warning' : 'subtle'}>{n.note}</Text>}
                     {check_of(n) !== undefined && (checks[n.ref ?? '']?.error === undefined ? <Text dimColor>{`${n.ref} · ${check_of(n)}`}</Text> : <Text color="error">{`${n.ref} · ${check_of(n)}`}</Text>)}
+                    {ref_url(n.ref) !== undefined && rich(`ref-${n.id}`, `[${n.ref}](${ref_url(n.ref)})`, true)}
                     {prose(n, 'tree')}
                     {(n.comments ?? []).map((c, k) => (
                       <Box key={`comment-${n.id}-${k}`} flexDirection="row">
@@ -2130,6 +2187,28 @@ export const register: Register = on => {
             </Box>
           </Box>
         )}
+        {issues !== undefined && to_file.length > 0 && (
+          <Box key="card-issues" flexDirection="column" gap={1} borderStyle="round" borderColor={issues.isPublic ? 'warning' : 'suggestion'} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+            <Text bold>{`File left-open items as issues on ${issues.repo}?`}</Text>
+            {issues.isPublic && <Text color="warning">This repository is public: anyone can read the item, its steps and its notes.</Text>}
+            {to_file.map(i => {
+              const ticked = issues.ticked.includes(i.uid as number)
+              const notes = related_notes(state, i).map(n => n.id)
+              return (
+                <Button
+                  key={`issue-tick-${i.uid}`}
+                  plain
+                  label={`${ticked ? '☑' : '☐'} ${i.id} ${short(i.title)}${notes.length === 0 ? '' : ` (with ${notes.join(', ')})`}`}
+                  onPress={() => act($, { type: 'tickIssue', uid: i.uid as number, on: !ticked })}
+                />
+              )
+            })}
+            <Box flexDirection="row" gap={1}>
+              <Button key="issues-file" variant="primary" label={`File ${to_file.filter(i => issues.ticked.includes(i.uid as number)).length}`} onPress={() => act($, { type: 'fileIssues', repo: issues.repo })} />
+              <Button key="issues-none" variant="secondary" label="File none" onPress={() => act($, { type: 'keepIssues' })} />
+            </Box>
+          </Box>
+        )}
         <Box key="card-tasks" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
             <Box flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap">
@@ -2190,7 +2269,7 @@ export const register: Register = on => {
           ) : (
             <Box flexDirection="column">{rows(tree, [])}</Box>
           )}
-          <Input key="new-task" placeholder="New task" submitLabel="add" onSubmit={text => add_task($, text)} />
+          <Input key="new-task" placeholder="New task, or a GitHub issue link" submitLabel="add" onSubmit={text => add_task($, text)} />
         </Box>
         <Box
           key="card-decisions"

@@ -126,6 +126,29 @@ describe('PaneService', () => {
     assert.deepEqual(done.snapshot.pane.expanded, ['T.1.1'])
   })
 
+  it('files the ticked items as issues, and imports one from the New task box', async () => {
+    const store = new FileStore(temp())
+    const service = new PaneService(store, async () => true, '', async argv => ({
+      exitCode: 0,
+      stderr: '',
+      stdout:
+        argv[1] === 'repo'
+          ? '{"nameWithOwner":"o/r","visibility":"PRIVATE","hasIssuesEnabled":true}'
+          : argv[2] === 'create'
+            ? 'https://github.com/o/r/issues/9'
+            : '{"title":"Broken","body":"b","state":"OPEN","author":{"login":"amy"}}',
+    }))
+    const offer = await service.tasks([{ op: 'add', title: 'A' }, { op: 'file' }], 'i1')
+    const uid = offer.snapshot.pane.tasks.pendingIssues?.uids[0] as number
+    await service.act({ type: 'tickIssue', uid, on: true }, 'i1')
+    const filed = await service.act({ type: 'fileIssues', repo: 'o/r' }, 'i1')
+    assert.equal(filed.snapshot.pane.tasks.items[0]?.ref, 'issue:o/r#9')
+    assert.match(filed.effects[0]?.text ?? '', /issues\/9/)
+    const imported = await service.act({ type: 'addTask', text: 'o/r#5' }, 'i1')
+    assert.equal(imported.snapshot.pane.tasks.items[1]?.title, 'Broken')
+    assert.match(imported.effects[0]?.text ?? '', /^T\.2: new task imported/)
+  })
+
   it('deletes the conversation in Antigravity and forgets its pane', async () => {
     const deleted: string[] = []
     const { service } = await seeded(deleted)

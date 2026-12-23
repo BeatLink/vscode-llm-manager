@@ -6,6 +6,8 @@
 import type { HostProfile } from './capabilities.ts'
 import type { Action } from './protocol.ts'
 import { ASK_AT, COMPACT_DEPTHS } from './protocol.ts'
+import { clear_offer, issue_draft, names_issue, offered, tick_issue } from './issues.ts'
+import type { Draft } from './issues.ts'
 import { HANDOFF_PROMPT, PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
 import { NOTE_ID, PATH_ID, apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
@@ -21,6 +23,9 @@ export type Effect =
   | { type: 'fill'; text: string }
   | { type: 'compact' }
   | { type: 'deleteConversation' }
+  // gh, run by the host: the confirmed issues created, or one read into a task (issues.ts)
+  | { type: 'fileIssues'; repo: string; drafts: Draft[] }
+  | { type: 'importIssue'; issue: string }
 
 export type Acted = { saved: Saved; effects: Effect[] }
 
@@ -147,6 +152,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     case 'addTask': {
       const title = action.text.trim()
       if (title === '') return none(saved)
+      if (names_issue(title)) return { saved, effects: [{ type: 'importIssue', issue: title }] }
       let id = ''
       const next = write(s => {
         const applied = apply(s, [{ op: 'add', title }], host.defaultAuthor)
@@ -256,6 +262,19 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
         effects: gone.size > 0 ? [{ type: 'tell', text: `The person confirmed deleting ${[...gone].join(', ')} from the conversation pane; they are gone.` }] : [],
       }
     }
+    case 'tickIssue':
+      return none(write(s => tick_issue(s, action.uid, action.on)))
+    case 'fileIssues': {
+      const offer = saved.tasks.pendingIssues
+      // a click on an offer since replaced by one for another repository files nothing
+      if (offer === undefined || offer.repo !== action.repo) return none(saved)
+      const drafts = offered(saved.tasks).filter(i => offer.ticked.includes(i.uid as number)).map(i => issue_draft(saved.tasks, i))
+      if (drafts.length === 0) return none(saved)
+      return { saved: write(clear_offer), effects: [{ type: 'fileIssues', repo: offer.repo, drafts }] }
+    }
+    case 'keepIssues':
+      if (saved.tasks.pendingIssues === undefined) return none(saved)
+      return { saved: write(clear_offer), effects: [{ type: 'submit', text: 'The person chose not to file the left-open items as GitHub issues; they stay in the pane only.' }] }
     case 'keepDelete': {
       let kept: string[] = []
       const next = write(s => {

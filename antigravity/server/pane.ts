@@ -2,12 +2,17 @@
 // file under the plugin's data folder. Clicks go through core's pane_act, so both hosts answer them
 // alike; what Antigravity can't do from here (send a message, fill the prompt) goes back to the page.
 
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ANTIGRAVITY_HOST,
   apply,
   delete_session,
+  file_issues,
+  mark_filed,
+  run_file,
+  run_import,
   emptySaved,
   list_session_ids,
   load_session,
@@ -19,7 +24,7 @@ import {
   save_session,
   with_tasks,
 } from '../../plugin/core/index.ts'
-import type { Effect, Op, Saved } from '../../plugin/core/index.ts'
+import type { Effect, ImportOp, Op, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
 import type { Action, PaneState } from '../../plugin/core/protocol.ts'
 import type { PaneStore } from './file-store.ts'
 
@@ -44,6 +49,14 @@ function transcript_of(home: string, sessionId: string): string {
   const file = join(home, '.gemini', 'antigravity', 'conversations', `${sessionId}.db`)
   return existsSync(file) ? file : ''
 }
+
+// runs gh for core/issues.ts
+export const run_command: RunCommand = (argv, cwd) =>
+  new Promise(done =>
+    execFile(argv[0] ?? '', argv.slice(1), { timeout: 30_000, maxBuffer: 8 << 20, ...(cwd === undefined ? {} : { cwd }) }, (err, stdout, stderr) =>
+      done({ exitCode: err === null ? 0 : typeof err.code === 'number' ? err.code : 1, stdout, stderr: stderr !== '' ? stderr : (err?.message ?? '') }),
+    ),
+  )
 
 export type HostDeleter = (sessionId: string) => Promise<boolean>
 
@@ -75,11 +88,13 @@ export class PaneService {
   private readonly store: PaneStore
   private readonly deleteHostConversation: HostDeleter
   private readonly home: string
+  private readonly run: RunCommand
 
-  constructor(store: PaneStore, deleteHostConversation: HostDeleter = delete_antigravity_conversation, home = '') {
+  constructor(store: PaneStore, deleteHostConversation: HostDeleter = delete_antigravity_conversation, home = '', run: RunCommand = run_command) {
     this.store = store
     this.deleteHostConversation = deleteHostConversation
     this.home = home
+    this.run = run
   }
 
   async session_id(explicit?: string): Promise<string> {
@@ -145,12 +160,14 @@ export class PaneService {
 
   async tasks(ops: Op[], explicit?: string, ask: { guide?: unknown; read?: unknown } = {}): Promise<{ text: string; snapshot: Snapshot }> {
     const sessionId = await this.session_id(explicit)
+    // the issue ops ask GitHub, so they run after the call's other ops
+    const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import')
     const current = await this.load(sessionId)
     let lines: string[] = []
-    const next = with_tasks(
+    let next = with_tasks(
       current,
       s => {
-        const applied = apply(s, ops, HOST.defaultAuthor)
+        const applied = apply(s, rest, HOST.defaultAuthor)
         lines = applied.lines
         return applied.state
       },
@@ -159,6 +176,11 @@ export class PaneService {
     if (ops.length > 0 || (await load_session(this.store, sessionId)) !== undefined) {
       await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
     }
+    for (const op of ops) {
+      if (op.op === 'import') lines.push(...(await this.import_issue(sessionId, op)))
+      if (op.op === 'file') lines.push(...(await run_file(this.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c))))
+    }
+    if (rest.length < ops.length) next = await this.load(sessionId)
     const pending = await this.store.drainPending(sessionId)
     if (!this.guidesSeen.has(sessionId)) this.guidesSeen.set(sessionId, new Set())
     const guide = guide_lines(ops, ask.guide, this.guidesSeen.get(sessionId) as Set<string>)
@@ -208,7 +230,49 @@ export class PaneService {
     }
 
     await save_session(this.store, sessionId, { ...saved, updatedAt: Date.now() })
+    for (const effect of effects) {
+      if (effect.type === 'fileIssues') {
+        const said = await file_issues(this.run, effect.repo, effect.drafts, async (uid, ref) => {
+          await this.change_with(sessionId, s => ({ state: mark_filed(s, uid, ref), lines: [] }))
+        })
+        page.push({ type: 'submit', text: said })
+      } else if (effect.type === 'importIssue') {
+        const lines = await this.import_issue(sessionId, { op: 'import', issue: effect.issue })
+        const id = lines[0]?.match(/^added (\S+)$/)?.[1]
+        page.push(
+          id === undefined
+            ? { type: 'toast', text: lines.join('; ') }
+            : { type: 'submit', text: [`${id}: new task imported from a GitHub issue in the conversation pane.`, ...lines.slice(1)].join('\n') },
+        )
+      }
+    }
     return { snapshot: await this.snapshot(sessionId), effects: page }
+  }
+
+  // where the conversation works: its workspace, for gh
+  private async cwd(sessionId: string): Promise<string> {
+    const active = await this.store.getActiveSession()
+    return (active?.sessionId === sessionId ? active.workspace : undefined) ?? (await this.load(sessionId)).workspace ?? ''
+  }
+
+  // A change to the saved tree that also answers lines
+  private async change_with(sessionId: string, change: (s: Tasks) => { state: Tasks; lines: string[] }): Promise<string[]> {
+    let lines: string[] = []
+    const next = with_tasks(
+      await this.load(sessionId),
+      s => {
+        const done = change(s)
+        lines = done.lines
+        return done.state
+      },
+      HOST,
+    )
+    await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
+    return lines
+  }
+
+  private async import_issue(sessionId: string, op: ImportOp): Promise<string[]> {
+    return run_import(this.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c), (s, ops) => apply(s, ops, HOST.defaultAuthor))
   }
 
   // After a change made outside a click (a PR's state, a git command), with what follows it.

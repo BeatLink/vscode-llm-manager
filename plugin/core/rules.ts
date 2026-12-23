@@ -25,6 +25,9 @@ export function finalize_rules(host: HostProfile = CLAUDE_CODE_HOST): string {
     '- Keep replies to results and the one thing the person must act on.',
     '- Close every item in the pane as its action lands, mark skipped ones dropped with the reason in their',
     '  note, and record each decision as a note; every item left open says in its note why.',
+    '- If items stay open on purpose, offer them as GitHub issues once everything else is closed: op file with',
+    '  their ids (guide: issues), then end the turn; the person ticks which in the pane and the answer arrives as',
+    '  a message. Go straight on when it is skipped (no repository, issues turned off, nothing to file).',
     '- Once nothing is left, ask nothing further and do not offer to delete the conversation; print exactly',
     '  this banner in a fenced code block, and no summary, since the pane holds it:',
     '  ╔══════════════════════════════════════╗',
@@ -159,7 +162,8 @@ const TOOL_DESCRIPTION_LINES = [
   'when the call writes it, or with read: [note ids].',
   'Details come with the first use of what they cover, or with guide: [topics]: tasks (nesting, moving, statuses),',
   'ids (numbering, renames), delete, watch (pull requests, CI runs), comments, decisions (explanation, options,',
-  'visuals), notes (what to save, how to write and file them), format (markdown, file links, images, diagrams).',
+  'visuals), notes (what to save, how to write and file them), format (markdown, file links, images, diagrams),',
+  'issues (op file offers left-open work as GitHub issues, op import adds an issue as a task).',
 ]
 
 export const TOOL_DESCRIPTION = tool_description(CLAUDE_CODE_HOST)
@@ -172,14 +176,16 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
       items: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', ...(handoff ? ['handoff'] : [])] },
+          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', 'file', 'import', ...(handoff ? ['handoff'] : [])] },
           text: { type: 'string', description: handoff ? "note: its body (markdown); handoff: the new session's first prompt" : 'note: its body (markdown)' },
           id: { type: 'string', description: 'update: item or note to change; remove: note to delete' },
           ids: {
             type: 'array',
             items: { type: 'string' },
-            description: handoff ? 'delete: items to delete (guide: delete); handoff: tasks and notes to hand over' : 'delete: items to delete (guide: delete)',
+            description: `delete: items to delete (guide: delete); file: items to offer as issues${handoff ? '; handoff: tasks and notes to hand over' : ''}`,
           },
+          repo: { type: 'string', description: 'file: owner/repo (guide: issues)' },
+          issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues)' },
           parent: {
             type: 'string',
             description: "add: the item that triggered it; note: topic note; update: move under it, '' for top level",
@@ -202,7 +208,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           note: { type: 'string', description: 'commit, PR, blocker or answer' },
           watch: {
             type: 'string',
-            description: "pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<ref> or a URL; '' stops (guide: watch)",
+            description: "pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<ref>, issue:owner/repo#12 or a URL; '' stops (guide: watch)",
           },
           comment: {
             type: 'string',

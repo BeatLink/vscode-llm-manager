@@ -633,6 +633,23 @@ select:focus {
   flex: 1 1 12em;
 }
 
+/* unfinished items offered as GitHub issues, one checkbox each */
+.issues-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  margin: 4px 0;
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 4px;
+}
+.issues-offer .issues-title {
+  font-weight: 600;
+}
+.issues-offer .warn {
+  margin: 0;
+}
+
 .reply .options {
   margin-top: 2px;
 }

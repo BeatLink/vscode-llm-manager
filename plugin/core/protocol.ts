@@ -92,6 +92,11 @@ export type Action =
   | { type: 'compact' }
   | ({ type: 'setting' } & Setting)
   | { type: 'confirmDelete' | 'keepDelete' }
+  // items offered as GitHub issues (Tasks.pendingIssues): one ticked or not, the ticked ones filed on
+  // the repository the pane showed, or none
+  | { type: 'tickIssue'; uid: number; on: boolean }
+  | { type: 'fileIssues'; repo: string }
+  | { type: 'keepIssues' }
   // hosts without auto-compact: the reminder banner put away
   | { type: 'dismissCompact' }
   // hosts without usage readings (Antigravity): lean mode, and a pause that resumes at a time
