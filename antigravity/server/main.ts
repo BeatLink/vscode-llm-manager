@@ -14,7 +14,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 
-import { POLL_MS, build_tool_schema, tool_description, is_closed, is_polled, load_session, pr_status, watch_answer, watch_query } from '../../plugin/core/index.ts'
+import { POLL_MS, build_tool_schema, tool_description, is_closed, is_polled, load_session, pr_status, watch_answer, watch_ops, watch_query } from '../../plugin/core/index.ts'
 import type { Op } from '../../plugin/core/index.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { FileStore } from './file-store.ts'
@@ -68,7 +68,7 @@ async function poll_prs(store: PaneStore, service: PaneService): Promise<void> {
       const { stdout } = await run(query[0]!, query.slice(1))
       const next = watch_answer(ref, JSON.parse(stdout), now - (firstPolled.get(ref) ?? now), pr_status as never)
       if (next !== undefined && (next.status !== item.status || next.note !== item.note)) {
-        await service.change(active.sessionId, [{ op: 'update', id: item.id, ...next }], [`${item.id} (${item.title}) is now ${next.status}: ${next.note}.`])
+        await service.change(active.sessionId, watch_ops(saved.tasks.items, item, next), [`${item.id} (${item.title}) is now ${next.status}: ${next.note}.`])
       }
     } catch {
       // gh missing or the watch out of reach: the next round tries again

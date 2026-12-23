@@ -33,6 +33,7 @@ graph LR
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
+| `core/issues.ts` | Items filed as GitHub issues, and issues imported as tasks. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
@@ -95,6 +96,20 @@ it at a hot reload. So each prompt, turn, click in the pane or the view, and `ta
 last tick: two minutes without one arms the poll again and checks at once. Each open watch's last
 check (`watchChecks`, live, not saved) shows on the item when it is expanded: *checked 40 s ago*, or
 *check failed … : <gh's error>* in red.
+
+## GitHub issues
+
+`core/issues.ts` holds both directions; the hosts give it a function that runs `gh`.
+
+- **Filing.** Op `file` looks up the repository and stages items in `tasks.pendingIssues` (by `uid`,
+  so a renumber leaves the offer alone). The press on File makes the drafts, so what is filed is what
+  the person confirmed, and each item gets its `issue:` ref as soon as its issue exists: a failure
+  halfway leaves the rest offerable. Pane ids in the text become titles, and `@name` outside code gets
+  a zero-width space so nobody is notified.
+- **Following.** The poll reads `state` and `stateReason`. A closed issue also closes the unfinished
+  steps under its item that follow nothing of their own. Closing the item does not close the issue.
+- **Importing.** Op `import` and the New task box read an open issue into a task. Its text reaches
+  Claude marked as written by the issue's author.
 
 ## Debug log
 

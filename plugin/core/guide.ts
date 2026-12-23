@@ -3,7 +3,7 @@
 // session, until a compaction) or asks for them with guide: [topics].
 import type { Op } from './types.ts'
 
-export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'handoff'] as const
+export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'issues', 'handoff'] as const
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 // What a note is for and how one is written: said in the notes guide and to every subagent
@@ -36,7 +36,7 @@ export const GUIDES: Record<GuideTopic, string> = {
   ].join(' '),
   watch: [
     'A task that waits on something outside can watch it: watch takes pr:owner/repo#12, run:owner/repo/<run id>,',
-    "ci:owner/repo@<sha or tag> (every Actions run on it), or a pull request or run URL; '' stops watching. The plugin",
+    "ci:owner/repo@<sha or tag> (every Actions run on it), issue:owner/repo#12, or a pull request, run or issue URL; '' stops watching. The plugin",
     'checks it every minute and sets the status and note itself (done when it passes or merges, open with the failure,',
     'dropped when closed), so do not poll it. git push, gh pr create and gh release create in Bash, and a command run',
     'in the background, add such a task on their own.',
@@ -73,6 +73,16 @@ export const GUIDES: Record<GuideTopic, string> = {
     'directory, with #L12 for a line, links to the file in the editor; a picture path is drawn as the picture),',
     'images (![alt](path or https URL)) and ```mermaid or ```svg diagrams.',
   ].join(' '),
+  issues: [
+    'op file offers unfinished items to the person as GitHub issues: ids (absent, all of them) and repo (owner/repo;',
+    "absent, the working directory's). They tick which to file in the pane and the plugin creates them, so never run gh",
+    'issue create for these yourself; the answer arrives as a message. Offer the top item of a piece of work: its',
+    'unfinished and finished steps go in the body as a checklist, with its description, its note and every note that',
+    'names one of their ids, so before offering make those readable without this conversation and free of secrets and',
+    'private details. op import (issue: a URL, owner/repo#12, or #12 here; parent) adds an open issue as a task. The',
+    'issue is then the main record and the item its working copy: closing the issue closes the item, not the other way',
+    'round, so put "Closes #12" in the pull request that finishes it. Give the pull request a task of its own under it.',
+  ].join(' '),
   handoff: [
     'op handoff opens a sibling session: a new, independent session in its own tab, in this working directory, to',
     'take work off this one, when the person asks for one or a piece of work is better done apart. text is its first',
@@ -96,6 +106,7 @@ export function topics_of(op: Op): GuideTopic[] {
   if (o.position !== undefined || (op.op === 'update' && o.parent !== undefined)) out.push('ids')
   if (op.op === 'delete') out.push('delete')
   if (op.op === 'handoff') out.push('handoff')
+  if (op.op === 'file' || op.op === 'import') out.push('issues')
   if (o.watch !== undefined) out.push('watch')
   if (o.comment !== undefined) out.push('comments')
   if (is_decision || op.op === 'note' || o.description !== undefined) out.push('format')

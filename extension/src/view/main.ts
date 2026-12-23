@@ -10,6 +10,7 @@ import type { NoteNode, Rolled } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
 import { check_label } from '../../../plugin/core/debug.ts'
+import { offered, ref_url, related_notes, tick_issue } from '../../../plugin/core/issues.ts'
 import { is_polled } from '../../../plugin/core/watch.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
@@ -279,6 +280,7 @@ function details(pane: PaneState, n: Item, where_: string): HTMLElement {
     h('div', { class: 'details-title' }, n.title),
     n.description.trim() !== '' ? md(n.description, 'prose', where()) : n.kind !== 'decision' && h('p', { class: 'muted no-desc' }, 'No description yet.'),
     n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? (n.kind === 'decision' ? ' waiting' : ' external') : ''}` }, n.note),
+    ref_url(n.ref) !== undefined && h('div', { class: 'details-check' }, h('a', { href: ref_url(n.ref) }, ref_url(n.ref))),
     watched && h('div', { class: `details-check${check?.error === undefined ? '' : ' failed'}` }, `${n.ref} · ${check_label(check, Date.now())}`),
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
@@ -429,6 +431,37 @@ function setting_toggle(label: string, on: boolean, key: 'autoCompact' | 'autoCl
   return link_button(`${label}${on ? show[0] : show[1]}`, () => soon(p => (p[key] = !on), { type: 'setting', key, value: !on }))
 }
 
+// The items offered as GitHub issues: the person ticks the ones to file
+function issues_offer(pane: PaneState): HTMLElement | false {
+  const offer = pane.tasks.pendingIssues
+  const list = offered(pane.tasks)
+  if (offer === undefined || list.length === 0) return false
+  const picked = list.filter(i => offer.ticked.includes(i.uid as number)).length
+  const file = button('File', () => send({ type: 'fileIssues', repo: offer.repo }), 'primary')
+  file.textContent = `File ${picked}`
+  ;(file as HTMLButtonElement).disabled = picked === 0
+  return h(
+    'div',
+    { class: 'issues-offer' },
+    h('div', { class: 'issues-title' }, `File left-open items as issues on ${offer.repo}?`),
+    offer.isPublic && h('p', { class: 'warn' }, 'This repository is public: anyone can read the item, its steps and its notes.'),
+    list.map(i => {
+      const uid = i.uid as number
+      const input = h('input', { type: 'checkbox', 'data-key': `issue-${uid}` }) as HTMLInputElement
+      input.checked = offer.ticked.includes(uid)
+      input.addEventListener('change', () => {
+        const on = input.checked
+        soon(p => {
+          p.tasks = tick_issue(p.tasks, uid, on)
+        }, { type: 'tickIssue', uid, on })
+      })
+      const notes = related_notes(pane.tasks, i).map(n => n.id)
+      return h('label', {}, input, ` ${i.id} ${i.title}`, notes.length > 0 && h('span', { class: 'muted' }, ` with ${notes.join(', ')}`))
+    }),
+    h('div', { class: 'bar-buttons' }, file, button('File none', () => send({ type: 'keepIssues' }))),
+  )
+}
+
 function tasks_card(pane: PaneState): HTMLElement {
   const nodes = tree_of(pane.tasks.items)
   const all = branches(nodes)
@@ -489,8 +522,9 @@ function tasks_card(pane: PaneState): HTMLElement {
         button('Delete', () => send({ type: 'confirmDelete' }), 'primary'),
         button('Keep', () => send({ type: 'keepDelete' })),
       ),
+    issues_offer(pane),
     nodes.length === 0 ? h('p', { class: 'muted' }, `No tasks yet; ${agent(pane)} adds them as the conversation goes.`) : tree(pane, nodes, staged, true),
-    entry('new-task', 'New task', 'Add', text => send({ type: 'addTask', text })),
+    entry('new-task', 'New task, or a GitHub issue link', 'Add', text => send({ type: 'addTask', text })),
   )
 }
 

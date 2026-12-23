@@ -4,6 +4,18 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.60.0
+
+- **Left-open work as GitHub issues.** At Finalize (or when asked) Claude offers the items left open;
+  you tick the ones to file, with a warning when the repository is public, and the plugin creates one
+  issue each, with its steps as a checklist and the notes that go with it. Nothing is filed without
+  your press. The tasks tool's new op is `file`.
+- **The pane follows issues.** A filed item links to its issue and is checked every minute: it is done
+  when the issue closes, dropped when it closes as not planned or a duplicate. `watch` takes
+  `issue:owner/repo#12` or the issue's URL.
+- **Issues as tasks.** Paste an issue's link (or `owner/repo#12`, or `#12`) in the New task box, or ask
+  Claude (op `import`), and it becomes a task that follows the issue.
+
 ## 0.59.0
 
 - **Delete takes the leftovers.** Delete and `/delete` also remove the conversation's scratchpad,

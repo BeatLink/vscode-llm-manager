@@ -13,7 +13,7 @@ export function base_name(path: string): string {
 export function focus_of(items: Item[]): string | undefined {
   const depth = (i: Item): number =>
     i.parent === null ? 0 : 1 + depth(items.find(p => p.id === i.parent) ?? { ...i, parent: null })
-  const active = items.filter(i => i.status === 'active' && i.ref === undefined)
+  const active = items.filter(i => i.status === 'active' && (i.ref === undefined || i.ref.startsWith('issue:')))
 
   return active.sort((a, b) => depth(b) - depth(a) || items.indexOf(b) - items.indexOf(a))[0]?.id
 }
@@ -214,7 +214,7 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
       }
     } else if (gh >= 0 && w[gh + 1] === 'pr' && w[gh + 2] === 'merge' && !hasFailed) {
       const n = (w[gh + 3] ?? '').match(/(\d+)$/)?.[1]
-      const item = n === undefined ? undefined : [...items].reverse().find(i => i.ref?.endsWith(`#${n}`) === true)
+      const item = n === undefined ? undefined : [...items].reverse().find(i => i.ref?.startsWith('pr:') === true && i.ref.endsWith(`#${n}`))
 
       // --auto only asks GitHub to merge once the checks pass: the poll sees the merge itself
       if (item !== undefined && w.includes('--auto')) {

@@ -5,6 +5,7 @@
 //   pr:owner/repo#12          a pull request: CI, review, merged or closed
 //   run:owner/repo/123456     one GitHub Actions run
 //   ci:owner/repo@<sha|tag>   every Actions run for a commit or a tag (a push, a release)
+//   issue:owner/repo#12       an issue: closed as completed or not planned (issues.ts)
 //   bg:<task id>              a background command of this session; its notification closes it
 //
 // The agent sets one with the tasks tool's watch field; the plugin's hooks set them for git push,
@@ -20,9 +21,10 @@ const REPO = '[\\w.-]+/[\\w.-]+'
 // it names nothing the plugin can watch
 export function parse_watch(given: string): string | undefined {
   const s = given.trim()
-  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|actions\/runs)\/(\d+)/.exec(s)
+  const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues|actions\/runs)\/(\d+)/.exec(s)
+  if (url !== null && url[2] === 'issues') return `issue:${url[1]}#${url[3]}`
   if (url !== null) return url[2] === 'pull' ? `pr:${url[1]}#${url[3]}` : `run:${url[1]}/${url[3]}`
-  if (new RegExp(`^pr:${REPO}#\\d+$`).test(s)) return s
+  if (new RegExp(`^(?:pr|issue):${REPO}#\\d+$`).test(s)) return s
   if (new RegExp(`^run:${REPO}/\\d+$`).test(s)) return s
   if (new RegExp(`^ci:${REPO}@[\\w./-]+$`).test(s)) return s
   if (/^bg:[\w-]+$/.test(s)) return s
@@ -30,13 +32,15 @@ export function parse_watch(given: string): string | undefined {
 }
 
 export function is_polled(ref: string | undefined): boolean {
-  return ref !== undefined && /^(pr|run|ci):/.test(ref)
+  return ref !== undefined && /^(pr|run|ci|issue):/.test(ref)
 }
 
 // The gh command that reads a polled watch
 export function watch_query(ref: string): string[] | undefined {
   const pr = new RegExp(`^pr:(${REPO})#(\\d+)$`).exec(ref)
   if (pr !== null) return ['gh', 'pr', 'view', pr[2]!, '--repo', pr[1]!, '--json', 'state,reviewDecision,statusCheckRollup']
+  const issue = new RegExp(`^issue:(${REPO})#(\\d+)$`).exec(ref)
+  if (issue !== null) return ['gh', 'issue', 'view', issue[2]!, '--repo', issue[1]!, '--json', 'state,stateReason']
   const run = new RegExp(`^run:(${REPO})/(\\d+)$`).exec(ref)
   if (run !== null) return ['gh', 'run', 'view', run[2]!, '--repo', run[1]!, '--json', 'status,conclusion,workflowName']
   const ci = new RegExp(`^ci:(${REPO})@(.+)$`).exec(ref)
@@ -62,6 +66,14 @@ export const CI_GRACE_MS = 10 * 60_000
 // What a polled watch's answer means for its item; undefined to leave it as it is
 export function watch_answer(ref: string, json: unknown, ageMs: number, pr: (v: never) => WatchResult): WatchResult | undefined {
   if (ref.startsWith('pr:')) return pr(json as never)
+  if (ref.startsWith('issue:')) {
+    const i = json as { state?: string; stateReason?: string | null }
+    if ((i.state ?? '').toUpperCase() !== 'CLOSED') return undefined
+    const name = ref.slice('issue:'.length)
+    const reason = (i.stateReason ?? '').toUpperCase()
+    if (reason === 'NOT_PLANNED' || reason === 'DUPLICATE') return { status: 'dropped', note: `${name} closed as ${reason === 'DUPLICATE' ? 'a duplicate' : 'not planned'}` }
+    return { status: 'done', note: `${name} closed` }
+  }
   if (ref.startsWith('run:')) {
     const r = json as Run
     const end = run_end(r)

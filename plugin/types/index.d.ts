@@ -41,6 +41,8 @@ export type Tasks = {
   noteCount?: number
   // items the agent asked to delete, awaiting the person's confirmation in the pane
   pendingDelete?: string[]
+  // unfinished items offered as GitHub issues, awaiting the person's pick
+  pendingIssues?: { repo: string; isPublic: boolean; uids: number[]; ticked: number[] }
 }
 
 // an MCP server as the pane lists it (core/mcp.ts)

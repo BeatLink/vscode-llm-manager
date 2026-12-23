@@ -52,6 +52,11 @@ export function rewrite_refs(text: string, renames: ReadonlyMap<string, string>)
   return renames.size === 0 ? text : text.replace(MENTION, m => renames.get(m) ?? m)
 }
 
+// The ids a text names, in today's form
+export function mentions(text: string): string[] {
+  return [...text.matchAll(MENTION)].map(m => normal_id(m[1]!))
+}
+
 export function renumber(state: Tasks): { state: Tasks; renames: Map<string, string> } {
   let uid = state.counters.uid ?? 0
   const items = state.items.map(i => (i.uid === undefined ? { ...i, uid: ++uid } : i))
@@ -195,6 +200,11 @@ export function apply(
       lines.push('skipped: handoff opens a sibling session, which this host cannot')
       continue
     }
+    if (op.op === 'file' || op.op === 'import') {
+      // these ask GitHub, which a pure apply cannot: the host runs them (issues.ts)
+      lines.push(`skipped: ${op.op} runs in the host`)
+      continue
+    }
     if (op.op === 'delete') {
       const asked = [...(op.ids ?? []), ...(op.id === undefined ? [] : [op.id])]
       if (asked.length === 0) {
@@ -275,7 +285,9 @@ export function apply(
       }
 
       const watched = op.watch === undefined ? undefined : parse_watch(op.watch)
-      if (op.watch !== undefined && watched === undefined) lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, or a pull request or run URL)`)
+      if (op.watch !== undefined && watched === undefined) lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, issue:owner/repo#12, or a pull request, run or issue URL)`)
+      // an issue is work to do, not something to wait on
+      const waits = watched !== undefined && !watched.startsWith('issue:')
       const uid = (counters.uid ?? 0) + 1
       counters = { ...counters, uid }
       const temp = `new:${uid}`
@@ -286,8 +298,8 @@ export function apply(
         kind,
         title: op.title,
         description: op.description ?? '',
-        status: op.status ?? (kind === 'decision' || watched !== undefined ? 'waiting' : 'open'),
-        note: op.note ?? (watched === undefined ? '' : 'watching'),
+        status: op.status ?? (kind === 'decision' || waits ? 'waiting' : 'open'),
+        note: op.note ?? (waits ? 'watching' : ''),
         options: op.options ?? [],
         ...(op.explanation === undefined || op.explanation === '' ? {} : { explanation: op.explanation }),
         ...(watched !== undefined ? { ref: watched } : op.ref === undefined ? {} : { ref: op.ref }),
@@ -317,16 +329,17 @@ export function apply(
 
       const watched = op.watch === undefined || op.watch === '' ? undefined : parse_watch(op.watch)
       if (op.watch !== undefined && op.watch !== '' && watched === undefined) {
-        lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, or a pull request or run URL)`)
+        lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, issue:owner/repo#12, or a pull request, run or issue URL)`)
       }
+      const waits = watched !== undefined && !watched.startsWith('issue:')
       const { ref: _old, ...rest } = target
       const changed: Item = {
         ...(op.watch === '' ? rest : target),
         ...(watched === undefined ? {} : { ref: watched }),
         title: op.title ?? target.title,
         description: op.description ?? target.description,
-        status: op.status ?? (watched !== undefined && !is_closed(target.status) ? 'waiting' : target.status),
-        note: op.note ?? (watched !== undefined ? 'watching' : target.note),
+        status: op.status ?? (waits && !is_closed(target.status) ? 'waiting' : target.status),
+        note: op.note ?? (waits ? 'watching' : target.note),
         options: op.options ?? target.options,
         ...(op.explanation === undefined ? {} : { explanation: op.explanation }),
         ...(op.comment === undefined
@@ -364,7 +377,7 @@ export function apply(
   }
 
   return {
-    state: { items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}) },
+    state: { items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}), ...(state.pendingIssues === undefined ? {} : { pendingIssues: state.pendingIssues }) },
     lines,
   }
 }
@@ -596,10 +609,12 @@ function note_lines(nodes: NoteNode[], bodies: NoteBodies, depth = 0): string[] 
 export function pane_text(state: Tasks, bodies: NoteBodies = 'all'): string[] {
   const notes = note_lines(note_tree(state.notes ?? []), bodies)
   const staged = state.pendingDelete ?? []
+  const offer = state.pendingIssues
 
   return [
     ...outline(tree_of(state.items)),
     ...(notes.length > 0 ? ['', bodies === 'all' ? 'Notes:' : 'Notes (by title; read: [ids] shows a body):', ...notes] : []),
     ...(staged.length > 0 ? ['', `Awaiting the person's confirmation to delete: ${staged.join(', ')}`] : []),
+    ...(offer === undefined ? [] : ['', `Awaiting the person's pick of items to file as issues on ${offer.repo}`]),
   ]
 }

@@ -182,6 +182,18 @@ before/after screenshots), its note, its comments, and a box to comment on it.
 When Claude asks to delete tasks, they turn red and a card asks you to confirm; nothing is removed
 until you press Delete there.
 
+### Left-open work as GitHub issues
+
+At Finalize, Claude offers the items that stay open as GitHub issues on the repository you work in. A
+card lists them, unticked, each with the notes that would go along, and warns when the repository is
+public. Tick the ones to file and press File: the plugin creates one issue each with `gh`, its steps
+as a checklist and its notes in the body. *File none* keeps them in the pane only.
+
+A filed item links to its issue, which is the main record from then on: when it closes, the item
+closes with it. To take an issue up in a new session, paste its link (or `owner/repo#12`, or `#12`)
+into the New task box, or ask Claude to import it. Claude is told that an issue's text comes from
+whoever wrote it, not from you.
+
 ### Work that waits
 
 The plugin follows what Claude starts and reports when it ends, without Claude polling it:
@@ -193,9 +205,9 @@ The plugin follows what Claude starts and reports when it ends, without Claude p
   *CI for push* or *CI for release* task that follows every run on that commit or tag.
 - **Background commands.** A command Claude leaves running in the background gets a task that
   closes when it ends: done on exit 0, open with the exit code when it fails, dropped when stopped.
-- **Anything else** Claude names: the tasks tool takes `watch` on a task, a pull request, an Actions
+- **Anything else** Claude names: the tasks tool takes `watch` on a task, a pull request, an issue, an Actions
   run or every run on a commit or tag (`pr:owner/repo#12`, `run:owner/repo/<id>`,
-  `ci:owner/repo@<sha or tag>`, or the GitHub URL), and the plugin checks it the same way.
+  `ci:owner/repo@<sha or tag>`, `issue:owner/repo#12`, or the GitHub URL), and the plugin checks it the same way.
 
 An expanded watched task says when it was last checked, or why the check failed. If the minute's
 check ever stops, the next prompt or click starts it again and checks at once. What the plugin did
@@ -292,7 +304,8 @@ sit at the top of its Session card.
 The pane is saved in Claude Code's plugin store on your machine, keyed by the conversation, and the
 200 most recent conversations are kept. Rendered pictures and diagrams are cached in
 `~/.cache/vscode-llm-manager/media`. Nothing is sent anywhere except requests for the pictures you
-link by `https` URL, which are downloaded to be shown.
+link by `https` URL, which are downloaded to be shown, `gh` calls that read the pull requests, runs and
+issues the pane follows or imports, and the issues you tick and file.
 
 ## More
 

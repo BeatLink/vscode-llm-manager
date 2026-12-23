@@ -44,7 +44,11 @@ export type Tasks = {
   noteCount?: number
   // items the agent asked to delete, awaiting the person's confirmation in the pane
   pendingDelete?: string[]
+  // unfinished items offered as GitHub issues, by uid, awaiting the person's pick (issues.ts)
+  pendingIssues?: PendingIssues
 }
+
+export type PendingIssues = { repo: string; isPublic: boolean; uids: number[]; ticked: number[] }
 
 export type Node = Item & { children: Node[] }
 
@@ -94,7 +98,13 @@ export type DeleteOp = { op: 'delete'; ids?: string[]; id?: string }
 // (each with its subtree) and notes the ids name (core/handoff.ts)
 export type HandoffOp = { op: 'handoff'; text: string; ids?: string[] }
 
-export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp
+// offers unfinished items (absent ids: all of them) to the person as GitHub issues; repo is owner/repo,
+// absent for the working directory's (core/issues.ts)
+export type FileOp = { op: 'file'; ids?: string[]; repo?: string }
+// adds a GitHub issue as a task that follows it: its URL, owner/repo#12, or #12 in this repository
+export type ImportOp = { op: 'import'; issue: string; parent?: string }
+
+export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp | FileOp | ImportOp
 
 export type Saved = {
   tasks: Tasks

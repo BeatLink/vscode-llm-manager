@@ -93,7 +93,7 @@ Actions:
 | `fold`, `expand` | `id, on` | Shows or hides a row's children (`fold`) or its details (`expand`); `on` says which way, so a repeated click can't flip it back |
 | `foldAll` | `section`: `tasks` or `decisions`; `mode`: `expand`, `collapse` or `open` | Expand all, Collapse all, Expand open, per section |
 | `shut` | `section, on` | Shuts or opens a card (Tasks, Decisions, Notes, Usage) |
-| `addTask` | `text` | The New task box |
+| `addTask` | `text` | The New task box; an issue's URL, `owner/repo#12` or `#12` is imported |
 | `addNote` | `text, kind?` | The Add a note box, as a note or a decision |
 | `removeNote` | `id` | A note's ✕ |
 | `ref` | `id` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
@@ -101,6 +101,9 @@ Actions:
 | `compact` | | Compact now |
 | `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
 | `confirmDelete`, `keepDelete` | | The answers to Claude's request to delete items |
+| `tickIssue` | `uid, on` | Ticks an item offered as a GitHub issue |
+| `fileIssues` | `repo` | Files the ticked items; ignored when the offer is now for another repository |
+| `keepIssues` | | Files none and drops the offer |
 
 Links in the view (files and web addresses) are opened by the extension itself and never reach the
 plugin.
