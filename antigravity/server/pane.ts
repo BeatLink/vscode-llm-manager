@@ -13,6 +13,7 @@ import {
   mark_filed,
   run_file,
   run_import,
+  settle_cleanup,
   emptySaved,
   list_session_ids,
   load_session,
@@ -273,6 +274,12 @@ export class PaneService {
 
   private async import_issue(sessionId: string, op: ImportOp): Promise<string[]> {
     return run_import(this.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c), (s, ops) => apply(s, ops, HOST.defaultAuthor))
+  }
+
+  // the cleanup tasks that something outside finished: a merge on GitHub, a command in a terminal
+  async settle_cleanup(sessionId: string): Promise<void> {
+    const told = await settle_cleanup(this.run, (await this.load(sessionId)).tasks.items, c => this.change_with(sessionId, c))
+    for (const t of told) await this.store.pushPending(sessionId, t)
   }
 
   // After a change made outside a click (a PR's state, a git command), with what follows it.

@@ -198,7 +198,11 @@ whoever wrote it, not from you.
 
 The plugin follows what Claude starts and reports when it ends, without Claude polling it:
 
-- **git and GitHub.** A `git worktree add` adds a Worktree task and `git worktree remove` closes it;
+- **git and GitHub.** A `git worktree add` adds a Worktree task, and a new branch a Branch
+  task, with what each leaves to do under it: land it on the default branch, fast-forward the local
+  one, remove the worktree, delete the branch here and on origin. The plugin closes each when git
+  shows it done (a branch deleted before its work was seen on the default branch is marked dropped);
+  it never lands or deletes anything itself;
   each `git commit` is recorded (as done) under it. `gh pr create` adds a PR task that the plugin
   checks every minute: CI running, passed or failing, the review, then done when merged or dropped
   when closed. A `git push` or `gh release create` in a repository with GitHub Actions adds a

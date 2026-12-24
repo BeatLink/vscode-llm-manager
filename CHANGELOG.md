@@ -4,6 +4,14 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.61.0
+
+- **Cleanup tasks for every worktree and branch.** One made in Bash (or with Claude Code's worktree
+  tool) gets its follow-up tasks at once: land it on the default branch, fast-forward the local one,
+  remove the worktree, delete the branch here and on origin. The plugin closes each when git shows it
+  done, wherever it was done, and asks GitHub about squash merges. The Worktree task now closes with
+  the last of them, not when the worktree goes.
+
 ## 0.60.0
 
 - **Left-open work as GitHub issues.** At Finalize (or when asked) Claude offers the items left open;

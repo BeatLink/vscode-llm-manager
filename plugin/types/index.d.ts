@@ -21,7 +21,13 @@ export type Item = {
   comments?: Comment[]
   // what the item is known by while its id follows its place; absent in panes saved before ids did
   uid?: number
+  // on a worktree's or branch's item: what its cleanup tasks are checked against (core/cleanup.ts)
+  work?: Work
 }
+
+// root: the repository's main checkout; base: its default branch; tip: the branch's last commit seen
+// with work of its own; landed: the commit GitHub merged it as
+export type Work = { root: string; base: string; hasRemote?: boolean; path?: string; branch?: string; tip?: string; landed?: string }
 
 export type NoteKind = 'note' | 'decision'
 export type Note = { id: string; kind: NoteKind; text: string }
