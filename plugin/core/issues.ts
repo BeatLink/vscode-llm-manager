@@ -5,7 +5,7 @@
 // issue:owner/repo#12, which the watch poll follows (watch.ts). Pure but for the two functions that
 // take the host's `run`.
 
-import { by_ref, is_closed, mentions, normal_id, note_title, rewrite_refs, short, with_subtrees } from './tree.ts'
+import { by_ref, is_cleanup, is_closed, mentions, normal_id, note_title, rewrite_refs, short, with_subtrees } from './tree.ts'
 import type { FileOp, ImportOp, Item, Note, Op, Tasks } from './types.ts'
 import type { WatchResult } from './watch.ts'
 
@@ -104,7 +104,8 @@ export function no_pings(text: string): string {
 
 export function issue_draft(state: Tasks, item: Item): Draft {
   const branch = subtree(state, item)
-  const steps = branch.filter(i => i !== item)
+  // the chores of a local worktree or branch mean nothing on GitHub
+  const steps = branch.filter(i => i !== item && !is_cleanup(i))
   const notes = related_notes(state, item)
 
   // pane ids mean nothing on GitHub: what the issue holds is named by title, the rest left unnamed
@@ -123,6 +124,7 @@ export function issue_draft(state: Tasks, item: Item): Draft {
     steps.length === 0
       ? ''
       : `## Steps\n\n${tree_order(branch, item)
+          .filter(i => !is_cleanup(i))
           .map(i => `${'  '.repeat(depth(i))}- [${is_closed(i.status) ? 'x' : ' '}] ${text(i.title)}${i.status === 'dropped' ? ' (dropped)' : ''}${i.note.trim() === '' ? '' : `: ${text(i.note).replace(/\s*\n\s*/g, ' ')}`}`)
           .join('\n')}`,
     notes.length === 0 ? '' : `## Notes\n\n${notes.map(n => `### ${text(note_title(n))}\n\n${text(n.text)}`).join('\n\n')}`,

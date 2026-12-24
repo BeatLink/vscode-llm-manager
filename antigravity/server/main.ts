@@ -74,6 +74,7 @@ async function poll_prs(store: PaneStore, service: PaneService): Promise<void> {
       // gh missing or the watch out of reach: the next round tries again
     }
   }
+  await service.settle_cleanup(active.sessionId)
 }
 
 const ActionSchema = z.object({ type: z.string() }).passthrough()

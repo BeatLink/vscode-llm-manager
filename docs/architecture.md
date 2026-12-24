@@ -33,6 +33,7 @@ graph LR
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
+| `core/cleanup.ts` | The cleanup tasks of each new worktree and branch, and closing them from git's state. |
 | `core/issues.ts` | Items filed as GitHub issues, and issues imported as tasks. |
 | `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
@@ -90,6 +91,13 @@ adds or closes items under the deepest active task. Open PR items are polled eve
 `gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
 A `gh pr merge` closes its PR item at once and says so; with `--auto` the item waits instead, since
 GitHub merges only once the checks pass, and the poll closes it then.
+
+A new worktree or branch also gets cleanup tasks (`core/cleanup.ts`). Its item keeps `work`: the main
+checkout, the default branch, the worktree's path, the branch and its last commit. After each git or
+gh command, and on every poll, the repository is read again. Work has landed when `git cherry` finds
+every commit on the default branch (so a rebase counts), or when GitHub has a merged pull request for
+that very commit (a squash). A branch counts only once it was seen with commits of its own, so one that
+merely follows the default branch never reads as landed.
 
 The poll is a `$.clock.every`, and the engine ends one for good when a period is refused and stops
 it at a hot reload. So each prompt, turn, click in the pane or the view, and `tasks` call checks the

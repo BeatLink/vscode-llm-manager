@@ -2161,3 +2161,30 @@ test('an issue link in the New task box imports it; a click for a replaced offer
   expect(kept.saved.tasks.pendingIssues).toBeUndefined()
   expect(kept.effects[0]).toMatchObject({ type: 'submit' })
 })
+
+test('a worktree made in Bash gets its cleanup tasks in the pane, and its removal closes only its own', async ($, on) => {
+  quiet(on)
+  on('session.cwd', () => ({ value: '/r' }))
+  on('tool.call', () => ({ result: { stdout: '', stderr: '' }, text: '', isError: false }) as never)
+  let isThere = true
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    const c = e.argv.slice(3).join(' ')
+    if (e.argv[0] === 'sh') return RAN('/home/u')
+    if (c === 'rev-parse --show-toplevel') return RAN('/r/wt/x\n')
+    if (c.startsWith('worktree list')) return RAN(`worktree /r\nbranch refs/heads/main\n${isThere ? '\nworktree /r/wt/x\nbranch refs/heads/x\n' : ''}`)
+    if (c.startsWith('symbolic-ref')) return RAN('origin/main')
+    if (c.startsWith('rev-list')) return RAN('0')
+    if (c.includes('refs/remotes/')) return RAN('', 1)
+    return RAN('abc1234')
+  })
+  await run($, [{ op: 'add', title: 'Work', status: 'active' }])
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b x wt/x main' })
+  const made = await run($, [])
+  expect(made).toMatch(/  T.1.1 \[active\] Worktree x \(x\)\n    T.1.1.1 \[open\] Land x on main\n    T.1.1.2 \[open\] Fast-forward local main\n    T.1.1.3 \[open\] Remove worktree x\n    T.1.1.4 \[open\] Delete branch x, here and on origin/)
+  isThere = false
+  await $.tool.call({ tool: 'Bash', command: 'git worktree remove wt/x' })
+  const after = await run($, [])
+  expect(after).toMatch(/T.1.1 \[active\]/)
+  expect(after).toMatch(/T.1.1.3 \[done\] Remove worktree x \(removed\)/)
+  expect(after).toMatch(/T.1.1.4 \[open\]/)
+})

@@ -413,6 +413,12 @@ export function cancel_delete(state: Tasks): { state: Tasks; kept: string[] } {
 // reads active while anything under it is
 const RANK: Record<ItemStatus, number> = { active: 4, waiting: 3, open: 2, done: 1, dropped: 0 }
 
+// A worktree's or branch's cleanup task (cleanup.ts): what is left for later, so it says nothing of how
+// the work above it stands
+export function is_cleanup(i: Item): boolean {
+  return /^(land|pull|rmtree|rmbranch):/.test(i.ref ?? '')
+}
+
 export function tree_of(items: Item[]): Node[] {
   const of = (parent: string | null): Node[] =>
     items
@@ -420,6 +426,7 @@ export function tree_of(items: Item[]): Node[] {
       .map(i => {
         const children = of(i.id)
         const busiest = children
+          .filter(c => !is_cleanup(c))
           .map(c => c.status)
           .filter(st => !is_closed(st))
           .sort((a, b) => RANK[b] - RANK[a])[0]

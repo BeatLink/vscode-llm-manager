@@ -106,6 +106,10 @@ import {
   run_file,
   run_import,
   watch_ops,
+  created_by,
+  follow_created,
+  settle_cleanup,
+  to_clean,
   handoff_key,
   handoff_token,
   handoff_token_of,
@@ -116,7 +120,7 @@ import {
   sibling_url,
   stale_handoffs,
 } from '../core/index.ts'
-import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
+import type { Created, FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
 import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
 import { drawn, home_now } from './media.ts'
@@ -883,11 +887,29 @@ async function poll_prs($: EngineInterface): Promise<void> {
       if (next !== undefined) await settle_watch($, ref, next)
     }
     await update($, watchChecks, () => checks)
+    await clean($, [], true)
   } catch (e) {
     dbg($, 'poll', `failed: ${String(e)}`)
   } finally {
     polling = false
   }
+}
+
+// The cleanup tasks of the worktrees and branches made here: added for new ones, closed as git shows
+// each done (core/cleanup.ts). One pass at a time, so a poll and a command never both add or close one
+let cleaning: Promise<unknown> = Promise.resolve()
+function clean($: EngineInterface, made: Created[], isTold: boolean): Promise<void> {
+  const pass = cleaning.then(async () => {
+    const change = (c: Parameters<typeof change_tasks>[1]) => change_tasks($, c)
+    await follow_created(run_in($), made, change)
+    const items = (await read($, tasks)).items
+    if (to_clean(items).length === 0) return
+    const lines = await settle_cleanup(run_in($), items, change)
+    for (const line of lines) dbg($, 'cleanup', line)
+    if (isTold && lines.length > 0) await tell($, lines.join('\n'))
+  })
+  cleaning = pass.catch(e => dbg($, 'cleanup', `failed: ${String(e)}`))
+  return cleaning as Promise<void>
 }
 
 // Sets a watched item's status and note, once, and tells the agent
@@ -2548,6 +2570,13 @@ export const register: Register = on => {
   })
 
   if (CAPS.gitToolHooks) {
+    // Claude Code's own worktree tool: the session works in the new worktree from then on
+    on('tool.call', { tool: 'EnterWorktree' }, async ($, e, next) => {
+      const ran = await next(e)
+      const dir = await $.session.cwd().catch(() => '')
+      if (ran.deny === undefined && ran.isError !== true && dir !== '') await clean($, [{ dir, isNew: false }], false)
+      return ran
+    })
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
       const ran = await next(e)
 
@@ -2585,6 +2614,7 @@ export const register: Register = on => {
             }
           }
         }
+        await clean($, created_by(steps, home), false)
       }
 
       return ran

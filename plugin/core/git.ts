@@ -57,12 +57,16 @@ export function resolve_path(cwd: string, home: string, path: string): string {
 // Splits a command into its steps, following cd so each knows its directory
 export function steps_of(command: string, cwd: string, home: string): Step[] {
   let at = cwd
+  // R=/path; cd $R: a variable the command set itself, where a word starts with it
+  const vars = new Map<string, string>()
+  const known = (word: string) => word.replace(/^\$(?:\{(\w+)\}|(\w+))/, (all, a, b) => vars.get(a ?? b) ?? all)
 
   return (without_heredocs(command).match(SEGMENT) ?? []).map(segment => {
-    const w = words(segment)
+    const w = words(segment).map(known)
 
     // only a segment that runs git or gh counts, not one that mentions them
     const first = w.findIndex(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))
+    if (first < 0) for (const word of w) vars.set(word.slice(0, word.indexOf('=')), known(word.slice(word.indexOf('=') + 1).replace(/^["']|["']$/g, '')))
     const runs = (tool: string) => first >= 0 && (w[first] === tool || w[first]?.endsWith(`/${tool}`) === true)
     const step = { w, cwd: at, git: runs('git') ? first : -1, gh: runs('gh') ? first : -1 }
 
@@ -156,7 +160,8 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
       const path = w.slice(w.indexOf('remove') + 1).find(x => !x.startsWith('-')) ?? ''
       const item = by_ref(items, `worktree:${base_name(path)}`)
 
-      if (item !== undefined && (!hasFailed || fact.exists === false)) {
+      // one with cleanup tasks closes when they are all done (cleanup.ts)
+      if (item !== undefined && item.work === undefined && (!hasFailed || fact.exists === false)) {
         ops.push({ op: 'update', id: item.id, status: 'done', note: 'landed' })
         for (const c of items.filter(i => i.parent === item.id && !is_closed(i.status))) {
           ops.push({ op: 'update', id: c.id, status: 'done' })

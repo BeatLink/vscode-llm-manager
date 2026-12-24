@@ -162,7 +162,8 @@ holds and the pane lacks.
 
 From Claude's `git` and `gh` commands, the pane adds under the item being worked on:
 
-- a worktree it creates (closed when the worktree is removed);
+- a worktree or branch it creates, with its cleanup tasks: land, fast-forward, remove, delete (closed
+  with the last of them);
 - each commit, with its short hash;
 - each pull request it opens, polled every minute with `gh pr view`: CI and review state appear in
   its note, and a merge or close finishes it.

@@ -7,6 +7,9 @@ import {
   ANTIGRAVITY_HOST,
   LEAN_MODE_INSTRUCTION,
   commit_message,
+  created_by,
+  follow_created,
+  settle_cleanup,
   is_push,
   is_release,
   release_repo,
@@ -21,7 +24,8 @@ import {
   with_tasks,
   worktree_path,
 } from '../../plugin/core/index.ts'
-import type { Fact, Step } from '../../plugin/core/index.ts'
+import type { Change, Fact, Step } from '../../plugin/core/index.ts'
+import { run_command } from '../server/pane.ts'
 import { FileStore } from '../server/file-store.ts'
 
 type HookInput = {
@@ -178,6 +182,22 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
         ...(workspace ? { workspace } : {}),
       })
     }
+
+    // the cleanup tasks of the worktrees and branches made here (plugin/core/cleanup.ts)
+    const change: Change = async c => {
+      const saved = await load_session(store, sessionId)
+      const start = saved === undefined ? emptySaved() : migrate_saved(saved)
+      let lines: string[] = []
+      const next = with_tasks(start, s => {
+        const done = c(s)
+        lines = done.lines
+        return done.state
+      }, ANTIGRAVITY_HOST)
+      if (next.tasks !== start.tasks) await save_session(store, sessionId, { ...next, updatedAt: Date.now(), ...(workspace ? { workspace } : {}) })
+      return lines
+    }
+    await follow_created(run_command, created_by(steps, home), change)
+    await settle_cleanup(run_command, (await load_session(store, sessionId))?.tasks.items ?? [], change)
     return {}
   }
 

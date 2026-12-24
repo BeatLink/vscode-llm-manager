@@ -22,6 +22,9 @@ export const GUIDES: Record<GuideTopic, string> = {
     "misplaced item with update and parent ('' for the top level) and position (1 for first; absent, last).",
     'Statuses: active while working on it, waiting when it waits on the person or on CI, open when not started,',
     'done or dropped when finished; finished or abandoned work is marked done or dropped, not deleted.',
+    'A worktree or branch you create in Bash gets its cleanup tasks on its own: land it on the default branch,',
+    'fast-forward the local one, remove the worktree, delete the branch. The plugin closes each when git shows it',
+    'done, so do the work and leave their statuses alone. They record what is left, and are not leave to land or push.',
   ].join(' '),
   ids: [
     'An id is its place: T.1 is the first top-level task, T.3.6.5 the fifth child of the sixth child of T.3; a',
