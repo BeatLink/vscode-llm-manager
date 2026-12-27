@@ -1,0 +1,771 @@
+# Agent architecture: design
+
+This page proposes how the plugin runs a coordinator and its agents. It is for the owner to approve.
+Build issues are opened after approval. The brief is
+[issue #18](https://github.com/BeatLink/vscode-llm-manager/issues/18).
+
+## Summary
+
+- Four roles: coordinator, researcher, builder, checker. A landing script lands finished work.
+- Each role's tools come from its agent file. The plugin's hook limits what a tool may touch.
+- Each task carries its repository. The agent gets that repository's rules when it starts.
+- Stages run in order: research, build, check, land. A short lane skips research. Check is never skipped.
+- Notes and decisions become line items in the task tree. Each agent run is one line under its task.
+- A second view, "Roles and rules", manages roles, rule sections, packs, stages and scripts.
+- Agent reports are filed as notes. A close-out check lists what is not yet saved.
+- Sessions claim the work they own. One lock keeps heavy jobs to one at a time.
+- X-Dev is retired. Its notifications are kept, in a small form.
+- The store size fault ([#20](https://github.com/BeatLink/vscode-llm-manager/issues/20)) is fixed first.
+
+### Words used here
+
+- **Coordinator:** the main session. It talks to the owner and hands work to agents.
+- **Agent:** a subagent the coordinator starts. Its **agent file** sets its prompt, tools and model.
+- **Hook:** plugin code that Claude Code calls at an event. It can allow, change or refuse.
+- **Pack:** the rule files of one project. A **rule section** covers one kind of work, such as tests.
+- **Resolver:** the script that turns a role, a repository and section names into rule text.
+- **Stage:** one step of a task. A **lane** is the list of stages a task goes through.
+- **Run:** one agent doing one stage of one task.
+- **Claim:** a record that a session owns a piece of work.
+
+### How to read the status marks
+
+Statements about how Claude Code or the plugin behaves carry one of these:
+
+- **tested live:** tested live on Claude Code 2.1.358 (`claude -p`).
+- **declared:** read from the plugin API declarations, not run.
+- **read:** read from the source or files at the named path, not run.
+- **unverified:** not checked.
+
+Plugin paths are in this repository, at version 0.61.0.
+
+## 0. Answers to confirm
+
+### The management view
+
+A second view, "Roles and rules", sits beside the Conversation view. It is served from the files on
+disk. Small controls change the structured parts, such as a role's model. The text of a file opens in
+the editor. Section 4 gives the rules for the view.
+
+```text
+ROLES AND RULES
+─────────────────────────────────────
+▾ Roles
+  coordinator   Opus    7 tools  [on]
+  researcher    Sonnet  7 tools  [on]
+  builder       Opus    …        [on]
+  checker       Opus    …        [on]
+  landing       Haiku   …        [on]
+▾ Rule sections     app-a  app-b  all
+  code               ●      ●      ●
+  docs               ●      ·      ●
+  tests              ●      ●      ●
+  UI checks          ●      ·      ·
+  review             ·      ·      ●
+▾ Packs
+  app-a    user/app-a
+  app-b    user/app-b
+     differs from main   [open]
+▾ Stages
+  full    research › build › check › land
+  short              build › check › land
+▾ Scripts
+  check      Tests, types and lint;
+             prints only failures
+```
+
+The names and counts are sample data.
+
+### Decisions
+
+"Authorised session" means the session the owner authorised on 2026-12-27 to answer for them.
+
+| Decision | What was chosen | Who answered |
+| --- | --- | --- |
+| Role limits | Split: tool lists in the agent files, conditional limits in the plugin's hook | Owner, directly |
+| Push guard | The hook refuses push, pull-request and merge commands from every role; only the landing script does them; an OS sandbox is a later investigation | Owner, directly |
+| X-Dev pipeline | The session manager keeps its own stage order; X-Dev is retired | Owner, directly |
+| Stage runner | The coordinator starts each stage's agent; the session manager checks the order and records each run | Authorised session |
+| Rule delivery | The task carries the repository; the agent-start hook adds the rules; the start script is the fallback | Authorised session |
+| View form | A second view, with the real file opened in the editor | Authorised session |
+| Claims | One claim per piece of work; the second session is refused | Authorised session |
+| X-Dev keep-or-ditch | The table in section 3, accepted as marked with one change: notifications are kept | Owner, through the authorised session |
+
+**For the owner to confirm with this page**, proposed by the design (section 6, Notifications):
+
+- The channels in this build: a desktop notification, and a phone push through ntfy.
+- A run that passes and is followed by the next stage sends no notification.
+
+The brief also carries the owner's rulings used here: landing without asking when the conditions
+hold, mechanical work without pauses, four roles and a model per role. Approving this page confirms
+them as written.
+
+## 1. Roles and enforcement
+
+There are four roles and a landing script. The script is not a role. Until the session manager can
+start it, a thin runner on Haiku runs it.
+
+Two kinds of limit apply.
+
+- **Which tools a role has** is the `tools:` line of its agent file. The main session is started as
+  the coordinator agent.
+- **What a tool may touch** is enforced by the plugin's hook. It reads one role table in code, tested
+  with the plugin test kit (`claude plugin test`).
+
+<details><summary>Why split</summary>
+
+A tool list cannot say "only inside the worktree"; a hook can. The list stays in the file Claude Code
+reads and the view edits, so it holds with the plugin off. Each limit has one home.
+
+</details>
+
+### Role table
+
+| Role | Model | Tools (`tools:` line) | What the hook refuses | Test status of the mechanism |
+| --- | --- | --- | --- | --- |
+| coordinator | Opus; Fable only when the owner selects it | `Agent`, `Read`, `Grep`, `Glob`, `Skill`, `AskUserQuestion`, the pane tool. No edit or shell tool | Starting any agent but the three roles and the landing runner; push, pull-request and merge commands; writes in a main checkout | Main session as an agent, and limiting which agents it starts: tested live from the command line. In the editor: **unverified** |
+| researcher | Sonnet | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Spotting a write inside a shell command: a guard only |
+| builder | Opus; Sonnet for docs-only work | Read, edit and shell tools; exact list **open** | Writes outside its task's worktree; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
+| checker | Opus | Read and shell tools; exact list **open** | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | As for the researcher |
+| landing runner (interim) | Haiku | A shell to run the script; exact list **open** | Push, pull-request and merge commands other than through the landing script; writes in a main checkout | Refusing a command: tested live. Telling the script from a typed command: **unverified** |
+
+- The coordinator and researcher tool lists are the `tools:` lines of today's
+  `~/.claude/agents/coordinator.md` and `researcher.md` (read).
+- No agent ever runs on Fable. Whether the hook also refuses such a start is **open**.
+- The coordinator may raise one run from Sonnet to Opus and states why. Where the reason is recorded
+  is **open**.
+- The checker is never the run that built.
+- A **scratch folder** is a throwaway folder outside every repository. Which folder counts is
+  **open**.
+- A **main checkout** is a repository's first working folder, as opposed to a worktree.
+
+### How the hook works
+
+- `tool.offer` hides a tool from one agent type, or from the main session only (tested live).
+- `tool.call` refuses or rewrites a call (tested live). The call carries the agent's id, but not its
+  type or folder (tested live). The plugin looks those up in `$.agent.list()` (tested live at the
+  report event) or in a map it keeps from `agent.spawn`.
+- `agent.spawn` refuses a start or rewrites its prompt (tested live). It returns the model and the
+  agent's id (tested live).
+- `agent.report` sees an agent's final report before the coordinator does, and can rewrite it
+  (tested live).
+- A guard that throws **lets the call through** unless it has a `.catch` (tested live). Every guard
+  has a `.catch` that refuses. `claude plugin validate plugin` lists guards without one (tested
+  live), and a test holds that list empty.
+
+The role table replaces `READ_ONLY_AGENTS` in `plugin/core/rules.ts` (read).
+
+### Honest limits
+
+- A command matcher is a guard, not a wall. A command spelled another way gets past it (declared).
+  Every agent runs as the same user, with the same SSH agent and `gh` login (read: the git
+  configuration and environment).
+- The hooks exist only while the plugin is loaded, so there are none under `--bare` or `--safe-mode`
+  (read: `claude --help`). With the plugin off, only the `tools:` lines hold.
+- The `main` branch of this repository is protected on the server: pull request required, no force
+  push, required check (read with `gh api` on 2026-12-27). Other repositories were not checked.
+- A real wall needs an OS sandbox around agents' shells. It is a later, separate investigation.
+- A `permissions.deny` entry removes a tool from the whole session, agents included (tested live), so
+  it cannot limit the main session alone.
+- If the `agent` setting does not work in the editor, the plugin hides the main session's tools with
+  `tool.offer` instead (tested live).
+
+<details><summary>Why a guard and not a wall</summary>
+
+The guard stops an agent that drifts from its rules. A sandbox is the only real wall, and its effect
+on builds and tests is not tested.
+
+</details>
+
+## 2. Rules and packs
+
+Each pane task carries its repository. The coordinator sets it when it plans the task. The same field
+serves packs, worktrees and claims.
+
+At an agent's start:
+
+1. The plugin's agent-start hook calls the resolver.
+2. The resolver is `~/.claude/scripts/agent_rules.py`, run as a command. It takes a role, a
+   repository path and the wanted sections. It prints text. This command form does not exist yet.
+3. The hook appends the text to the agent's prompt (rewriting a prompt: tested live).
+4. The hook sets the agent's folder to the task's worktree (the field is declared; setting it from
+   the hook is **unverified**).
+5. The plugin marks the start as delivered.
+
+The plugin does not look packs up itself. One resolver serves both delivery points.
+
+- The settings hook on `SubagentStart` stays as the fallback. It matches on the git repository of the
+  agent's folder. It prints nothing when it sees the plugin's mark. How the mark reaches it, and
+  which hook runs first, is **unverified**.
+- With the plugin off, an agent gets the whole pack, never none.
+- Universal rules and the role file arrive through Claude Code itself (tested live).
+- The coordinator's own pack follows the repository of its top task. How it is delivered is **open**.
+- A handoff carries the repository, so the receiving session gets the right pack.
+- How a task is matched to an agent start is **open**. Today the brief picks the deepest active item
+  (read: `working_item` in `plugin/core/tree.ts`).
+- Who picks a run's rule sections, and how, is **open**.
+
+The section names, the repository key in `packs/index.json` and the resolver's command line are
+**open** until they are posted on issue #18.
+
+<details><summary>Why from the task</summary>
+
+A run is given only the rule sections its task needs. Only a delivery point that sees the task can do
+that. Today the script picks the pack from the folder, by path prefix (read:
+`~/.claude/scripts/agent_rules.py`).
+
+</details>
+
+## 3. Stages
+
+The stage order is data: a small file beside the role files, shown and edited in the view. Its format
+is **open**.
+
+| Lane | Stages |
+| --- | --- |
+| full | research, build, check, land |
+| short | build, check, land |
+
+- Check is never skipped.
+- The coordinator sets the lane when it plans the task. The task shows its lane.
+- The coordinator starts each stage's agent. The hook refuses a start that is out of order (refusing
+  a start: tested live).
+- A failed check sends the task back to build: the same task, a new run.
+- The owner can override a refusal with a written reason. The reason is recorded on the task. How the
+  owner gives it is **open**.
+- The session manager records the model and token use of each run (model: tested live; tokens from
+  `$.agent.list()`: declared).
+
+<details><summary>Why the coordinator and not a workflow script</summary>
+
+The report hook does not fire for a workflow's agents (tested live), and a workflow has no stopping
+point between stages for a question to the owner. A workflow lane is a possible later issue.
+
+</details>
+
+### The landing stage
+
+The end state: when the checker's report passes and the landing conditions hold, the session manager
+starts the landing script itself, with no coordinator turn and no model. In the interim a thin Haiku
+runner runs it.
+
+The landing conditions: nobody's work is overwritten, no force push, and the change is immaterial or
+non-disruptive, or, where it could disrupt, a mechanism such as CI stands behind it. Which of these
+the session manager can decide with no model is **open**.
+
+The script is `~/.claude/scripts/land.py`. It takes the worktree, a message file and a list of the
+files expected to change, and stops with `LAND-FAILED <name>`. It was not on this machine on
+2026-12-27. The plugin does not rebuild it.
+
+### The report shape
+
+Every report has these parts. The hook checks them at the agent's report.
+
+| Part | Content |
+| --- | --- |
+| Done | What was done |
+| Evidence | Output, log line or link for each claim |
+| Not checked | What was left unchecked |
+| Questions for the owner | Decisions the agent did not take |
+| Verdict (checker only) | Pass, or numbered findings |
+
+A report without the shape is returned to the agent once, then filed as malformed. How the plugin
+returns it is **unverified**.
+
+### X-Dev: keep or ditch
+
+The session manager keeps its own stage order and does not connect to X-Dev. X-Dev is retired
+([X-Dev#126](https://github.com/x-tech-laboratories/X-Dev/issues/126)). The table is read from
+X-Dev's source at `origin/main` 2ef0ccd. X-Dev was not built or run. The only record of use found is
+a development profile with runs of 2026-11-20.
+
+Marks: **taken over** (the session manager builds it for this retirement), **covered** (exists in the
+rules or tools), **planned** (already in this design), **dropped**.
+
+| # | X-Dev provides | Mark | Where it goes, or why |
+| --- | --- | --- | --- |
+| 1 | Triage stage | planned | researcher; the coordinator plans the tree; short lane |
+| 2 | Plan stage | covered | coordinator and researcher rules |
+| 3 | Specify stage (failing tests first) | dropped | as a stage; see default 1 |
+| 4 | Implement stage | covered | builder |
+| 5 | Verify stage | covered | checker and its UI-check rules |
+| 6 | Extract stage (move code to X-App) | covered | build and check rules |
+| 7 | Docs stage | covered | builder's docs section |
+| 8 | Review stage | covered | checker; landing script; see default 2 |
+| 9 | Release stage | dropped | contradicts current release rules |
+| 10 | Deploy stage | covered | X-Nix brings releases by itself; host-work rules |
+| 11 | Close stage | covered | landing script, issue closing, save-before-end rule |
+| 12 | Stage files and their editor | planned | role files, stage order as data, the view |
+| 13 | Next stage, model and effort per stage | planned | model per role; no per-run effort setting |
+| 14 | Headless runner | dropped | the coordinator starts agents |
+| 15 | Run record | planned | run line with model and tokens; no commits or money cost |
+| 16 | Stage report format | planned | report shape check |
+| 17 | Status sheet per item | covered | task tree, notes, the issue; see default 3 |
+| 18 | Questions with reasons and choices | covered | decision items; questions in reports |
+| 19 | Live run view and steering | dropped | Claude Code has its own views |
+| 20 | Permission modes and per-call approval | dropped | Claude Code's prompts; role limits |
+| 21 | Retry and discard | dropped | discarding resets work |
+| 22 | A worktree per item | covered | builder rules; a start-work script is planned |
+| 23 | Send back, and override a failed gate with a reason | **taken over** | send-back and owner override, above |
+| 24 | Short path for small changes | planned | X-Dev has none; the short lane is new |
+| 25 | X-App checks | covered | they live in X-App and stay |
+| 26 | Report, status, worktree, scope and CI gates | planned | report check, path limits; CI watch exists |
+| 27 | Test, type and lint gates | planned | the check script; CI |
+| 28 | Tests-fail-first, tests-kept and size gates | dropped | see default 1 |
+| 29 | `x-dev-check` command | dropped | ships only inside the private X-Dev package |
+| 30 | Items (features and bugs) | covered | GitHub issues; `file` and `import` ops |
+| 31 | Proposals inbox | covered | GitHub issues; the issue offer |
+| 32 | New item from free text | dropped | the coordinator writes the issue |
+| 33 | In-run tools over local HTTP | dropped | the pane tool |
+| 34 | MCP server `x-dev` (60 tools of its own) | dropped | the pane tool; `gh` for issues |
+| 35 | `/advance` command | dropped | the coordinator and the stage order |
+| 36 | HTTP API, tokens, sign-in | dropped | not needed |
+| 37 | Board across repositories | dropped | see default 4 |
+| 38 | Item and repository pages | dropped | GitHub issue pages |
+| 39 | Runs page with tokens and cost | planned | per run and per session; see default 5 |
+| 40 | Changes view and diff | dropped | the editor's source control |
+| 41 | Item history | dropped | GitHub issue history |
+| 42 | Notifications | **taken over** (small form) | section 6, Notifications |
+| 43 | GitHub mirror of reports and status | planned | reports kept as notes; see default 3 |
+| 44 | Link or open an issue for an item | covered | `file` and `import` ops, `gh` |
+| 45 | Pull request tracking | planned | PR and CI watches exist; landing is planned |
+| 46 | GitHub webhooks | dropped | the plugin polls |
+| 47 | GitHub sign-in from the app | dropped | `gh auth login` |
+| 48 | Desktop app and daemon | dropped | the editor |
+| 49 | Web server and NixOS module | dropped | not needed |
+| 50 | Android app | dropped | uninstall from the phone if present |
+| 51 | Device sync, backups, settings, plugins | dropped | not needed |
+| 52 | Release and CI workflows | dropped | archive the repository |
+| 53 | Stored data | dropped | the four reports found are on GitHub issues |
+
+The defaults that come with the table:
+
+1. **Test first:** the builder's code section says to write the failing test first where the
+   project's standard asks for it. Nothing checks it mechanically; the checker judges the tests.
+2. **A second model for checking:** no. Builder and checker are both Opus and never share a run.
+3. **Results on the issue:** not per run. One summary goes out at landing, in the pull request's
+   description. X-Dev's labels and status sheet are dropped.
+4. **A board across repositories:** dropped. GitHub issues list the work; the claims list shows who
+   holds what.
+5. **Token totals:** per run and per session; no totals across sessions in this build.
+
+The clean-up of outside references and the question of other X-Dev installs are tracked on
+[X-Dev#126](https://github.com/x-tech-laboratories/X-Dev/issues/126).
+
+## 4. Views
+
+### Roles and rules
+
+A second view beside the Conversation view, served by the extension from the files on disk. The
+mock-up is in section 0.
+
+| Section | A row shows | Controls |
+| --- | --- | --- |
+| Roles | model, tool list, on or off | create, model, tools, on or off |
+| Rule sections | a grid of role by project | which role and project a section belongs to |
+| Packs | the pack and its repository | open the file |
+| Stages | the lanes | stage order |
+| Scripts | the script and its one-line purpose | open the file |
+
+- Rule files are shown as they are on the main branch of the config repository (the repository that
+  holds the rule files). The view says when the working copy differs.
+- A control's change goes through a worktree and the landing script. The view never writes the live
+  file silently.
+- The list of sections comes from the resolver, not from the plugin reading folders.
+- A saved script's one-line purpose comes from the scripts index.
+- A file's text is edited in the editor. Whether that edit also goes through a worktree is **open**.
+- Whether this view exists in the Antigravity plugin and the plugin's own pane is **open**.
+
+Today no view edits files on disk (read: `extension/src/view/main.ts`, `extension/src/view.ts`). The
+stylesheet command already opens a real file in the editor and watches it (read:
+`extension/src/view.ts`).
+
+<details><summary>Why the editor for text</summary>
+
+The editor is already the best tool here for editing a markdown file. The view adds the overview
+across files and one-click changes to the structured parts.
+
+</details>
+
+### In the Conversation view
+
+- Each run is one line under its task: role, stage, model, tokens, verdict. Opening it shows the
+  report.
+- A claims list shows the claims of all sessions.
+- The heavy-job lock shows its holder.
+- Token totals per model are shown for the session.
+
+```text
+CONVERSATION
+──────────────────────────────────────
+▾ T.1 Fix the export button   [short]
+    user/app-a  #12
+  ▸ builder · build · Opus · 41k
+  ▸ checker · check · Opus · 18k
+      findings: 2
+  ▸ builder · build · Opus · 9k
+  ▸ checker · check · Opus · 7k · pass
+  ▫ N.1.1 Report: build      saved: no
+  ▫ N.1.2 Cause of the bug
+      saved: docs/export.md
+  ◇ D.1.3 Keep the old file name?
+      A: yes   B: no
+──────────────────────────────────────
+CLAIMS
+  user/app-a #12   this session
+  user/app-b #4    another session
+HEAVY JOB
+  check, held by another session
+TOKENS    Opus 75k   Sonnet 12k
+```
+
+The names and numbers are sample data.
+
+## 5. Notes and decisions as line items
+
+There is one tree. An item has a kind: task, decision or note.
+
+- A note or a decision record sits under the task it belongs to.
+- One that applies to the whole session sits under the session's top task.
+- A note has no status. It has a **saved mark**: where it was saved outside the session, as a docs
+  path or an issue link.
+- Ids follow place, as task ids do, with `N` for a note.
+- The separate Notes and Decisions cards go. A filter shows only notes, or only open decisions.
+- Whether a decision record is of kind decision or kind note is **open**.
+
+Before:
+
+```text
+TASKS
+  T.1 Add export
+    T.1.1 Build it
+    D.1.2 CSV or JSON?
+  T.2 Fix the menu
+DECISIONS
+  D.1.2 CSV or JSON?
+NOTES
+  N.1 Export code lives in core/
+  N.2 (decision) JSON, one file
+  N.3 The menu reads a stale value
+```
+
+After:
+
+```text
+TASKS
+  T.1 Add export
+    T.1.1 Build it
+      N.1.1.1 Export code lives in core/
+    D.1.2 CSV or JSON?
+    N.1.3 (decision) JSON, one file
+  T.2 Fix the menu
+    N.2.1 The menu reads a stale value
+```
+
+### What the change touches
+
+Paths are under `plugin/` unless they start with another folder (read).
+
+| Area | Files |
+| --- | --- |
+| Shape of the state | `core/types.ts`: `ItemKind`, `Note`, `Tasks.notes`, `noteCount`, `NoteOp`, `RemoveOp` |
+| Ids, ops and tree | `core/tree.ts`: `renumber`, `PATH_ID`, `NOTE_ID`, `MENTION`, `apply`, `tree_of`, `rolled`, `count`, `finished_branches`, `closed_at`, `working_item`, `outline`, `pane_text`, `note_lines` |
+| The `tasks` tool | `core/rules.ts` (schema and description), `core/guide.ts` (`shown_notes`), `hooks/register.tsx` (`tool.run`) |
+| Other users of notes | `core/handoff.ts`, `core/issues.ts`, `core/act.ts`, `core/protocol.ts` |
+| Plugin pane | `hooks/register.tsx` (notes and decisions cards, `notes_in_order`) |
+| Extension view | `extension/src/view/main.ts` (`note_rows`, `notes_card`, `decisions_card`, `row`, `tree`), `view.css` |
+| Antigravity | `antigravity/server/pane.ts`, `schema.ts` |
+| Texts given to the model | `subagent_brief`, the restored and compacted pane messages, the Finalize rules |
+| Tests and docs | `tests/vscode-llm-manager.test.tsx`, `docs/reference.md` |
+
+### Migration
+
+A change of shape keeps loading what earlier versions saved ([development](development.md)). That
+covers saved panes with a `notes` list and handoffs not yet claimed.
+
+- A note records no task. It goes under the task whose id its text mentions, else under the
+  session's top task.
+- The code to extend: `restore` and `migrate_ids` in `hooks/register.tsx`, `migrate_saved` in
+  `core/act.ts`, `import_old_store` in `hooks/register.tsx`.
+
+### Fixed with it
+
+- Issue [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19): mentions of nested note ids
+  are not recognised.
+- The pane stops adding rows by itself for commits and worktrees. Whether this covers the cleanup
+  tasks that each new worktree and branch gets is **open**.
+- The pane stops telling agents to record every step. An agent's run produces one run line and one
+  note under its task, and no rows.
+
+## 6. Agent output, close-out and notifications
+
+At an agent's report, the hook files the report as a note under the task and hands the coordinator
+the conclusion. The agent does not need the pane tool (reading and rewriting a report: tested live).
+
+Notes and tasks have two row actions.
+
+- **Save to docs:** starts a builder's docs task with the note as input. The note gets its saved mark
+  when that work has landed.
+- **Open as issue:** the plugin calls `gh`, with no model. It extends the `file` op, which files only
+  unfinished tasks and has no row button (read: `plugin/core/issues.ts`).
+
+### The close-out check
+
+It runs when the coordinator sets a top task done, and when the owner asks to clear a section. It
+lists every note without a saved mark and every open task in the section. Each has the two actions
+and a "not needed" choice.
+
+It does not run at session end. The engine gives all `session.end` hooks together about 1.5 seconds,
+and the event cannot be refused (declared).
+
+### Notifications
+
+One outgoing notification reaches the owner outside the editor. It has few triggers:
+
+1. A decision item starts waiting on the owner.
+2. A run finishes with questions for the owner, or fails. A run that passes and is followed by the
+   next stage sends nothing.
+3. A landing finishes, or fails with `LAND-FAILED <name>`.
+
+One function in the plugin sends it. It is called where the plugin already sees these events: the
+pane tool (a decision added or set waiting), the agent-report hook and the landing result. Each
+notification is one line: what, which task, which session.
+
+None is sent while the owner is answering in that session: a session that had owner input in the
+last minute sends nothing. The exact rule is **open**.
+
+**Channels in this build** (proposed by the design, for the owner to confirm):
+
+- A desktop notification through the system's notification service.
+- A push to the phone through ntfy, when a topic address is set in the plugin's settings. The address
+  is the owner's configuration. It is never written into the repository or shown in the pane.
+
+X-Dev sends desktop notifications (read: `src/shared/runs/notices.ts`, `src/server/run_notices.ts`
+in X-Dev). Its sending code is reused if it lifts out cleanly. ntfy is only an open request there
+([X-Dev#16](https://github.com/x-tech-laboratories/X-Dev/issues/16)), so that call is new. Mail and
+webhook are later, not this build.
+
+Which desktop notification command or API the plugin can use, and whether Claude Code's own
+notification setting already covers trigger 1, is **unverified**.
+
+## 7. Between sessions
+
+Sessions share claims and a lock, not conversation.
+
+### Claims
+
+- A claim covers one piece of work: the repository and the issue, with its branch and worktree. Work
+  with no issue claims the repository and the branch name.
+- It is taken when a task becomes active.
+- A second session that reaches for it is refused: activating a task on a claimed issue, starting an
+  agent in a claimed worktree, or writing there. The refusal names the holding session and its task,
+  and the coordinator tells the owner.
+- The main checkout is never claimed. No role writes there; the hook refuses it.
+- A claim is released when its holder's process is gone (at the next check), when its task is set
+  done or dropped, or when the landing script reports `LANDED` for its branch.
+- A live claim is moved only by the owner, from the pane.
+- The pane lists the claims of all sessions.
+- A handoff moves the claim with the task in one step: never both sessions, never neither.
+
+How it is built:
+
+- Claims live in the plugin's shared store, written with a version check (declared; a handoff already
+  claims its token this way, read: `plugin/hooks/register.tsx`).
+- Liveness comes from Claude Code's session files, `~/.claude/sessions/<pid>.json`. Files of dead
+  processes are often left behind, so the process is checked. The format is internal, not a declared
+  interface (read).
+- The issue of a task has to be declared; it cannot be derived reliably from commands (read:
+  `plugin/core/git.ts`). How it is declared is **open**.
+- A handoff today marks the handed tasks dropped in the sender (read: `plugin/core/handoff.ts`). That
+  drop must not release the claim.
+- Who holds the claim between a handoff and the receiver's first prompt is **open**.
+
+<details><summary>Why per piece of work</summary>
+
+It matches how work is divided: one issue, one branch, one worktree. It refuses only real collisions,
+and a crashed session cannot leave it stuck.
+
+</details>
+
+### The heavy-job lock
+
+A heavy job is a build, a test run, an emulator or a model. One runs at a time on the machine. This
+lock is separate from claims.
+
+- One `flock` file under the runtime directory.
+- The saved scripts that run heavy work take it: check, the off-screen UI run, builds.
+- While it is held, the hook refuses a heavy command run outside those scripts and names the holder.
+- The kernel releases it when the holder dies.
+
+The exact shape of the lock is **unverified**: how the holder is named, and whether a long-lived
+helper process of a build keeps the lock. The list of commands that count as heavy is **open**. A job
+started outside a session is not seen.
+
+### Handoff
+
+A handoff gains two things.
+
+- **A repository**, so the receiving session gets the right pack and the claim. The editor offers no
+  way to open a tab in another folder (read: the Claude Code extension 2.1.357).
+- **A return.** When the receiver's work is merged or blocked, its close-out writes one report to a
+  stored record. The sender's plugin reads it into its pane as a note. The record survives the sender
+  being closed.
+
+Today the only return path is a sentence that asks the receiver to send a message (read:
+`plugin/core/handoff.ts`).
+
+### Messages from other sessions
+
+- A message from another session carries no owner authority. It cannot answer a decision item. The
+  exception is a session where the owner says so.
+- The engine labels such a message as from a peer (declared). The plugin ignores the label today
+  (read: `plugin/hooks/register.tsx`). It will read it and mark the message in context.
+- The mark is advice to the model. Whether the plugin also stops acting on such a message, for
+  example on a handoff token inside it, is **open**.
+
+## 8. Prerequisites and related issues
+
+- **[#20](https://github.com/BeatLink/vscode-llm-manager/issues/20) comes before any build.** The
+  shared store file was 4,669,815 bytes on 2026-12-27, against a limit of 4 MiB (the limit:
+  declared). Which byte count the engine applies is **unverified**.
+- The store gains run records, claims and saved marks. Its size budget is part of the design: run
+  records are small, and a report is stored once, as its note.
+- [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19) is fixed with the line items.
+- [#9](https://github.com/BeatLink/vscode-llm-manager/issues/9) proposes project notes kept in the
+  repository. It overlaps section 6. Whether section 6 settles it is **open**.
+- The installed plugin is 0.59.0 while `main` is 0.61.0. The `file` and `import` ops are not in
+  running sessions.
+- CI does not run the plugin's test suite (read: `.github/workflows/check.yml`). Each build issue
+  runs it by hand.
+
+### Open checks
+
+The build checks these first. All are **unverified**.
+
+| Check | Build issue |
+| --- | --- |
+| Which byte count the store limit applies | 1 |
+| Guards behave in the editor and a terminal as they do under `claude -p` | 2 |
+| A guard that overruns its time budget; a plugin seated above passing over a guard (seen once, cause unknown) | 2 |
+| The path check for "inside the worktree" and "inside a scratch folder" | 2 |
+| The `agent` setting in a live editor session | 3 |
+| `AskUserQuestion` is there when the main session is the coordinator agent | 3 |
+| Setting an agent's folder from `agent.spawn` | 4 |
+| How the delivered mark reaches the `SubagentStart` hook, and which hook runs first | 4 |
+| The folder `SubagentStart` gets for an agent in its own worktree | 4 |
+| Token use per run from `$.agent.list()` | 5 |
+| Returning a malformed report to the agent | 5 |
+| Whether closing a Claude Code tab ends the session at once, and what a killed process leaves | 9 |
+| The exact shape of the heavy-job lock | 10 |
+| The desktop notification command or API, and what Claude Code's own setting covers | 15 |
+
+## 9. Proposed changes outside this repository
+
+This work does not make these changes. They belong to the config repository. A change to a standard
+needs the owner's agreement.
+
+- Role files for the four roles. `builder.md` and `checker.md` do not exist yet.
+- A `model:` line in each role file.
+- `Agent(researcher, builder, checker)` in the coordinator's `tools:` line. Section 1 also lets the
+  coordinator start the landing runner, so whether the runner is added to this list is **open**.
+- `"agent": "coordinator"` in settings. In user settings it would apply to every session, `claude -p`
+  runs and handed-off sessions included (tested live in project settings, **unverified** in user
+  settings). A session that must do the work itself needs an override.
+- The resolver's command form, and a repository key in `packs/index.json`.
+- The resolver's fallback: match on the git repository, and stand down on the plugin's mark.
+- Retiring the `SessionStart` part of the script once the main session runs as the coordinator.
+- The landing script: a failure after the merge says that it merged and what is left.
+- The saved scripts (start work, check, off-screen UI run), their index, and taking the heavy-job
+  lock in them.
+
+## 10. Build issues to open after approval
+
+In order. Each is small enough for one builder run and one checker run. "The plugin suite" is
+`claude plugin test plugin` with `claude plugin validate plugin`. "The extension checks" are
+`npm test` and `npm run typecheck` in `extension/`.
+
+1. **fix: the shared store file is near its size limit** (existing
+   [#20](https://github.com/BeatLink/vscode-llm-manager/issues/20), not opened again)
+   - Scope: keep the store under 4 MiB; prune by size; write the index with a version check.
+   - Depends on: nothing.
+   - Checked by: a plugin suite test that saves near the limit and succeeds.
+2. **feat: one role table, and the hook refuses what a role may not touch**
+   - Scope: the table in code; `tool.call` and `agent.spawn` guards for paths, main checkouts, push,
+     pull-request and merge commands and agent types; each with a refusing `.catch`; replaces
+     `READ_ONLY_AGENTS`.
+   - Depends on: 1.
+   - Checked by: plugin suite tests per role, a test that a throwing guard refuses, and no guard
+     listed without `.catch`.
+3. **feat: the main session runs as the coordinator agent**
+   - Scope: check the `agent` setting in a live editor session; if it fails, hide the main session's
+     edit and shell tools with `tool.offer`.
+   - Depends on: 2, and the coordinator role file.
+   - Checked by: a plugin suite test for the fallback, and a recorded live check in the editor.
+4. **feat: a task carries its repository, and its agents get that repository's rules**
+   - Scope: the repository field; the resolver call at agent start; the agent's folder; the delivered
+     mark; the coordinator's pack; matching a start to a task.
+   - Depends on: 2, and the resolver's command form.
+   - Checked by: plugin suite tests with a stand-in resolver, and a live check that the fallback
+     stands down.
+5. **feat: each agent run is recorded, its report checked and filed as a note**
+   - Scope: run record with role, stage, model and tokens; the report shape check; the report filed
+     under its task; no rows added by the pane; the new subagent brief.
+   - Depends on: 1, 4.
+   - Checked by: plugin suite tests for a good report, a malformed one, and no new rows.
+6. **feat: stage order as data, with lanes, send-back and owner override**
+   - Scope: the stage file; full and short lanes; refusal of an out-of-order start; a failed check
+     returns to build; override with a recorded reason.
+   - Depends on: 5.
+   - Checked by: plugin suite tests for each refusal, the send-back and the override.
+7. **feat: notes and decisions are line items in the task tree** (fixes
+   [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19))
+   - Scope: one tree with three kinds; both views; the filter; migration of saved panes and
+     handoffs; nested note ids in mentions.
+   - Depends on: 1.
+   - Checked by: plugin suite tests that load old state, the extension checks, and the Antigravity
+     tests (`npm test` in `antigravity/`).
+8. **feat: Save to docs, Open as issue and the close-out check**
+   - Scope: the two row actions; the saved mark; the check when a top task is done or a section is
+     cleared.
+   - Depends on: 5, 7.
+   - Checked by: plugin suite tests with a stand-in `gh`, and the extension checks.
+9. **feat: claims between sessions, and no writes in a main checkout**
+   - Scope: claim records; taking, refusing and releasing; moving by the owner; the claims list.
+   - Depends on: 1, 2, 4.
+   - Checked by: plugin suite tests with two sessions on one store, a dead holder included.
+10. **feat: one heavy-job lock for the machine**
+    - Scope: the lock file; the refusal outside the saved scripts; the holder in the pane.
+    - Depends on: 2, and the saved scripts that take the lock.
+    - Checked by: plugin suite tests, and a live check with two holders.
+11. **feat: a handoff carries the repository, moves the claim and returns a report**
+    - Scope: the repository field; the one-step claim move; the return record read into the sender's
+      pane.
+    - Depends on: 4, 9.
+    - Checked by: plugin suite tests on the existing handoff cases, with the sender closed.
+12. **feat: messages from other sessions are marked as carrying no authority**
+    - Scope: read the peer label; mark the message; it cannot answer a decision item.
+    - Depends on: nothing.
+    - Checked by: plugin suite tests for a peer message and for the person's own.
+13. **feat: the "Roles and rules" view**
+    - Scope: the second view; its five sections; the main-branch comparison; changes through a
+      worktree and the landing script.
+    - Depends on: 4, 6, and the landing script.
+    - Checked by: the extension checks, with new tests for reading and rewriting file headers.
+14. **feat: the session manager starts the landing script**
+    - Scope: start it when the check passed and the landing conditions hold; show
+      `LAND-FAILED <name>`; release the claim on `LANDED`.
+    - Depends on: 6, 9, and the landing script.
+    - Checked by: plugin suite tests with a stand-in script.
+15. **feat: notify the owner outside the editor (desktop, ntfy)**
+    - Scope: one send function; the triggers of section 6; the ntfy address setting; silence while
+      the owner is answering. The landing trigger works once 14 is in.
+    - Depends on: 5, 6.
+    - Checked by: plugin suite tests with stand-in senders for each trigger and each silence, and one
+      live send per channel.
+
+Later, not part of this build:
+
+- **design: an OS sandbox around agents' shells.** Test its effect on builds and tests, and whether
+  it can be set per agent.
+- **design: a workflow lane for the stage order.** Only if the report hook comes to fire for a
+  workflow's agents.
