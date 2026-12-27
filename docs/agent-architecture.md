@@ -8,7 +8,8 @@ after approval. The brief is
 ## Summary
 
 - Four roles: coordinator, researcher, builder, checker. A landing script lands finished work.
-- Enforcement is switched on in the plugin's settings. It is off by default.
+- Enforcement is switched on in the plugin's settings. It is off by default. The pane's own rules,
+  such as who settles a decision, hold either way.
 - An agent's tools come from its agent file. The plugin refuses the main session's edit and shell
   calls, and limits what any tool may touch.
 - Each task carries its repository. The agent gets that repository's rules when it starts.
@@ -49,7 +50,8 @@ Statements about how Claude Code or the plugin behaves carry one of these:
 - **read:** read from the source or files at the named path, not run.
 - **unverified:** not checked.
 
-The live tests of hooks used a scratch plugin installed for one user, not this plugin.
+The live tests of plugin hooks used a scratch plugin loaded with `--plugin-dir`, not this plugin.
+The `PreToolUse` and `PreCompact` command hook tests used settings-file hooks.
 
 Plugin paths are in this repository, at version 0.61.0.
 
@@ -83,7 +85,9 @@ ROLES AND RULES
      differs from main   [open]
 ▾ Stages
   full    research › build › check › land
-  short              build › check › land
+  short   build › check › land
+  research only   research
+  check only      check
 ▾ Scripts
   check      Tests, types and lint;
              prints only failures
@@ -108,7 +112,7 @@ The names and counts are sample data. `rsr`, `bld` and `chk` are researcher, bui
 | X-Dev keep-or-ditch | The table in the appendix, accepted as marked with one change: notifications are kept | Owner, through the authorised session |
 | A typed `/compact` | Save to the pane first, then compact; the notice says how to skip the save turn | Authorised session |
 | Background jobs | The job script's jobs and Claude Code's own background commands both get a row | Authorised session |
-| Enforcement and the way out | Opt-in, off by default, with an owner-only unlock per session. The plugin refuses the main session's edit and shell calls, and the `agent` setting is not used for tools. This amends the "split" answer for the main session | Authorised session |
+| Enforcement and the way out | Opt-in, off by default, with an owner-only unlock per session. The plugin refuses the main session's edit and shell calls, and the `agent` setting is not used for tools. A guard that fails three times in a row on its own error is switched off for that session. This amends the "split" answer for the main session | Authorised session |
 | Rule file changes | They land through the landing script's local mode for a repository with no remote | Authorised session |
 
 **For the owner to confirm with this page**, proposed by the design:
@@ -116,6 +120,11 @@ The names and counts are sample data. `rsr`, `bld` and `chk` are researcher, bui
 - The main session's limit is enforced by refusing the call, not by hiding the tool. The enforcement
   answer said "hides"; the intent is the same, and a lock or unlock takes effect on the next call.
   The cost: the tools stay listed, so the model may try them and be refused (section 1).
+- What the enforcement setting covers: it switches the refusals of tool calls and agent starts. The
+  pane's own rules hold either way, and the unlock lifts only the main session's edit and shell
+  refusal (section 1).
+- A guard that fails three times in a row on its own error is switched off for that session, with a
+  notification (section 1).
 - Landing goes ahead with no question unless a task is marked disruptive and nothing stands behind
   the change. The known cost: if the coordinator forgets the mark, a disruptive change lands
   (section 3).
@@ -138,19 +147,29 @@ start it, a thin runner on Haiku runs it.
 
 ### Turning enforcement on
 
-- Enforcement is opt-in in the plugin's settings and **off by default**. With it off, nothing on this
-  page is refused.
+- Enforcement is opt-in in the plugin's settings and **off by default**.
+- **The setting switches** the hook's refusals of tool calls and agent starts: the main session's
+  edit and shell calls; the write rules per role; push, pull-request and merge commands; starts of
+  other agent types, and of a role switched off; a start on Fable; a start without a task id; a
+  start out of stage order; heavy commands outside the saved scripts; and stopping or waiting by
+  process name.
+- **Always on,** whatever the setting, because these are the pane's own rules and not role limits:
+  - only a click in the pane or the owner's own prompt settles a decision item;
+  - the plugin never acts on a message from a peer session or one it cannot classify;
+  - one task is active at a time;
+  - a task cannot become active while another live session holds its claim.
 - With it on, the plugin applies the role table. It refuses every edit or shell call from the main
   session, with a one-line reason that names the role that does such work.
-- A switch in the pane unlocks one session. Only the owner can press it. The refusals stop from the
-  next call, and the session shows "unlocked" until it ends. Every unlock is recorded with its time
+- A switch in the pane unlocks one session. Only the owner can press it. It lifts only the main
+  session's edit and shell refusal, from the next call; every other refusal stays. The session shows
+  "unlocked" until it ends. Every unlock is recorded with its time
   in the pane's run record.
 - A guard that fails on its own error refuses that call and shows a notice naming the guard. After
   three such failures in a row the guard is switched off for that session, with a notification that
   names the guard and what it no longer stops.
 - A guard that refuses correctly is never switched off.
 - The push refusal and the rule that only the roles may be started are switched on only once the
-  landing script and the four role files exist (section 8).
+  landing script, the four role files and the landing runner's agent file exist (section 8).
 
 <details><summary>Why opt-in</summary>
 
@@ -187,12 +206,12 @@ so the model may try them and be refused.
 | --- | --- | --- | --- | --- |
 | coordinator | Opus; Fable only when the owner selects it | Every tool stays listed; edit and shell calls are refused | Every edit and shell call; starting any agent but the three roles and the landing runner | Refusing a call on the main session, and refusing an agent start: tested live. In the editor: **unverified** |
 | researcher | Sonnet | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Spotting a write inside a shell command: a guard only |
-| builder | Opus; Sonnet for docs-only work | Read, edit and shell tools; exact list **open** | Writes outside its task's worktree; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
+| builder | Opus; Sonnet for docs-only work | Read, edit and shell tools; exact list **open** | Writes outside its task's worktree, except outside any repository when its task carries the host-work section; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
 | checker | Opus | Read and shell tools; exact list **open** | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | As for the researcher |
 | landing runner (interim) | Haiku | A shell to run the script; exact list **open** | Push, pull-request and merge commands other than through the landing script; writes in a main checkout | Refusing a command: tested live. Telling the script from a typed command: **unverified** |
 
 - The researcher's tool list is the `tools:` line of today's `~/.claude/agents/researcher.md` (read).
-- No agent ever runs on Fable. The hook refuses such a start (refusing a start: tested live;
+- No agent ever runs on Fable. With enforcement on, the hook refuses such a start (tested live;
   reading a start's model before it runs: **unverified**).
 - The coordinator may raise one run from Sonnet to Opus and states why. The reason is recorded on
   the run line. How the coordinator passes it is left to the build.
@@ -442,6 +461,8 @@ mock-up is in section 0.
 - A file's text is edited in the editor, and goes through a worktree too. The view opens the file
   from a standing edit worktree of the config repository and offers "Land changes", which runs the
   landing script.
+- For "Land changes" the owner types a one-line message in the view. The expected-files list is the
+  edit worktree's changed files, shown to the owner before landing.
 - The config repository has no remote, so the view uses the landing script's local mode, through the
   same interface. A private remote for it is a separate backup question for the owner.
 - The owner can still edit the live file by hand. The view then shows that the working copy differs
@@ -517,7 +538,7 @@ a run line and a background job (section 6).
   run and `J` job. The owner and the coordinator can refer to any of them.
 - The separate Notes and Decisions cards go. A filter shows only notes, or only open decisions.
 - One task is active at a time in a session. Setting a second one active is refused while another is,
-  its parents aside.
+  its parents aside, whatever the enforcement setting.
 - A task added after the first agent start is marked as added later.
 - When every task of a section is done, the pane prompts the coordinator to ask the owner to clear it.
 
@@ -543,11 +564,13 @@ After:
 TASKS
   T.1 Add export
     T.1.1 Build it
-      N.1.1.1 Export code lives in core/
     D.1.2 CSV or JSON?  answer: JSON
+    N.1.3 Export code lives in core/
+    N.1.4 The menu reads a stale value
   T.2 Fix the menu
-    N.2.1 The menu reads a stale value
 ```
+
+The two plain notes mention no task, so the migration puts them under the first top-level task.
 
 ### What the change touches
 
@@ -573,9 +596,11 @@ covers saved panes with a `notes` list and handoffs not yet claimed.
 - A note records no task. It goes under the task it mentions when it mentions exactly one. Otherwise
   it goes under the first top-level task. With no task at all, notes become top-level items.
 - Nested notes keep their nesting.
-- A saved note of kind decision that mentions exactly one decision item becomes that item's answer.
-  Otherwise it becomes an answered decision item of its own, placed by the rule above.
-- No note is dropped. The migration test compares counts.
+- A saved note of kind decision is merged into a decision item only when it mentions that item, the
+  item has no answer and no other note mentions it. Otherwise it becomes an answered decision item of
+  its own: under the item it mentions, or placed by the rule above when it mentions none or several.
+- No note is dropped. The migration test counts a merged note as kept: items after equal items before
+  plus notes before minus merged notes, and each merged note's text is found in its item.
 - The code to extend: `restore` and `migrate_ids` in `hooks/register.tsx`, `migrate_saved` in
   `core/act.ts`, `import_old_store` in `hooks/register.tsx`.
 
@@ -584,10 +609,10 @@ covers saved panes with a `notes` list and handoffs not yet claimed.
 - Issue [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19): mentions of nested note ids
   are not recognised.
 - The pane adds no task rows by itself: none for commits or worktrees, and no cleanup tasks per
-  worktree and branch (0.61.0 adds these). A background job's row is the one row it adds (section
-  6). Worktrees and branches are shown in the claims list. The landing script cleans up what it
-  lands. The close-out check lists any worktree or branch of the session that was not landed or
-  removed.
+  worktree and branch (0.61.0 adds these). A background job's row is the only row it adds for a
+  command; run lines and report notes are added beside it (section 6). Worktrees and branches are
+  shown in the claims list. The landing script cleans up what it lands. The close-out check lists
+  any worktree or branch of the session that was not landed or removed.
 - The pane stops telling agents to record every step. An agent's run produces one run line and one
   note under its task, and no task rows.
 
@@ -631,13 +656,16 @@ decision or a finished run reaches me outside the editor". It has few triggers:
 2. A run finishes or fails.
 3. A landing finishes, or fails with `LAND-FAILED <name>`.
 4. A background job stalls.
+5. A guard is switched off after three failures on its own error. The notification names the guard
+   and what it no longer stops.
 
 Each trigger can be switched off in the plugin's settings. Proposed by the design, for the owner to
 confirm: switch off "a run passed and the next stage follows", so only runs that need the owner
 notify.
 
 One function in the plugin sends it. It is called where the plugin already sees these events: the
-pane tool (a decision added or set waiting), the agent-report hook and the landing result. Each
+pane tool (a decision added or set waiting), the agent-report hook, the landing result, the job rows
+and the guards. Each
 notification is one line: what, which task, which session.
 
 None is sent while the owner is active in that session. The exact rule is **open** and is the
@@ -720,7 +748,7 @@ Two defects, both tested live, are fixed here:
   close it from the `TaskStop` call, which its hook sees (tested live).
 
 A row shows the command, process id, start time, last output time and state: running, stalled, exited
-with a code, stopped, or ended with the exit unknown.
+with a code, stopped, or run ended, state unknown.
 
 Jobs come from two sources, and both get a row:
 
@@ -742,7 +770,7 @@ if given, the pane task id. Its location and format are **open** until they are 
   purpose. Today such a command's end reaches neither `prompt.submit` nor `session.receive` (tested
   live), and whether any hook receives it is **unverified**. There are two fallbacks:
   - when that agent's run ends, each of its job rows that has had no output for a minute is closed as
-    "ended, exit unknown";
+    "run ended, state unknown";
   - otherwise the row is flagged stalled. It is never left running silently.
 - The role rules steer agents to the job script, whose record does carry the exit status.
 - **Live output:** the companion extension reads the end of the log file and shows the last lines in
@@ -758,9 +786,9 @@ if given, the pane task id. Its location and format are **open** until they are 
   elsewhere, looks stalled.
 - **Polls are never rows.** A wait or an output check updates the job's row ("last checked") and adds
   nothing.
-- The hook refuses waiting on or stopping a job by process name (`pkill`, `killall`, `pgrep -f`,
-  `ps | grep`, `kill $(pgrep ...)`) and names the job script's stop by process id. Refusing
-  `pgrep -f` was tested live. It is a guard, not a wall.
+- With enforcement on, the hook refuses waiting on or stopping a job by process name (`pkill`,
+  `killall`, `pgrep -f`, `ps | grep`, `kill $(pgrep ...)`) and names the job script's stop by
+  process id. Refusing `pgrep -f` was tested live. It is a guard, not a wall.
 - A heavy job counts toward the heavy-job lock. The job script takes the lock, and the row shows that
   it holds it.
 
@@ -785,7 +813,8 @@ Sessions share claims and a lock, not conversation.
 - It is taken when a task becomes active.
 - A second session that reaches for it is refused: activating a task on a claimed issue, starting an
   agent in a claimed worktree, or writing there. The refusal names the holding session and its task,
-  and the coordinator tells the owner.
+  and the coordinator tells the owner. Refusing the activation holds whatever the enforcement setting;
+  the other two follow the setting.
 - The main checkout is never claimed. No role writes there; the hook refuses it.
 - A claim is released when its holder's process is gone (at the next check), when its task is set
   done or dropped, or when the landing script reports `LANDED` for its branch.
@@ -823,9 +852,10 @@ A heavy job is a build, a test run, an emulator or a model. One runs at a time o
 lock is separate from claims.
 
 - One `flock` file under the runtime directory.
-- The saved scripts that run heavy work take it: check, the off-screen UI run, builds.
-- The hook always refuses a heavy command run outside those scripts, whether or not the lock is held.
-  While it is held, the refusal names the holder.
+- The saved scripts that run heavy work take it: check, the off-screen UI run, builds, and the job
+  script for a heavy job.
+- With enforcement on, the hook refuses a heavy command run outside those scripts, whether or not the
+  lock is held. While it is held, the refusal names the holder.
 - The kernel releases it when the holder dies.
 
 The exact shape of the lock is **unverified**: how the holder is named, and whether a long-lived
@@ -850,7 +880,8 @@ Today the only return path is a sentence that asks the receiver to send a messag
 
 ### Messages from other sessions
 
-- A message from another session carries no owner authority.
+- A message from another session carries no owner authority. The rules below hold whatever the
+  enforcement setting.
 - A decision item is settled only by a click in the pane, or by a turn that the owner's own prompt
   started. The pane tool refuses a model's attempt otherwise.
 - The owner can grant a session-wide exception from the pane ("accept answers from session X").
@@ -888,6 +919,7 @@ Other work provides these. The build issues that need them wait.
 | --- | --- |
 | The landing script, with its named failures and local mode | 7 (switching on the push refusal), 16, 17 |
 | The four role files | 7 (switching on role-only starts), 8 |
+| The landing runner's agent file | 7 (switching on role-only starts) |
 | The start-work script | 8 |
 | The job script, with its record | 20 |
 | The resolver's command form, section names and repository key | 8, 16 |
@@ -931,12 +963,14 @@ The build checks these first. All are **unverified**.
 
 ### Open points
 
-These wait on someone else or on the build. There are no others.
+These wait on someone else or on the build.
 
 - The builder's, checker's and landing runner's tool lists (section 1): set in the role files.
 - Section names, the repository key and the resolver's command line (section 2): posted on issue #18.
 - The exact rule for silence while the owner is active (section 6): the build settles it.
 - The job record's location and format (section 6): posted on issue #18.
+- How the coordinator passes the reason for raising a run to Opus (section 1): left to the build.
+- The stage file's name (section 3): left to the build.
 
 ## 9. Proposed changes outside this repository
 
@@ -944,6 +978,7 @@ This work does not make these changes. They belong to the config repository. A c
 needs the owner's agreement.
 
 - Role files for the four roles. `builder.md` and `checker.md` do not exist yet.
+- The landing runner's agent file.
 - A `model:` line in each agent's role file.
 - No settings change selects an agent for the main session. The start script keeps delivering the
   coordinator's rules.
@@ -954,6 +989,8 @@ needs the owner's agreement.
 - The saved scripts (start work, check, off-screen UI run, the job script and its record with exit
   status and end time), their index, and taking the heavy-job lock in them.
 - Role rules that steer agents to the job script.
+- A settings change, for where the plugin's compaction hook does not run: a `PreCompact` command hook
+  that adds the compaction instructions and can block.
 
 ## 10. Build issues to open after approval
 
@@ -968,18 +1005,23 @@ In order. Each is small enough for one builder run and one checker run. "The plu
    - Depends on: nothing.
    - Checked by: a plugin suite test that saves near the limit and succeeds.
 2. **ci: run the plugin's test suite on every pull request**
-   - Scope: add `claude plugin test plugin` and `claude plugin validate plugin` to the required check.
+   - Scope: add `claude plugin test plugin` and `claude plugin validate plugin` to the required
+     check.
    - Depends on: 1.
    - Checked by: a pull request with a failing plugin test turns the check red.
 3. **feat: notes and decisions are line items in the task tree (core)** (fixes
    [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19))
    - Scope: the state's shape and the tree; the `tasks` tool's operations; migration that drops no
-     note; nested note ids in mentions; ids by place with a letter per kind; one active task; the
-     added-later mark.
+     note; nested note ids in mentions; ids by place with a letter per kind; one active task,
+     whatever the enforcement setting; the added-later mark. The extension keeps compiling and
+     showing notes: the old exports stay as a thin layer over the new tree until issue 4 removes
+     them.
    - Depends on: 1.
-   - Checked by: plugin suite tests that load old state and compare note counts.
+   - Checked by: plugin suite tests that load old state and count items, merged notes included, and
+     the extension checks.
 4. **feat: line items in the extension's view**
-   - Scope: one tree in `extension/src/view/`; the filter; the old cards removed.
+   - Scope: one tree in `extension/src/view/`; the filter; the old cards and the thin layer of old
+     exports removed.
    - Depends on: 1, 3.
    - Checked by: the extension checks, with tests for the filter.
 5. **feat: line items in the Antigravity and terminal views**
@@ -988,92 +1030,100 @@ In order. Each is small enough for one builder run and one checker run. "The plu
    - Checked by: the plugin suite and `npm test` in `antigravity/`.
 6. **feat: enforcement is opt-in, with an owner unlock, and refuses the main session's edit and
    shell calls**
-   - Scope: the setting, off by default; `tool.call` refusing the main session's edit and shell calls
-     with a reason that names the role; the owner-only unlock switch, effective from the next call,
-     and the "unlocked" mark; each unlock recorded with its time; guards that fail closed, the
-     notice, and the switch-off after three own errors in a row.
-   - Depends on: 1.
-   - Checked by: plugin suite tests for on, off, unlocked, a failing guard and a refusing one; a
-     recorded live check in the editor.
+   - Scope: the setting, off by default; `tool.call` refusing the main session's edit and shell
+     calls with a reason that names the role; the owner-only unlock switch, which lifts only this
+     refusal, from the next call, and the "unlocked" mark; each unlock recorded with its time;
+     guards that fail closed, the notice, and the switch-off after three own errors in a row.
+   - Depends on: 1, 4.
+   - Checked by: plugin suite tests for on, off, unlocked, a failing guard and a refusing one; the
+     extension checks, and a recorded live check in the editor.
 7. **feat: one role table, and the hook refuses what a role may not touch**
    - Scope: the table in code; the write order of section 1; push, pull-request and merge commands,
-     role-only starts and Fable starts; each guard with a refusing `.catch`; replaces
-     `READ_ONLY_AGENTS`.
-   - Depends on: 1, 6. The push refusal and role-only starts switch on only with the landing script
-     and the role files.
+     role-only starts and Fable starts, each only with the setting on; each guard with a refusing
+     `.catch`; replaces `READ_ONLY_AGENTS`.
+   - Depends on: 1, 6. The push refusal and role-only starts switch on only with the landing script,
+     the role files and the landing runner's agent file.
    - Checked by: plugin suite tests per role and write case, and no guard listed without `.catch`.
 8. **feat: a task carries its repository and issue, and its agents get that repository's rules**
    - Scope: the repository, issue and rule-section fields; the resolver call at agent start; the
-     start-work script and the builder's folder; the delivered mark; the coordinator's pack; the task
-     id on the first line of a prompt.
+     start-work script and the builder's folder; the delivered mark; the coordinator's pack; the
+     task id on the first line of a prompt.
    - Depends on: 1, 7, the resolver's command form, the start-work script and the role files.
    - Checked by: plugin suite tests with stand-in scripts, and a live check that the fallback stands
      down.
 9. **feat: each agent run is recorded, its report checked and filed as a note**
    - Scope: the run line with its `R` id, role, stage, model, tokens and the reason for a raised
-     model; session
-     token totals; the run record's size budget; unlocks in the record; the report shape, with the
-     builder's landing message and files; the report filed under its task; no task rows added by the
-     pane, cleanup tasks included; the new subagent brief.
-   - Depends on: 1, 3, 8.
-   - Checked by: plugin suite tests for a good report, a malformed one, and no new rows.
+     model; session token totals; the run record's size budget; unlocks in the record; the report
+     shape, with the builder's landing message and files; the report filed under its task; no task
+     rows added by the pane, cleanup tasks included; the new subagent brief.
+   - Depends on: 1, 3, 4, 8.
+   - Checked by: plugin suite tests for a good report, a malformed one, no new rows, and the
+     extension checks.
 10. **feat: stage order as data, with lanes, send-back, override and the disruptive mark**
-    - Scope: the stage file; the four lanes; refusal of an out-of-order start; a failed check returns
-      to build; override with a recorded reason; the disruptive mark with its reason; a role switched
-      off.
-    - Depends on: 1, 9.
-    - Checked by: plugin suite tests for each lane, each refusal, the send-back and the override.
+    - Scope: the stage file; the four lanes; refusal of an out-of-order start; a failed check
+      returns to build; override with a recorded reason; the disruptive mark with its reason; a role
+      switched off.
+    - Depends on: 1, 4, 9.
+    - Checked by: plugin suite tests for each lane, each refusal, the send-back and the override,
+      and the extension checks.
 11. **feat: Save to docs, Open as issue, the close-out check and Finalize**
-    - Scope: the two row actions; the saved mark; the check, with unlanded worktrees and branches; the
-      prompt to clear a finished section; the notice about ended sessions; Finalize redesigned. Closes
-      #9 as superseded, once confirmed.
+    - Scope: the two row actions; the saved mark; the check, with unlanded worktrees and branches;
+      the prompt to clear a finished section; the notice about ended sessions; Finalize redesigned.
+      Closes #9 as superseded, once confirmed.
     - Depends on: 1, 3, 4, 9.
     - Checked by: plugin suite tests with a stand-in `gh`, and the extension checks.
 12. **feat: claims between sessions**
-    - Scope: one claims record; taking, refusing and releasing; a resumed session's claims; moving by
-      the owner; the claims list with worktrees and branches.
-    - Depends on: 1, 7, 8.
-    - Checked by: plugin suite tests with two sessions on one store, a dead holder included.
+    - Scope: one claims record; taking, refusing and releasing; a resumed session's claims; moving
+      by the owner; the claims list with worktrees and branches; refusing to activate a claimed task
+      whatever the setting, and the worktree refusals with it on.
+    - Depends on: 1, 4, 7, 8.
+    - Checked by: plugin suite tests with two sessions on one store, a dead holder included, and the
+      extension checks.
 13. **feat: one heavy-job lock for the machine**
-    - Scope: the lock file; the pattern list in the stage data file; heavy commands refused outside the
-      saved scripts; the holder in the pane.
-    - Depends on: 1, 7, 10, and the saved scripts that take the lock.
-    - Checked by: plugin suite tests, and a live check with two holders.
+    - Scope: the lock file; the pattern list in the stage data file; heavy commands refused outside
+      the saved scripts; the holder in the pane.
+    - Depends on: 1, 4, 7, 10, and the saved scripts that take the lock.
+    - Checked by: plugin suite tests, the extension checks, and a live check with two holders.
 14. **feat: a handoff carries the repository, moves the claim and returns a report**
     - Scope: the repository field; the one-write claim move; sweeping unclaimed handoffs; the return
       record read into the sender's pane.
-    - Depends on: 1, 8, 12.
+    - Depends on: 1, 8, 11, 12.
     - Checked by: plugin suite tests on the existing handoff cases, with the sender closed.
 15. **feat: messages from other sessions carry no authority**
-    - Scope: read the origin; mark a peer's message; never act on a peer's or unclassified one; only a
-      pane click or the owner's prompt settles a decision; the session-wide exception.
-    - Depends on: 1, 3.
-    - Checked by: plugin suite tests for a peer message, the owner's own and a task notification.
+    - Scope: read the origin; mark a peer's message; never act on a peer's or unclassified one; only
+      a pane click or the owner's prompt settles a decision; the session-wide exception; all of it
+      whatever the enforcement setting.
+    - Depends on: 1, 3, 4.
+    - Checked by: plugin suite tests for a peer message, the owner's own and a task notification,
+      and the extension checks.
 16. **feat: the "Roles and rules" view**
-    - Scope: the second view in the VSCodium extension; its five sections; the main-branch comparison;
-      changes through a worktree; "Land changes" through the script's local mode.
+    - Scope: the second view in the VSCodium extension; its five sections; the main-branch
+      comparison; changes through a worktree; "Land changes" through the script's local mode, with
+      the owner's one-line message and the list of changed files shown first.
     - Depends on: 1, 8, 10, the resolver and the landing script.
     - Checked by: the extension checks, with tests for reading and rewriting file headers.
 17. **feat: the session manager starts the landing script**
-    - Scope: start it with the builder's message and file list; stop for a decision only as section 3
-      says; show `LAND-FAILED <name>`; release the claim on `LANDED`.
-    - Depends on: 1, 2, 9, 10, 12, and the landing script.
-    - Checked by: plugin suite tests with a stand-in script.
+    - Scope: start it with the builder's message and file list; stop for a decision only as section
+      3 says; show `LAND-FAILED <name>`; release the claim on `LANDED`.
+    - Depends on: 1, 2, 4, 9, 10, 12, and the landing script.
+    - Checked by: plugin suite tests with a stand-in script, and the extension checks.
 18. **feat: notify the owner outside the editor (desktop, ntfy)**
-    - Scope: one send function; the triggers of section 6, each switchable; the ntfy settings; silence
-      while the owner is active. The landing trigger works once 17 is in.
+    - Scope: one send function; the triggers of section 6 that exist when it lands, each switchable;
+      the ntfy settings; silence while the owner is active. The landing trigger works once 17 is in.
     - Depends on: 1, 9, 10.
-    - Checked by: plugin suite tests with stand-in senders for each trigger and each silence, and one
-      live send per channel.
+    - Checked by: plugin suite tests with stand-in senders for each of those triggers and each
+      silence, and one live send per channel.
 19. **feat: save to the pane before compaction**
     - Scope: the save prompt; the margin setting; the three cases of section 6; the compaction
-      instructions; the notice; skipping an unchanged save; checking the Compact button.
+      instructions; the notice; skipping an unchanged save; checking the Compact button; the
+      settings-file `PreCompact` fallback.
     - Depends on: 1.
     - Checked by: plugin suite tests for each case, and a recorded live check in the editor.
 20. **feat: background jobs are rows with live output**
     - Scope: the job row with its `J` id and its states; both sources; exit codes and the two
-      fallbacks for an agent's command; live output and kept logs; the stall flag and its
-      notification; polls as no rows; the refusal of matching by name.
+      fallbacks for an agent's command; live output and kept logs; the stall flag; the stalled-job
+      notification trigger, added and tested here; polls as no rows; the refusal of matching by
+      name.
     - Depends on: 1, 3, 4, 13, 18, and the job script with its record.
     - Checked by: plugin suite tests for each state and refusal, and the extension checks with tests
       for reading a log's end.
