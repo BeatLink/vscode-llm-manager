@@ -20,7 +20,8 @@ after approval. The brief is
 - Notes and decisions become line items in the task tree. Each agent run is one note under its task.
 - A second view, "Roles and rules", manages roles, rule sections, packs, stages and scripts.
 - Agent reports are filed as notes. A close-out check lists what is not yet saved.
-- The session saves to the pane before compaction. Background jobs are rows with live output.
+- The session saves to the pane before compaction, or right after where the plugin cannot start one.
+  Background jobs are rows with live output.
 - Sessions claim the work they own. One lock keeps heavy jobs to one at a time.
 - X-Dev is retired. Its notifications are kept, in a small form.
 - The store size fault ([#20](https://github.com/BeatLink/vscode-llm-manager/issues/20)) is fixed first.
@@ -825,18 +826,27 @@ Every compaction is given instructions that the pane is the record. There are th
 
 | Case | What the plugin does |
 | --- | --- |
-| **Seen coming.** At the end of a turn, context use is past a margin below the automatic threshold | Submits the save prompt as the next turn, then runs the compaction itself. The margin is a setting; it starts at 90 percent of the threshold |
+| **Seen coming.** At the end of a turn, context use is past a margin below the automatic threshold | Submits the save prompt as the next turn, then runs the compact command itself through `$.command.run`. The margin is a setting; it starts at 90 percent of the threshold |
 | **Automatic, and it fires anyway**, because one long turn crossed the threshold | Does not delay it. Rewrites its instructions: the pane is the record, and findings, decisions and the owner's instructions not yet in the pane are kept word for word. The first turn after it is the save prompt, working from that summary |
-| **The owner types `/compact`** | Cancels it, runs the save turn, then compacts. A one-line notice says so and how to skip the save turn, for example by typing `/compact` again while the save turn runs. Where the cancel is not possible, it compacts at once with the added instructions and saves right after |
+| **The owner types `/compact`** | Cancels it, runs the save turn, then runs the compact command through `$.command.run`. A one-line notice says so and how to skip the save turn, for example by typing `/compact` again while the save turn runs. Where the cancel is not possible, it compacts at once with the added instructions and saves right after |
+
+The plugin starts a compaction only by running the compact command through `$.command.run`; it does not
+rely on `$.session.compact()`. `$.command.run` worked in a command-line test (tested live) and is
+**unverified** in the editor. If it fails there, the plugin starts no compaction and cancels none. It
+hooks the compaction that the owner or Claude Code starts, with the `PreCompact` command hook in
+settings, which adds the instructions and can block (tested live), and runs the save turn right after.
 
 - The save turn is skipped when there has been no tool call or owner message since the last save.
 - The plugin marks the compactions it runs itself, so it does not cancel them. To a hook they look
   like a typed `/compact` (tested live).
 - After a compaction the pane is handed back, as it is today (read: `plugin/hooks/register.tsx`).
 
-The pane's Compact button uses `$.session.compact`, which is rejected in a headless session (tested
-live). The editor runs sessions the same way, so the button may not work there (**unverified**). It
-is checked in build issue 19 and filed as its own issue if confirmed.
+**Open:** the owner reports that in the editor the pane's compaction failed with the text
+"session.compact not available in a headless session yet", while a typed `/compact` in the same
+session did compact. It is not confirmed that the error came from the pane's Compact button. That
+button calls `$.session.compact`, which is rejected in a headless session (tested live), so it is to
+run the compact command through `$.command.run` as the plugin does elsewhere. Build issue 19 finds
+where the error came from.
 
 ### Background jobs
 
@@ -1070,8 +1080,9 @@ The build checks these first. All are **unverified**.
 | That managed settings are what let this plugin's compaction hooks run | 19 |
 | The save turn and the compaction run as one flow | 19 |
 | Submitting a prompt from inside the compaction hook (waiting for it there may hang) | 19 |
+| Running the compact command through `$.command.run` in the editor; checked first | 19 |
 | All of the compaction behaviour in the editor | 19 |
-| Whether the pane's Compact button works in the editor | 19 |
+| Where the owner's "session.compact not available in a headless session yet" error came from; not confirmed to be the pane's Compact button | 19 |
 | What a skipped compaction does at "prompt too long" | 19 |
 | How a compaction prepared ahead of time (`precompute`) behaves, and what the `idleCompaction` setting does | 19 |
 | Whether any hook receives the end of an agent's background command, and its exit code | 20 |
@@ -1106,8 +1117,8 @@ needs the owner's agreement.
   status and end time), their index, and taking the heavy-job lock in them.
 - The rule that a throwaway script is promoted to a saved, tested, indexed script on its second use.
 - Role rules that steer agents to the job script.
-- A settings change, for where the plugin's compaction hook does not run: a `PreCompact` command hook
-  that adds the compaction instructions and can block.
+- A settings change, for where the plugin's compaction hook does not run or the plugin cannot start a
+  compaction: a `PreCompact` command hook that adds the compaction instructions and can block.
 
 ## 10. Build issues to open after approval
 
@@ -1241,9 +1252,11 @@ In order. Each is small enough for one builder run and one checker run. "The plu
     - Checked by: plugin suite tests with stand-in senders for each of those triggers and each
       silence, and one live send per channel.
 19. **feat: save to the pane before compaction**
-    - Scope: the save prompt; the margin setting; the three cases of section 6; the compaction
-      instructions; the notice; skipping an unchanged save; checking the Compact button; the
-      settings-file `PreCompact` fallback.
+    - Scope: first, check that the compact command run through `$.command.run` compacts in the editor.
+      Then the save prompt; the margin setting; the three cases of section 6; the compaction
+      instructions; the notice; skipping an unchanged save; finding where the owner's compaction error
+      came from; the Compact button using the compact command; the settings-file `PreCompact`
+      fallback, with the save turn right after. No use of `$.session.compact()`.
     - Depends on: 1.
     - Checked by: plugin suite tests for each case, and a recorded live check in the editor.
 20. **feat: background jobs are rows with live output**
