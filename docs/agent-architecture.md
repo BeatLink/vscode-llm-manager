@@ -239,7 +239,7 @@ so the model may try them and be refused.
 | coordinator | Opus; Fable only when the owner selects it | Every tool stays listed; edit and shell calls are refused | Every edit and shell call; starting any agent but the three roles and `lander` | Refusing a call on the main session, and refusing an agent start: tested live. In the editor: **unverified** |
 | researcher | Sonnet | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands | Refusing a call by agent: tested live. Spotting a write inside a shell command: a guard only |
 | builder | Opus; Sonnet for docs-only work | `Read`, `Edit`, `Write`, `Grep`, `Glob`, `Bash`, the pane tool | Tracked-file writes and branch moves in a shared checkout; writes in another worktree; push, pull-request and merge commands | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
-| checker | Opus | `Read`, `Grep`, `Glob`, `Bash`, the pane tool | Writes inside a repository, and outside the scratch and screenshot folders; push, pull-request and merge commands | As for the researcher |
+| checker | Opus | `Read`, `Grep`, `Glob`, `Bash`, the pane tool | Writes inside a repository other than the scratch folder, and outside the scratch and screenshot folders; push, pull-request and merge commands | As for the researcher |
 | lander (interim) | Haiku | `Read`, `Grep`, `Glob`, `Bash`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands other than through the landing script | Refusing a command: tested live. Telling the script from a typed command: **unverified** |
 
 - The agents' tool lists and models are the `tools:` and `model:` lines of the files in
@@ -455,7 +455,7 @@ files changed; the plugin only carries the two files to the script. The plugin d
 script.
 
 When no model runs the script and it ends in `LAND-FAILED <name>`, the session manager sends the
-landing notification (section 6) and hands the script's last line to the coordinator as context at
+landing notification that the case calls for (section 6) and hands the script's last line to the coordinator as context at
 its next turn (adding context at a prompt: declared). It sets the task by the line's detail:
 
 | The line | The task |
@@ -584,9 +584,9 @@ CONVERSATION
   ▫ N.1.2 checker · check · Opus · 18k
       findings: 2
   ▫ N.1.3 builder · build · Opus · 9k
-  ▫ N.1.4 checker · check · Opus · 7k
+  ▫ N.1.4 builder · build · Opus · 3k
+  ▫ N.1.5 checker · check · Opus · 7k
       pass      saved: no
-  ▫ N.1.5 builder · build · Opus · running
   ⚙ J.1.6 npm test · running · 3m
       pid 4211 · heavy lock
       > 112 passing
@@ -758,8 +758,10 @@ decision or a finished run reaches me outside the editor". It has few triggers:
 2. A run finishes or fails.
 3. A landing finishes or fails. The trigger is read from the landing script's result line, `LANDED`
    or `LAND-FAILED <name>`, for the runs of the script that the plugin sees: those started by the
-   runner or by the session manager. "Land changes" in the Roles and rules view shows its result in
-   the view and sends no notification.
+   runner or by the session manager. `LANDED` is announced as landed, and so is a `LAND-FAILED` whose
+   detail starts with `merged as`, with the clean-up left. `still-waiting` sends no notification.
+   Every other `LAND-FAILED` is announced as failed. "Land changes" in the Roles and rules view shows
+   its result in the view and sends no notification.
 4. A background job stalls.
 5. A guard is switched off after three failures on its own error. The notification names the guard
    and what it no longer stops.
@@ -1052,7 +1054,7 @@ The build checks these first. All are **unverified**.
 | Telling the landing script from a typed command | 7 |
 | Reading a start's model before it runs, to refuse Fable | 7 |
 | Setting an agent's folder from `agent.spawn` | 8 |
-| Which hook runs first, so that the `rules-delivered` file exists when the `SubagentStart` hook looks | 8 |
+| Which hook runs first, so that the `rules-delivered` file exists when the `SubagentStart` hook looks. Two agents started close together could share one mark, so the second would also get the fallback's `all.md` (repeated text only; reasoned, not tested) | 8 |
 | The ignored-path check, run from the path's own folder | 7 |
 | Spotting a command that moves a branch in a shared checkout | 7 |
 | Whether the plugin sees that a run was killed or failed | 9 |
@@ -1233,7 +1235,8 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 18. **feat: notify the owner outside the editor (desktop, ntfy)**
     - Scope: one send function; the triggers of section 6 that exist when it lands, each switchable;
       the ntfy settings; silence while the owner is active. The landing trigger, read from the
-      script's result line, is added and tested here with a stand-in result line.
+      script's result line in the three cases of section 6, is added and tested here with stand-in
+      result lines.
     - Depends on: 1, 9, 10.
     - Checked by: plugin suite tests with stand-in senders for each of those triggers and each
       silence, and one live send per channel.
