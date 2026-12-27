@@ -319,6 +319,8 @@ issues the pane follows or imports, and the issues you tick and file.
   tells Claude.
 - [The VS Code companion](docs/companion.md): the view, the bridge between it and the plugin, which
   conversation it shows.
+- [Agent architecture](docs/agent-architecture.md): the proposed design for roles, stages, rules and
+  claims.
 - [Development](docs/development.md): running the tests, installing a local copy, releasing.
 
 ## License
