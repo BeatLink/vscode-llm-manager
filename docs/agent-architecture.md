@@ -151,8 +151,8 @@ start it, a thin runner on Haiku runs it.
 - **The setting switches** the hook's refusals of tool calls and agent starts: the main session's
   edit and shell calls; the write rules per role; push, pull-request and merge commands; starts of
   other agent types, and of a role switched off; a start on Fable; a start without a task id; a
-  start out of stage order; heavy commands outside the saved scripts; and stopping or waiting by
-  process name.
+  start out of stage order; starting an agent in a worktree claimed by another session, and writing
+  there; heavy commands outside the saved scripts; and stopping or waiting by process name.
 - **Always on,** whatever the setting, because these are the pane's own rules and not role limits:
   - only a click in the pane or the owner's own prompt settles a decision item;
   - the plugin never acts on a message from a peer session or one it cannot classify;
@@ -211,8 +211,8 @@ so the model may try them and be refused.
 | landing runner (interim) | Haiku | A shell to run the script; exact list **open** | Push, pull-request and merge commands other than through the landing script; writes in a main checkout | Refusing a command: tested live. Telling the script from a typed command: **unverified** |
 
 - The researcher's tool list is the `tools:` line of today's `~/.claude/agents/researcher.md` (read).
-- No agent ever runs on Fable. With enforcement on, the hook refuses such a start (tested live;
-  reading a start's model before it runs: **unverified**).
+- No agent ever runs on Fable. With enforcement on, the hook refuses such a start (refusing a
+  start: tested live; reading a start's model before it runs: **unverified**).
 - The coordinator may raise one run from Sonnet to Opus and states why. The reason is recorded on
   the run line. How the coordinator passes it is left to the build.
 - The checker is never the run that built.
@@ -462,7 +462,8 @@ mock-up is in section 0.
   from a standing edit worktree of the config repository and offers "Land changes", which runs the
   landing script.
 - For "Land changes" the owner types a one-line message in the view. The expected-files list is the
-  edit worktree's changed files, shown to the owner before landing.
+  edit worktree's changed files, shown to the owner before landing. The result shows in the view,
+  and no notification is sent.
 - The config repository has no remote, so the view uses the landing script's local mode, through the
   same interface. A private remote for it is a separate backup question for the owner.
 - The owner can still edit the live file by hand. The view then shows that the working copy differs
@@ -655,7 +656,9 @@ decision or a finished run reaches me outside the editor". It has few triggers:
 1. A decision item starts waiting on the owner.
 2. A run finishes or fails.
 3. A landing finishes or fails. The trigger is read from the landing script's result line, `LANDED`
-   or `LAND-FAILED <name>`, whoever started the script.
+   or `LAND-FAILED <name>`, for the runs of the script that the plugin sees: those started by the
+   runner or by the session manager. "Land changes" in the Roles and rules view shows its result in
+   the view and sends no notification.
 4. A background job stalls.
 5. A guard is switched off after three failures on its own error. The notification names the guard
    and what it no longer stops.
@@ -1014,19 +1017,19 @@ In order. Each is small enough for one builder run and one checker run. "The plu
    - Scope: the state's shape and the tree; the `tasks` tool's operations; migration that drops no
      note; nested note ids in mentions; ids by place with a letter per kind; one active task,
      whatever the enforcement setting; the added-later mark. The extension keeps compiling and
-     showing notes: the old exports stay as a thin layer over the new tree until issue 4 removes
+     showing notes: the old exports stay as a thin layer over the new tree until issue 5 removes
      them.
    - Depends on: 1.
    - Checked by: plugin suite tests that load old state and count items, merged notes included, and
      the extension checks.
 4. **feat: line items in the extension's view**
-   - Scope: one tree in `extension/src/view/`; the filter; the old cards and the thin layer of old
-     exports removed.
+   - Scope: one tree in `extension/src/view/`; the filter; the old cards removed.
    - Depends on: 1, 3.
    - Checked by: the extension checks, with tests for the filter.
 5. **feat: line items in the Antigravity and terminal views**
-   - Scope: the same tree in the Antigravity view and the plugin's own pane.
-   - Depends on: 1, 3.
+   - Scope: the same tree in the Antigravity view and the plugin's own pane; the thin layer of old
+     note exports removed.
+   - Depends on: 1, 3, 4.
    - Checked by: the plugin suite and `npm test` in `antigravity/`.
 6. **feat: enforcement is opt-in, with an owner unlock, and refuses the main session's edit and
    shell calls**
@@ -1111,7 +1114,7 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 18. **feat: notify the owner outside the editor (desktop, ntfy)**
     - Scope: one send function; the triggers of section 6 that exist when it lands, each switchable;
       the ntfy settings; silence while the owner is active. The landing trigger, read from the
-      script's result line, is added and tested here with the script run by the interim runner.
+      script's result line, is added and tested here with a stand-in result line.
     - Depends on: 1, 9, 10.
     - Checked by: plugin suite tests with stand-in senders for each of those triggers and each
       silence, and one live send per channel.
