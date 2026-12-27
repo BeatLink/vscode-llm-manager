@@ -654,7 +654,8 @@ decision or a finished run reaches me outside the editor". It has few triggers:
 
 1. A decision item starts waiting on the owner.
 2. A run finishes or fails.
-3. A landing finishes, or fails with `LAND-FAILED <name>`.
+3. A landing finishes or fails. The trigger is read from the landing script's result line, `LANDED`
+   or `LAND-FAILED <name>`, whoever started the script.
 4. A background job stalls.
 5. A guard is switched off after three failures on its own error. The notification names the guard
    and what it no longer stops.
@@ -664,9 +665,8 @@ confirm: switch off "a run passed and the next stage follows", so only runs that
 notify.
 
 One function in the plugin sends it. It is called where the plugin already sees these events: the
-pane tool (a decision added or set waiting), the agent-report hook, the landing result, the job rows
-and the guards. Each
-notification is one line: what, which task, which session.
+pane tool (a decision added or set waiting), the agent-report hook, the landing script's result
+line, the job rows and the guards. Each notification is one line: what, which task, which session.
 
 None is sent while the owner is active in that session. The exact rule is **open** and is the
 build's to settle.
@@ -1104,12 +1104,14 @@ In order. Each is small enough for one builder run and one checker run. "The plu
     - Checked by: the extension checks, with tests for reading and rewriting file headers.
 17. **feat: the session manager starts the landing script**
     - Scope: start it with the builder's message and file list; stop for a decision only as section
-      3 says; show `LAND-FAILED <name>`; release the claim on `LANDED`.
+      3 says; show `LAND-FAILED <name>`; release the claim on `LANDED`. The landing notification of
+      issue 18 fires the same way when the session manager starts the script.
     - Depends on: 1, 2, 4, 9, 10, 12, and the landing script.
     - Checked by: plugin suite tests with a stand-in script, and the extension checks.
 18. **feat: notify the owner outside the editor (desktop, ntfy)**
     - Scope: one send function; the triggers of section 6 that exist when it lands, each switchable;
-      the ntfy settings; silence while the owner is active. The landing trigger works once 17 is in.
+      the ntfy settings; silence while the owner is active. The landing trigger, read from the
+      script's result line, is added and tested here with the script run by the interim runner.
     - Depends on: 1, 9, 10.
     - Checked by: plugin suite tests with stand-in senders for each of those triggers and each
       silence, and one live send per channel.
