@@ -13,6 +13,7 @@ Build issues are opened after approval. The brief is
 - Notes and decisions become line items in the task tree. Each agent run is one line under its task.
 - A second view, "Roles and rules", manages roles, rule sections, packs, stages and scripts.
 - Agent reports are filed as notes. A close-out check lists what is not yet saved.
+- The session saves to the pane before compaction. Background jobs are rows with live output.
 - Sessions claim the work they own. One lock keeps heavy jobs to one at a time.
 - X-Dev is retired. Its notifications are kept, in a small form.
 - The store size fault ([#20](https://github.com/BeatLink/vscode-llm-manager/issues/20)) is fixed first.
@@ -89,6 +90,8 @@ The names and counts are sample data.
 | Rule delivery | The task carries the repository; the agent-start hook adds the rules; the start script is the fallback | Authorised session |
 | View form | A second view, with the real file opened in the editor | Authorised session |
 | Claims | One claim per piece of work; the second session is refused | Authorised session |
+| A typed `/compact` | Save to the pane first, then compact; the notice says how to skip the save turn | Authorised session |
+| Background jobs | The job script's jobs and Claude Code's own background commands both get a row | Authorised session |
 | X-Dev keep-or-ditch | The table in section 3, accepted as marked with one change: notifications are kept | Owner, through the authorised session |
 
 **For the owner to confirm with this page**, proposed by the design (section 6, Notifications):
@@ -411,6 +414,7 @@ across files and one-click changes to the structured parts.
 - A claims list shows the claims of all sessions.
 - The heavy-job lock shows its holder.
 - Token totals per model are shown for the session.
+- Each background job is a row under its task, with the last lines of its output (section 6).
 
 ```text
 CONVERSATION
@@ -422,6 +426,10 @@ CONVERSATION
       findings: 2
   ▸ builder · build · Opus · 9k
   ▸ checker · check · Opus · 7k · pass
+  ⚙ npm test · running · 3m
+      pid 4211 · heavy lock
+      > 112 passing
+      > running export.test.ts
   ▫ N.1.1 Report: build      saved: no
   ▫ N.1.2 Cause of the bug
       saved: docs/export.md
@@ -440,7 +448,8 @@ The names and numbers are sample data.
 
 ## 5. Notes and decisions as line items
 
-There is one tree. An item has a kind: task, decision or note.
+There is one tree. An item has a kind: task, decision or note. A background job is a fourth kind
+(section 6).
 
 - A note or a decision sits under the task it belongs to.
 - One that applies to the whole session sits under the session's top task.
@@ -500,8 +509,10 @@ Paths are under `plugin/` unless they start with another folder (read).
 A change of shape keeps loading what earlier versions saved ([development](development.md)). That
 covers saved panes with a `notes` list and handoffs not yet claimed.
 
-- A note records no task. It goes under the task whose id its text mentions, else under the
-  session's top task.
+- A note records no task. A migrated note goes under the task whose id it mentions when exactly one
+  is mentioned, otherwise under the session's top task.
+- A saved pane's note of kind decision loads as an answered decision item: status done, with its text
+  as the answer. It is placed by the same rule.
 - The code to extend: `restore` and `migrate_ids` in `hooks/register.tsx`, `migrate_saved` in
   `core/act.ts`, `import_old_store` in `hooks/register.tsx`.
 
@@ -509,12 +520,12 @@ covers saved panes with a `notes` list and handoffs not yet claimed.
 
 - Issue [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19): mentions of nested note ids
   are not recognised.
-- The pane adds no rows by itself: none for commits or worktrees, and no cleanup tasks per worktree
-  and branch (0.61.0 adds these). Worktrees and branches are shown in the claims list. The landing
+- The pane adds no task rows by itself: none for commits or worktrees, and no cleanup tasks per
+  worktree and branch (0.61.0 adds these). A background job's row is the one row it adds (section 6). Worktrees and branches are shown in the claims list. The landing
   script cleans up what it lands. The close-out check lists any worktree or branch of the session
   that was not landed or removed.
 - The pane stops telling agents to record every step. An agent's run produces one run line and one
-  note under its task, and no rows.
+  note under its task, and no task rows.
 
 ## 6. Agent output, close-out and notifications
 
@@ -546,6 +557,7 @@ decision or a finished run reaches me outside the editor". It has few triggers:
 1. A decision item starts waiting on the owner.
 2. A run finishes or fails.
 3. A landing finishes, or fails with `LAND-FAILED <name>`.
+4. A background job stalls.
 
 Each trigger can be switched off in the plugin's settings. Proposed by the design, for the owner to
 confirm: switch off "a run passed and the next stage follows", so only runs that need the owner
@@ -572,6 +584,99 @@ written new: one HTTP request. Mail and webhook come later.
 
 Which desktop notification command or API the plugin can use, and whether Claude Code's own
 notification setting already covers trigger 1, is **unverified**.
+
+### Save to the pane before compaction
+
+Compaction replaces the conversation with a summary. What matters is in the pane before that
+happens. The **save prompt** is one fixed text in the plugin, tested. It asks the session to:
+
+- bring every task's status up to date;
+- write a note for each finding, decision or instruction from the owner that is not in the pane;
+- list every open loop as a task or a decision;
+- then stop.
+
+What the engine allows:
+
+- The compaction hook sees who started it (manual, auto or plugin) and its instructions. It can skip
+  it or rewrite the instructions. It cannot make it wait (declared; the plugin's own hook could not
+  be tested on this machine).
+- A `PreCompact` command hook in settings can add instructions and block a compaction (tested live).
+- The plugin can read context use and the automatic threshold (`$.session.usage`), submit a prompt,
+  and run `/compact` between turns with `$.command.run`. Each was tested live on its own, not as one
+  flow.
+
+Every compaction is given instructions that the pane is the record. There are three cases.
+
+| Case | What the plugin does |
+| --- | --- |
+| **Seen coming.** At the end of a turn, context use is past a margin below the automatic threshold | Submits the save prompt as the next turn, then runs the compaction itself. The margin is a setting; it starts at 90 percent of the threshold |
+| **Automatic, and it fires anyway**, because one long turn crossed the threshold | Does not delay it. Rewrites its instructions: the pane is the record, and findings, decisions and the owner's instructions not yet in the pane are kept word for word. The first turn after it is the save prompt, working from that summary |
+| **The owner types `/compact`** | Cancels it, runs the save turn, then compacts. A one-line notice says so and how to skip the save turn, for example by typing `/compact` again while the save turn runs. Where the cancel is not possible, it compacts at once with the added instructions and saves right after |
+
+- The save turn is skipped when there has been no tool call or owner message since the last save.
+- The plugin marks the compactions it runs itself, so it does not cancel them. To a hook they look
+  like a typed `/compact` (tested live).
+- After a compaction the pane is handed back, as it is today (read: `plugin/hooks/register.tsx`).
+
+The pane's Compact button uses `$.session.compact`, which is rejected in a headless session (tested
+live). The editor runs sessions the same way, so the button may not work there (**unverified**). It
+is checked in build issue 16 and filed as its own issue if confirmed.
+
+### Background jobs
+
+A background job is a command that keeps running while the session goes on. It is its own kind of
+line item under the task that started it. It is not a task and has no status to manage.
+
+Today a job's row holds a title, a status, a note and the engine's task id (read:
+`plugin/hooks/register.tsx`). The plugin is handed the path of the output file, which the
+declarations mark as internal, and the task id. It is handed no process id, no output or stall event
+and no list call (declared).
+
+Two defects, both tested live, are fixed here:
+
+- A background command started by an agent never closes its row.
+- A command stopped with the engine's `TaskStop` tool does not close its row either. The plugin will
+  close it from the `TaskStop` call, which its hook sees (tested live).
+
+A row shows the command, process id, start time, last output time and state: running, stalled, exited
+with a code, or stopped.
+
+Jobs come from two sources, and both get a row:
+
+| Source | What the row has |
+| --- | --- |
+| The saved job script: start with a log and a recorded process id, wait by process id with a time limit, stop by process id only | Process id and log path, from a record the script writes |
+| Claude Code's own background option | The engine's task id and output path; no process id |
+
+The script's record holds the process id, log path, command, start time and, if given, the pane task
+id. Its location and format are **open** until they are posted on issue #18. The role rules steer
+agents to the job script.
+
+- **State** comes from the process (alive or not, exit code) and the log's last write time, not from
+  notification text. For a command with no process id, how the plugin learns that an agent's command
+  ended, and with which code, is **unverified**.
+- **Live output:** the companion extension reads the end of the log file and shows the last lines in
+  the row. Opening the row opens the full log. The log is kept after the job ends; its folder and how
+  long are settings.
+- Output never goes into the plugin's store or the model's context unless the session asks for it.
+  The store holds only the row's few fields.
+- **Stalled:** alive with no output for a set time. The default is 10 minutes, and a job can set its
+  own. The row is flagged and the owner is notified. A command that is quiet, or sends its output
+  elsewhere, looks stalled.
+- **Polls are never rows.** A wait or an output check updates the job's row ("last checked") and adds
+  nothing.
+- The hook refuses waiting on or stopping a job by process name (`pkill`, `killall`, `pgrep -f`,
+  `ps | grep`, `kill $(pgrep ...)`) and names the job script's stop by process id. Refusing
+  `pgrep -f` was tested live. It is a guard, not a wall.
+- A heavy job counts toward the heavy-job lock. The job script takes the lock, and the row shows that
+  it holds it.
+
+<details><summary>Why no matching by name</summary>
+
+A wait loop that looks for a job by name matches its own command line and never ends. The session
+then sits without progress.
+
+</details>
 
 ## 7. Between sessions
 
@@ -649,14 +754,19 @@ Today the only return path is a sentence that asks the receiver to send a messag
   exception is a session where the owner says so.
 - The engine labels such a message as from a peer (declared). The plugin ignores the label today
   (read: `plugin/hooks/register.tsx`). It will read it and mark the message in context.
-- The mark is advice to the model. The plugin itself acts, such as claiming a handoff or closing a
-  watch, only on prompts whose origin is the owner (the origin is declared).
+- The mark is advice to the model. The plugin itself never acts on a message whose origin is a peer
+  session or cannot be classified, for example by claiming a handoff or closing a watch. Prompts from
+  the owner and the engine's own task notifications work as today (the origin is declared).
 
 ## 8. Prerequisites and related issues
 
 - **[#20](https://github.com/BeatLink/vscode-llm-manager/issues/20) comes before any build.** The
   shared store file was 4,669,815 bytes on 2026-12-27, against a limit of 4 MiB (the limit:
   declared). Which byte count the engine applies is **unverified**.
+  Every headless `claude -p` run loads the plugin and saves a pane, and the store keeps only the
+  newest 200, so test runs evict real saved panes (tested live: the research runs evicted 16). The
+  fix must never let an empty pane push out one with content. Until #20 is fixed no `claude -p`
+  probes are run, so the mechanics that need one are in the Open checks table.
 - The store gains run records, claims and saved marks. Its size budget is part of the design: run
   records are small, and a report is stored once, as its note.
 - [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19) is fixed with the line items.
@@ -688,6 +798,16 @@ The build checks these first. All are **unverified**.
 | Whether closing a Claude Code tab ends the session at once, and what a killed process leaves | 9 |
 | The exact shape of the heavy-job lock | 10 |
 | The desktop notification command or API, and what Claude Code's own setting covers | 15 |
+| The plugin's compaction hook skipping a compaction and rewriting its instructions | 16 |
+| The save turn and the compaction run as one flow | 16 |
+| Submitting a prompt from inside the compaction hook (waiting for it there may hang) | 16 |
+| All of the compaction behaviour in the editor | 16 |
+| Whether the pane's Compact button works in the editor | 16 |
+| What a skipped compaction does at "prompt too long" | 16 |
+| How a compaction prepared ahead of time (`precompute`) behaves, and what the `idleCompaction` setting does | 16 |
+| How the plugin learns that an agent's background command ended, and its exit code | 17 |
+| What the notification says when the engine stops a job at its time limit | 17 |
+| Refusing `pkill`, `killall`, `ps \| grep` and `kill $(pgrep ...)` (only `pgrep -f` was run) | 17 |
 
 ## 9. Proposed changes outside this repository
 
@@ -707,8 +827,9 @@ needs the owner's agreement.
 - Retiring the `SessionStart` part of the script once the main session runs as the coordinator.
 - The landing script: a failure after the merge says that it merged and what is left. It cleans up
   the worktree and branch it lands.
-- The saved scripts (start work, check, off-screen UI run), their index, and taking the heavy-job
-  lock in them.
+- The saved scripts (start work, check, off-screen UI run, the job script and its record), their
+  index, and taking the heavy-job lock in them.
+- Role rules that steer agents to the job script.
 
 ## 10. Build issues to open after approval
 
@@ -718,7 +839,8 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 
 1. **fix: the shared store file is near its size limit** (existing
    [#20](https://github.com/BeatLink/vscode-llm-manager/issues/20), not opened again)
-   - Scope: keep the store under 4 MiB; prune by size; write the index with a version check.
+   - Scope: keep the store under 4 MiB; prune by size; never let an empty pane push out one with
+     content; write the index with a version check.
    - Depends on: nothing.
    - Checked by: a plugin suite test that saves near the limit and succeeds.
 2. **feat: one role table, and the hook refuses what a role may not touch**
@@ -777,10 +899,10 @@ In order. Each is small enough for one builder run and one checker run. "The plu
     - Depends on: 4, 9.
     - Checked by: plugin suite tests on the existing handoff cases, with the sender closed.
 12. **feat: messages from other sessions are marked as carrying no authority**
-    - Scope: read the peer label; mark the message; it cannot answer a decision item; the plugin acts
-      only on the owner's prompts.
+    - Scope: read the peer label; mark the message; it cannot answer a decision item; the plugin
+      never acts on a peer's or an unclassified message.
     - Depends on: nothing.
-    - Checked by: plugin suite tests for a peer message and for the person's own.
+    - Checked by: plugin suite tests for a peer message, the person's own and a task notification.
 13. **feat: the "Roles and rules" view**
     - Scope: the second view in the VSCodium extension; its five sections; the main-branch
       comparison; changes through a worktree; "Land changes".
@@ -797,6 +919,18 @@ In order. Each is small enough for one builder run and one checker run. "The plu
     - Depends on: 5, 6.
     - Checked by: plugin suite tests with stand-in senders for each trigger and each silence, and one
       live send per channel.
+16. **feat: save to the pane before compaction**
+    - Scope: the save prompt; the margin setting; the three cases of section 6; the compaction
+      instructions; the notice; skipping an unchanged save; checking the Compact button.
+    - Depends on: nothing else.
+    - Checked by: plugin suite tests for each case, and a recorded live check in the editor.
+17. **feat: background jobs are rows with live output**
+    - Scope: the job row and its states; both sources; live output in the extension; the stall flag
+      and its notification; polls as no rows; the refusal of matching by name; closing an agent's and
+      a stopped job's row.
+    - Depends on: 7, 10, 15, and the job script with its record format.
+    - Checked by: plugin suite tests for each state and refusal, and the extension checks with tests
+      for reading a log's end.
 
 Later, not part of this build:
 
