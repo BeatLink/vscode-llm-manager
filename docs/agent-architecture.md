@@ -9,11 +9,11 @@ after approval. The brief is
 
 - Four roles: coordinator, researcher, builder, checker. A landing script lands finished work.
 - Enforcement is switched on in the plugin's settings. It is off by default.
-- An agent's tools come from its agent file. The plugin hides the main session's edit and shell
-  tools, and limits what any tool may touch.
+- An agent's tools come from its agent file. The plugin refuses the main session's edit and shell
+  calls, and limits what any tool may touch.
 - Each task carries its repository. The agent gets that repository's rules when it starts.
-- Stages run in order: research, build, check, land. A short lane skips research. Agent work that
-  changes something is always checked.
+- Stages run in order: research, build, check, land. Three shorter lanes leave stages out. Agent
+  work that changes something is always checked.
 - Notes and decisions become line items in the task tree. Each agent run is one line under its task.
 - A second view, "Roles and rules", manages roles, rule sections, packs, stages and scripts.
 - Agent reports are filed as notes. A close-out check lists what is not yet saved.
@@ -108,11 +108,14 @@ The names and counts are sample data. `rsr`, `bld` and `chk` are researcher, bui
 | X-Dev keep-or-ditch | The table in the appendix, accepted as marked with one change: notifications are kept | Owner, through the authorised session |
 | A typed `/compact` | Save to the pane first, then compact; the notice says how to skip the save turn | Authorised session |
 | Background jobs | The job script's jobs and Claude Code's own background commands both get a row | Authorised session |
-| Enforcement and the way out | Opt-in, off by default, with an owner-only unlock per session. The plugin hides the main session's edit and shell tools, and the `agent` setting is not used for tools. This amends the "split" answer for the main session | Authorised session |
+| Enforcement and the way out | Opt-in, off by default, with an owner-only unlock per session. The plugin refuses the main session's edit and shell calls, and the `agent` setting is not used for tools. This amends the "split" answer for the main session | Authorised session |
 | Rule file changes | They land through the landing script's local mode for a repository with no remote | Authorised session |
 
 **For the owner to confirm with this page**, proposed by the design:
 
+- The main session's limit is enforced by refusing the call, not by hiding the tool. The enforcement
+  answer said "hides"; the intent is the same, and a lock or unlock takes effect on the next call.
+  The cost: the tools stay listed, so the model may try them and be refused (section 1).
 - Landing goes ahead with no question unless a task is marked disruptive and nothing stands behind
   the change. The known cost: if the coordinator forgets the mark, a disruptive change lands
   (section 3).
@@ -137,11 +140,11 @@ start it, a thin runner on Haiku runs it.
 
 - Enforcement is opt-in in the plugin's settings and **off by default**. With it off, nothing on this
   page is refused.
-- With it on, the plugin hides the main session's edit and shell tools and applies the role table.
-- A switch in the pane unlocks one session. Only the owner can press it. The session shows
-  "unlocked" until it ends. Every unlock is recorded with its time in the pane's run record.
-- The declarations say a changed answer about which tools are offered waits for a new thread or a
-  compaction, so how soon an unlock takes effect is **unverified**.
+- With it on, the plugin applies the role table. It refuses every edit or shell call from the main
+  session, with a one-line reason that names the role that does such work.
+- A switch in the pane unlocks one session. Only the owner can press it. The refusals stop from the
+  next call, and the session shows "unlocked" until it ends. Every unlock is recorded with its time
+  in the pane's run record.
 - A guard that fails on its own error refuses that call and shows a notice naming the guard. After
   three such failures in a row the guard is switched off for that session, with a notification that
   names the guard and what it no longer stops.
@@ -151,15 +154,15 @@ start it, a thin runner on Haiku runs it.
 
 <details><summary>Why opt-in</summary>
 
-The plugin is public. A faulty guard or a hidden tool must not leave a session, or another install,
-with no way out.
+The plugin is public. A faulty guard or a wrong refusal must not leave a session, or another
+install, with no way out.
 
 </details>
 
 ### Two kinds of limit
 
 - **Which tools a role has.** For an agent it is the `tools:` line of its agent file. For the main
-  session the plugin hides the edit and shell tools; the `agent` setting is not used for this.
+  session the plugin refuses edit and shell calls; the `agent` setting is not used for this.
 - **What a tool may touch** is enforced by the plugin's hook. It reads one role table in code, tested
   with the plugin test kit (`claude plugin test`).
 
@@ -170,11 +173,19 @@ Claude Code reads and the view edits.
 
 </details>
 
+<details><summary>Why the main session is refused and not stripped of tools</summary>
+
+A changed answer about which tools are offered waits for a new thread or a compaction (declared), so
+an unlock could come too late. A refusal is decided at each call. The cost: the tools stay listed,
+so the model may try them and be refused.
+
+</details>
+
 ### Role table
 
 | Role | Model | Tools | What the hook refuses | Test status of the mechanism |
 | --- | --- | --- | --- | --- |
-| coordinator | Opus; Fable only when the owner selects it | The main session's tools without the edit and shell tools, which the plugin hides | Starting any agent but the three roles and the landing runner; push, pull-request and merge commands; writes in a main checkout | Hiding a tool from the main session only, and refusing an agent start: tested live. In the editor: **unverified** |
+| coordinator | Opus; Fable only when the owner selects it | Every tool stays listed; edit and shell calls are refused | Every edit and shell call; starting any agent but the three roles and the landing runner | Refusing a call on the main session, and refusing an agent start: tested live. In the editor: **unverified** |
 | researcher | Sonnet | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Spotting a write inside a shell command: a guard only |
 | builder | Opus; Sonnet for docs-only work | Read, edit and shell tools; exact list **open** | Writes outside its task's worktree; push, pull-request and merge commands; writes in a main checkout | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
 | checker | Opus | Read and shell tools; exact list **open** | Writes outside a scratch folder; push, pull-request and merge commands; writes in a main checkout | As for the researcher |
@@ -191,9 +202,9 @@ Claude Code reads and the view edits.
 
 The hook decides a write in this order.
 
-1. A write inside the session's scratch folder is allowed for every role.
+1. A write inside the session's scratch folder is allowed for every agent.
 2. Otherwise the target's own git top level decides, never a path prefix.
-3. A write whose top level is a main checkout is refused for every role.
+3. A write whose top level is a main checkout is refused for every agent.
 4. A builder may write where the top level is its task's worktree.
 5. A builder whose task carries the host-work rule section may also write outside any repository. Its
    report lists those paths in the Done part.
@@ -212,7 +223,8 @@ repository's folder. A path prefix would refuse allowed work.
 
 ### How the hook works
 
-- `tool.offer` hides a tool from one agent type, or from the main session only (tested live).
+- `tool.offer` hides a tool from one agent type, or from the main session only (tested live). The
+  main session's limit does not use it.
 - `tool.call` refuses or rewrites a call (tested live). The call carries the agent's id, but not its
   type or folder (tested live). The plugin looks those up in `$.agent.list()` (tested live at the
   report event) or in a map it keeps from `agent.spawn`.
@@ -237,7 +249,7 @@ The role table replaces `READ_ONLY_AGENTS` in `plugin/core/rules.ts` (read).
   push, required check (read with `gh api` on 2026-12-27). Other repositories were not checked.
 - A real wall needs an OS sandbox around agents' shells. It is a later, separate investigation.
 - A `permissions.deny` entry removes a tool from the whole session, agents included (tested live), so
-  it cannot limit the main session alone. The plugin uses `tool.offer` (tested live).
+  it cannot limit the main session alone. The plugin refuses the call with `tool.call` (tested live).
 
 <details><summary>Why a guard and not a wall</summary>
 
@@ -450,39 +462,42 @@ across files and one-click changes to the structured parts.
 
 ### In the Conversation view
 
-- Each run is one line under its task: role, stage, model, tokens, verdict. Opening it shows the
-  report.
+- Each run is one line under its task, with an `R` id: role, stage, model, tokens, verdict. Opening
+  it shows the report.
 - A claims list shows the claims of all sessions.
 - The heavy-job lock shows its holder.
 - Token totals per model are shown for the session, labelled as what the source gives (section 3).
-- Each background job is a row under its task, with the last lines of its output (section 6).
+- Each background job is a row under its task, with a `J` id and the last lines of its output
+  (section 6).
 
 ```text
 CONVERSATION
 ──────────────────────────────────────
 ▾ T.1 Fix the export button   [short]
     user/app-a  #12
-  ▸ builder · build · Opus · 41k
-  ▸ checker · check · Opus · 18k
+  ▸ R.1.1 builder · build · Opus · 41k
+  ▸ R.1.2 checker · check · Opus · 18k
       findings: 2
-  ▸ builder · build · Opus · 9k
-  ▸ checker · check · Opus · 7k · pass
-  ⚙ npm test · running · 3m
+  ▸ R.1.3 builder · build · Opus · 9k
+  ▸ R.1.4 checker · check · Opus · 7k
+      pass
+  ⚙ J.1.5 npm test · running · 3m
       pid 4211 · heavy lock
       > 112 passing
       > running export.test.ts
-  ▫ N.1.1 Report: build      saved: no
-  ▫ N.1.2 Cause of the bug
+  ▫ N.1.6 Report: build     saved: no
+  ▫ N.1.7 Cause of the bug
       saved: docs/export.md
-  ◇ D.1.3 Keep the old file name?
+  ◇ D.1.8 Keep the old file name?
       A: yes   B: no
 ──────────────────────────────────────
 CLAIMS
   user/app-a #12   this session
   user/app-b #4    another session
 HEAVY JOB
-  check, held by another session
-TOKENS    Opus 75k   Sonnet 12k
+  J.1.5 npm test, this session
+TOKENS (latest input + all output)
+  Opus 75k   Sonnet 12k
 ```
 
 The names and numbers are sample data.
@@ -490,7 +505,7 @@ The names and numbers are sample data.
 ## 5. Notes and decisions as line items
 
 There is one tree. An item has a kind: task, decision or note. Two more kinds come with later issues:
-a background job (section 6) and a run line.
+a run line and a background job (section 6).
 
 - A note or a decision sits under the task it belongs to.
 - One that applies to the whole session sits under the session's top task.
@@ -498,7 +513,8 @@ a background job (section 6) and a run line.
   there is no separate note of kind decision.
 - A note has no status. It has a **saved mark**: where it was saved outside the session, as a docs
   path or an issue link.
-- Ids follow place, as task ids do, with `N` for a note.
+- Ids follow place for every kind. The letter gives the kind: `T` task, `D` decision, `N` note, `R`
+  run and `J` job. The owner and the coordinator can refer to any of them.
 - The separate Notes and Decisions cards go. A filter shows only notes, or only open decisions.
 - One task is active at a time in a session. Setting a second one active is refused while another is,
   its parents aside.
@@ -690,7 +706,7 @@ is checked in build issue 19 and filed as its own issue if confirmed.
 ### Background jobs
 
 A background job is a command that keeps running while the session goes on. It is its own kind of
-line item under the task that started it. It is not a task and has no status to manage.
+line item under the task that started it, with a `J` id. It is not a task and has no status to manage.
 
 Today a job's row holds a title, a status, a note and the engine's task id (read:
 `plugin/hooks/register.tsx`). The plugin is handed the path of the output file, which the
@@ -704,7 +720,7 @@ Two defects, both tested live, are fixed here:
   close it from the `TaskStop` call, which its hook sees (tested live).
 
 A row shows the command, process id, start time, last output time and state: running, stalled, exited
-with a code, or stopped.
+with a code, stopped, or ended with the exit unknown.
 
 Jobs come from two sources, and both get a row:
 
@@ -715,7 +731,6 @@ Jobs come from two sources, and both get a row:
 
 The script's record holds the process id, log path, command, start time, exit status, end time and,
 if given, the pane task id. Its location and format are **open** until they are posted on issue #18.
-The role rules steer agents to the job script.
 
 - **State for the job script's jobs.** The script is the command's parent, so it writes the exit
   status and end time into the job's record. The plugin and the extension read the record and whether
@@ -723,11 +738,13 @@ The role rules steer agents to the job script.
 - **State for Claude Code's own background commands.** The exit code arrives only in the engine's
   completion notification, and the row closes on it. A stop through `TaskStop` closes the row from the
   tool call.
-- For a command an agent started, the plugin stops ignoring events that carry an agent id for this
-  purpose. Today its end reaches neither `prompt.submit` nor `session.receive` (tested live), and
-  whether any hook receives it is **unverified**.
-- If neither arrives, a row falls back to "no output for a set time" and is flagged stalled. It is
-  never left running silently.
+- **A command an agent started.** The plugin stops ignoring events that carry an agent id for this
+  purpose. Today such a command's end reaches neither `prompt.submit` nor `session.receive` (tested
+  live), and whether any hook receives it is **unverified**. There are two fallbacks:
+  - when that agent's run ends, each of its job rows that has had no output for a minute is closed as
+    "ended, exit unknown";
+  - otherwise the row is flagged stalled. It is never left running silently.
+- The role rules steer agents to the job script, whose record does carry the exit status.
 - **Live output:** the companion extension reads the end of the log file and shows the last lines in
   the row. Opening the row opens the full log.
 - **Logs are kept.** The job script's logs go to a log folder set in the plugin's settings. The default
@@ -884,8 +901,7 @@ The build checks these first. All are **unverified**.
 | --- | --- |
 | Which byte count the store limit applies | 1 |
 | Whether CI can run `claude plugin test` | 2 |
-| Hiding the main session's tools in the editor and a terminal | 6 |
-| How soon an unlock brings the hidden tools back | 6 |
+| Refusing the main session's edit and shell calls in the editor and a terminal | 6 |
 | Guards behave in the editor and a terminal as they do under `claude -p` | 7 |
 | A guard that overruns its time budget; a plugin seated above passing over a guard (seen once, cause unknown) | 7 |
 | The path check: finding a target's git top level, the worktree and the scratch folder | 7 |
@@ -958,7 +974,8 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 3. **feat: notes and decisions are line items in the task tree (core)** (fixes
    [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19))
    - Scope: the state's shape and the tree; the `tasks` tool's operations; migration that drops no
-     note; nested note ids in mentions; one active task; the added-later mark.
+     note; nested note ids in mentions; ids by place with a letter per kind; one active task; the
+     added-later mark.
    - Depends on: 1.
    - Checked by: plugin suite tests that load old state and compare note counts.
 4. **feat: line items in the extension's view**
@@ -969,9 +986,11 @@ In order. Each is small enough for one builder run and one checker run. "The plu
    - Scope: the same tree in the Antigravity view and the plugin's own pane.
    - Depends on: 1, 3.
    - Checked by: the plugin suite and `npm test` in `antigravity/`.
-6. **feat: enforcement is opt-in, with an owner unlock, and hides the main session's tools**
-   - Scope: the setting, off by default; `tool.offer` for the main session; the owner-only unlock
-     switch and the "unlocked" mark; each unlock recorded with its time; guards that fail closed, the
+6. **feat: enforcement is opt-in, with an owner unlock, and refuses the main session's edit and
+   shell calls**
+   - Scope: the setting, off by default; `tool.call` refusing the main session's edit and shell calls
+     with a reason that names the role; the owner-only unlock switch, effective from the next call,
+     and the "unlocked" mark; each unlock recorded with its time; guards that fail closed, the
      notice, and the switch-off after three own errors in a row.
    - Depends on: 1.
    - Checked by: plugin suite tests for on, off, unlocked, a failing guard and a refusing one; a
@@ -991,10 +1010,11 @@ In order. Each is small enough for one builder run and one checker run. "The plu
    - Checked by: plugin suite tests with stand-in scripts, and a live check that the fallback stands
      down.
 9. **feat: each agent run is recorded, its report checked and filed as a note**
-   - Scope: the run line with role, stage, model, tokens and the reason for a raised model; session
+   - Scope: the run line with its `R` id, role, stage, model, tokens and the reason for a raised
+     model; session
      token totals; the run record's size budget; unlocks in the record; the report shape, with the
-     builder's landing message and files; the report filed under its task; no rows added by the pane,
-     cleanup tasks included; the new subagent brief.
+     builder's landing message and files; the report filed under its task; no task rows added by the
+     pane, cleanup tasks included; the new subagent brief.
    - Depends on: 1, 3, 8.
    - Checked by: plugin suite tests for a good report, a malformed one, and no new rows.
 10. **feat: stage order as data, with lanes, send-back, override and the disruptive mark**
@@ -1051,8 +1071,9 @@ In order. Each is small enough for one builder run and one checker run. "The plu
     - Depends on: 1.
     - Checked by: plugin suite tests for each case, and a recorded live check in the editor.
 20. **feat: background jobs are rows with live output**
-    - Scope: the job row and its states; both sources; exit codes; live output and kept logs; the stall
-      flag and its notification; polls as no rows; the refusal of matching by name.
+    - Scope: the job row with its `J` id and its states; both sources; exit codes and the two
+      fallbacks for an agent's command; live output and kept logs; the stall flag and its
+      notification; polls as no rows; the refusal of matching by name.
     - Depends on: 1, 3, 4, 13, 18, and the job script with its record.
     - Checked by: plugin suite tests for each state and refusal, and the extension checks with tests
       for reading a log's end.
@@ -1092,7 +1113,7 @@ The marks are explained in section 3, as are the numbered defaults.
 | 20 | Permission modes and per-call approval | dropped | Claude Code's prompts; role limits |
 | 21 | Retry and discard | dropped | discarding resets work |
 | 22 | A worktree per item | covered | builder rules; a start-work script is planned |
-| 23 | Send back, and override a failed gate with a reason | **taken over** | send-back and owner override, above |
+| 23 | Send back, and override a failed gate with a reason | **taken over** | send-back and owner override (section 3) |
 | 24 | Short path for small changes | planned | X-Dev has none; the short lane is new |
 | 25 | X-App checks | covered | they live in X-App and stay |
 | 26 | Report, status, worktree, scope and CI gates | planned | report check, path limits; CI watch exists |
