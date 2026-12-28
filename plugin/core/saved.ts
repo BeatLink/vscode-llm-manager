@@ -67,7 +67,7 @@ export function top_task(items: readonly Item[]): Item | undefined {
 // ---------------------------------------------------------------- the one tree, from what was saved
 
 // a note that lies where this version put it
-function is_placed(n: Note): boolean {
+export function is_placed(n: Note): boolean {
   return n.uid !== undefined && n.under !== undefined && n.at === n.id
 }
 
@@ -82,11 +82,11 @@ function is_tree(state: Tasks): boolean {
 }
 
 const text_of = (n: Note) => `${n.title ?? ''}\n${n.text}`
-const parent_path = (id: string) => normal_id(id).split('.').slice(0, -1).join('.')
-const by_place = (a: Note, b: Note) => normal_id(a.id).localeCompare(normal_id(b.id), 'en', { numeric: true })
+export const parent_path = (id: string) => normal_id(id).split('.').slice(0, -1).join('.')
+export const by_place = (a: Note, b: Note) => normal_id(a.id).localeCompare(normal_id(b.id), 'en', { numeric: true })
 
 // The items in their order: each placed note after the item it followed, then the rest
-function in_order(items: Item[], placed: { item: Item; after: number }[], rest: Item[]): Item[] {
+export function in_order(items: Item[], placed: { item: Item; after: number }[], rest: Item[]): Item[] {
   const followers = new Map<number, Item[]>()
   for (const { item, after } of placed) followers.set(after, [...(followers.get(after) ?? []), item])
   const out: Item[] = []

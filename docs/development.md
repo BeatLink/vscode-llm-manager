@@ -50,8 +50,65 @@ To try it, start VS Code or VSCodium with `--extensionDevelopmentPath=<clone>/ex
 **LLM Manager** output channel logs each session that connects and what it sends; the command
 *LLM Manager: Show connected Claude Code sessions* lists them.
 The view is the **LLM Manager** tab in the right-hand sidebar. Its page is `src/view/main.ts` and
-`src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; after `npm run build`,
+`src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; `src/view/lines.ts` holds the tree and its
+filters without the page, so `npm test` covers them. After `npm run build`,
 *Developer: Reload Webviews* loads a change without restarting.
+
+### Checking the view off-screen
+
+The view can be drawn and pressed in an editor of its own, without touching the one in use:
+
+1. **A scratch folder** outside every repository, with subfolders for `HOME`, `XDG_RUNTIME_DIR` (mode 0700, and a
+   short path: the extension's socket goes there), the editor's data and its extensions. Set the first two, and the
+   `XDG_*_HOME` variables, for everything below. `data/User/settings.json` names the theme,
+   and turns workspace trust off: without that the editor opens in Restricted Mode, runs no extension and has no
+   *LLM Manager* tab.
+
+   ```json
+   { "workbench.colorTheme": "<theme>", "security.workspace.trust.enabled": false }
+   ```
+
+2. **The extension and the themes**, copied into the extensions folder: `package.json`, `dist/` and `media/` after
+   `npm run build`, in `ext/beatlink.vscode-llm-manager/`.
+3. **A display and a session bus** that nothing else uses. `bus.conf` names no service folder, so no desktop
+   portal starts:
+
+   ```xml
+   <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+     "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+   <busconfig>
+     <type>session</type>
+     <listen>unix:dir=<scratch></listen>
+     <policy context="default">
+       <allow send_destination="*" eavesdrop="true"/>
+       <allow eavesdrop="true"/>
+       <allow own="*"/>
+     </policy>
+   </busconfig>
+   ```
+
+   ```sh
+   Xvfb :<free number> -screen 0 1920x1500x24 -nolisten tcp &
+   DISPLAY=:<that number> dbus-run-session --config-file=<scratch>/bus.conf -- \
+     <VSCodium's electron binary> --no-sandbox --disable-gpu --password-store=basic \
+     --user-data-dir=<scratch>/data --extensions-dir=<scratch>/ext \
+     --remote-debugging-port=<free port> <a sample folder>
+   ```
+
+   The binary is `lib/vscode/codium` in VSCodium's package; the `codium` command returns at once and hands over to
+   it. `PULSE_SERVER=none` keeps it silent, and a `claude` on `PATH` that only fails skips the search for the plugin.
+4. **A stand-in for the plugin.** A small Node script finds `<pid>.sock` in `$XDG_RUNTIME_DIR/vscode-llm-manager`,
+   says `/hello`, posts sample panes to `/state` and runs what `/actions` answers through `pane_act()`. The
+   messages are in [the companion design](companion.md#messages). With `plugin/core` of an earlier tag
+   (`git archive <tag> plugin`) it shows how the view does with that version.
+5. **DevTools** on the debugging port. The page whose address holds `workbench` is the window: press the
+   *LLM Manager* tab there, drag the sidebar's edge to the width wanted, and take pictures with
+   `Page.captureScreenshot`. The target that starts with `vscode-webview://` is the view; its page is in an inner
+   frame, the execution context that has an element `root`. Key presses go to that target.
+
+Look at each change in a light and a dark theme, at about 300, 430 and 700 px. Scroll with `scrollBy`:
+`scrollIntoView` also shifts the frames around the page. Use sample data only, and end the editor and Xvfb by their
+process ids.
 
 ## The Antigravity plugin
 

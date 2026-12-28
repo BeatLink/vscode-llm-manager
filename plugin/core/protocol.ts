@@ -76,21 +76,21 @@ export type FoldMode = 'expand' | 'collapse' | 'open'
 
 // What a click in the view asks the plugin to do. The plugin is the only writer of state; it
 // answers each with a new /state.
+// uid: the item the view drew, since another one can have its id by now; absent from extensions before 0.63 (removeNote: 0.62)
 export type Action =
-  | { type: 'answer'; id: string; text: string }
-  | { type: 'comment'; id: string; text: string }
-  | { type: 'run' | 'done' | 'drop'; id: string }
+  | { type: 'answer'; id: string; uid?: number; text: string }
+  | { type: 'comment'; id: string; uid?: number; text: string }
+  | { type: 'run' | 'done' | 'drop'; id: string; uid?: number }
   // fold: its children shown or not; expand: its details shown or not; `on` says which way
-  | { type: 'fold' | 'expand'; id: string; on: boolean }
+  | { type: 'fold' | 'expand'; id: string; uid?: number; on: boolean }
   | { type: 'foldAll'; section: FoldSection; mode: FoldMode }
   // a card of the pane shut or open
   | { type: 'shut'; section: string; on: boolean }
   | { type: 'addTask'; text: string }
   | { type: 'addNote'; text: string; kind?: NoteKind }
-  // uid: the note the view drew, since another one can have its id by now; absent from extensions before 0.62
   | { type: 'removeNote'; id: string; uid?: number }
   // puts "<id> (<title>) " into the prompt box, as pressing an id does in the plugin's pane
-  | { type: 'ref'; id: string }
+  | { type: 'ref'; id: string; uid?: number }
   | { type: 'bar'; name: BarButton }
   | { type: 'compact' }
   | ({ type: 'setting' } & Setting)

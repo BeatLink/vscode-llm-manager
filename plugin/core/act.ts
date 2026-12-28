@@ -11,7 +11,7 @@ import type { Draft } from './issues.ts'
 import { HANDOFF_PROMPT, PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
 import { rename_line } from './ids.ts'
 import { item_title, to_tree } from './saved.ts'
-import { apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, other_active, short, staged_uids, tree_of } from './tree.ts'
+import { apply, auto_fold_ids, auto_unfold_ids, cancel_delete, closed_at, confirm_delete, drawn_item, folded_by, is_closed, other_active, short, staged_uids, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
@@ -125,26 +125,27 @@ export function deleted_text(deleted: Item[], before: Item[], after: Item[]): st
   return `The person confirmed deleting ${deleted.map(i => i.id).join(', ')} from the conversation pane; they are gone.${renamed_text(before, after)}`
 }
 
-// A click from an extension of before 0.62 names notes by id alone and a request to delete not at all, so what the view
+// A click from an earlier extension names an item by id alone and a request to delete not at all, so what the view
 // was drawn from says which items are meant
 export function as_drawn(action: Action, drawn: Tasks | undefined): Action {
   if (drawn === undefined) return action
   if (action.type === 'confirmDelete' && action.uids === undefined) return { ...action, uids: staged_uids(drawn) }
-  if (action.type !== 'removeNote' || action.uid !== undefined) return action
-  const uid = drawn.notes?.find(n => n.id === action.id)?.uid
+  if (!('id' in action) || action.uid !== undefined) return action
+  const uid = [...drawn.items, ...(drawn.notes ?? [])].find(i => i.id === action.id)?.uid
   return uid === undefined ? action : { ...action, uid }
 }
 
 export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted {
   const items = saved.tasks.items
-  const item = (id: string) => items.find(i => i.id === id)
+  const item = (drawn: { id: string; uid?: number }) => drawn_item(items, drawn)
+  const id_now = (drawn: { id: string; uid?: number }) => item(drawn)?.id ?? drawn.id
   const write = (change: (s: Tasks) => Tasks, from: Saved = saved) => with_tasks(from, change, host)
   const none = (next: Saved): Acted => ({ saved: next, effects: [] })
 
   switch (action.type) {
     case 'answer':
     case 'comment': {
-      const it = item(action.id)
+      const it = item(action)
       const reply = action.text.trim()
       if (it === undefined || it.kind === 'note' || reply === '') return none(saved)
       // the same answer again (a click sent twice) changes nothing and tells the agent nothing
@@ -158,7 +159,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       return { saved: next, effects: [{ type: 'submit', text: `${it.id} (${it.title}): ${reply}` }] }
     }
     case 'run': {
-      const it = item(action.id)
+      const it = item(action)
       if (it === undefined || it.kind === 'note') return none(saved)
       return {
         saved: write(s => apply(s, [{ op: 'update', id: it.id, status: 'active' }], host.defaultAuthor).state),
@@ -167,7 +168,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     }
     case 'done':
     case 'drop': {
-      const it = item(action.id)
+      const it = item(action)
       if (it === undefined || it.kind === 'note') return none(saved)
       const status: ItemStatus = action.type === 'done' ? 'done' : 'dropped'
       return {
@@ -176,15 +177,13 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       }
     }
     case 'fold':
-      return none({ ...saved, folded: set_in(saved.folded ?? [], action.id, action.on) })
+      return none({ ...saved, folded: set_in(saved.folded ?? [], id_now(action), action.on) })
     case 'expand':
-      return none({ ...saved, expanded: set_in(saved.expanded, action.id, action.on) })
+      return none({ ...saved, expanded: set_in(saved.expanded, id_now(action), action.on) })
     case 'foldAll': {
       const tree = tree_of(items)
       if (action.section === 'tasks') {
-        const all = branches(tree)
-        const shut = action.mode === 'expand' ? [] : action.mode === 'collapse' ? all : all.filter(is_finished)
-        return none({ ...saved, folded: shut.map(n => n.id) })
+        return none({ ...saved, folded: folded_by(tree, action.mode).map(n => n.id) })
       }
       const decisions = items.filter(i => i.kind === 'decision')
       const show = action.mode === 'expand' ? decisions : action.mode === 'collapse' ? [] : decisions.filter(d => !is_closed(d.status))
@@ -222,13 +221,13 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     }
     case 'removeNote': {
       // the note the view drew, wherever it is by now; pressed twice, it is gone the second time
-      const note = action.uid === undefined ? item(action.id) : items.find(i => i.uid === action.uid)
+      const note = item(action)
       if (note?.kind !== 'note') return none(saved)
       const next = write(s => apply(s, [{ op: 'remove', id: note.id, uid: note.uid }], host.defaultAuthor).state)
       return { saved: next, effects: [{ type: 'tell', text: removed_text(note.id, items, next.tasks.items) }] }
     }
     case 'ref': {
-      const it = item(action.id)
+      const it = item(action)
       return it === undefined ? none(saved) : { saved, effects: [{ type: 'fill', text: `${it.id} (${item_title(it)}) ` }] }
     }
     case 'bar':

@@ -4,11 +4,10 @@
 
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
-import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, is_closed, is_finished, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
-import { note_title, note_tree } from '../../../plugin/core/saved.ts'
-import type { NoteNode } from '../../../plugin/core/saved.ts'
-import type { Rolled } from '../../../plugin/core/tree.ts'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiDeleteOutline, mdiFormatListBulleted, mdiHelp, mdiHelpRhombus, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
+import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, drawn_item, folded_by, is_closed, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
+import { by_id_of, lineage } from '../../../plugin/core/ids.ts'
+import { item_title } from '../../../plugin/core/saved.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
 import { check_label } from '../../../plugin/core/debug.ts'
@@ -16,19 +15,33 @@ import { offered, ref_url, related_notes, tick_issue } from '../../../plugin/cor
 import { is_polled } from '../../../plugin/core/watch.ts'
 import { MAX_DEPTH } from '../../../plugin/core/types.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
+import { filtered_rows, is_kind_filter, is_open_decision, line_items, matches, notes_under, status_rows } from './lines.ts'
+import type { FilteredRow, KindFilter, Line } from './lines.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
+import { Drafts, RowPresses } from './memory.ts'
 import type { Where } from './markdown.ts'
 import type { CssToView, FromView, ToView } from './messages.ts'
 
-declare function acquireVsCodeApi(): { postMessage(m: FromView): void }
+// what the page keeps while it is hidden: the kind filter, and the conversation it was set for
+type Kept = { session: string | undefined; filter: KindFilter }
+// Antigravity's stand-in keeps nothing
+declare function acquireVsCodeApi(): { postMessage(m: FromView): void; getState?(): Kept | undefined; setState?(kept: Kept): void }
 const vscode = acquireVsCodeApi()
 
 let last: ToView | undefined
 // what the person has typed in each box, kept across redraws
-const drafts = new Map<string, string>()
+const drafts = new Drafts()
+const row_presses = new RowPresses()
 let askingDelete = false
 // the status filter's dropdown stays open across redraws
 let filterOpen = false
+// which kinds of item the tree shows. The page keeps this itself: a plugin of an earlier version would not
+let kindFilter: KindFilter = 'everything'
+function set_kind_filter(filter: KindFilter): void {
+  kindFilter = filter
+  vscode.setState?.({ session: last?.current, filter })
+  draw()
+}
 
 function where(): Where | undefined {
   return last === undefined ? undefined : { cwd: last.cwd, home: last.home, files: last.files }
@@ -110,12 +123,9 @@ const STATUS_ICON: Record<ItemStatus, string> = {
   dropped: mdiCloseThick,
 }
 
-function icon_button(path: string, onclick: () => void, title: string, cls: string): HTMLElement {
-  return h('button', { class: cls, type: 'button', onclick, title, 'aria-label': title }, mdi(path))
-}
 
-function link_button(label: string, onclick: () => void, title?: string, cls = 'ghost'): HTMLElement {
-  return h('button', { class: cls, type: 'button', onclick, title }, label)
+function link_button(label: string, onclick: () => void, title?: string, cls = 'ghost', key?: string): HTMLElement {
+  return h('button', { class: cls, type: 'button', onclick, title, 'data-key': key }, label)
 }
 
 function button(label: string, onclick: () => void, kind: 'primary' | 'secondary' = 'secondary', title?: string): HTMLElement {
@@ -125,15 +135,16 @@ function button(label: string, onclick: () => void, kind: 'primary' | 'secondary
 // A one-line box with its send button; its text survives redraws, Enter sends.
 function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void): HTMLElement {
   const input = h('input', { type: 'text', placeholder, 'data-key': key, 'aria-label': placeholder }) as HTMLInputElement
-  input.value = drafts.get(key) ?? ''
+  const session = last?.current
+  input.value = drafts.get(session, key)
   const go = () => {
     const text = input.value.trim()
     if (text === '') return
-    drafts.delete(key)
+    drafts.set(session, key, '')
     input.value = ''
     onsend(text)
   }
-  input.addEventListener('input', () => drafts.set(key, input.value))
+  input.addEventListener('input', () => drafts.set(session, key, input.value))
   input.addEventListener('keydown', e => {
     if ((e as KeyboardEvent).key === 'Enter') {
       e.preventDefault()
@@ -178,20 +189,40 @@ function card(pane: PaneState, key: string, title: string, tools: Child, ...body
   )
 }
 
-// A row's icon: in the tree, the status rolled up from below (a parent never shows done while work
-// under it is open), ringed when it comes from below rather than the item's own status
-function status_icon(n: Item | Node): HTMLElement {
-  const r: Rolled = 'children' in n ? rolled(n) : n.kind === 'decision' && !is_closed(n.status) ? 'decision' : n.status
-  const below = 'children' in n && rolled_from_below(n)
-  const own = n.kind === 'decision' && !is_closed(n.status) ? 'decision' : n.status
-  return h(
-    'span',
-    {
-      class: `icon s-${r}${below ? ' rolled' : ''}`,
-      title: below ? `Shows ${rolled_word(r)}: from the work under it (its own status: ${rolled_word(own)})` : rolled_word(r),
-    },
-    mdi(r === 'decision' ? mdiHelp : STATUS_ICON[r]),
-  )
+// What a box or a button of an item is known by across redraws: an id moves with its place
+function key_of(name: string, n: Item): string {
+  return `${name}-${n.uid ?? n.id}`
+}
+
+// An item as a click names it: a plugin from 0.63 on goes by the uid, an earlier one by the id
+function named(n: Item): { id: string; uid?: number } {
+  return { id: n.id, ...(n.uid === undefined ? {} : { uid: n.uid }) }
+}
+
+// The id a drawn item has in a pane that came since
+function id_in(p: PaneState, n: Item): string {
+  return drawn_item([...p.tasks.items, ...(p.tasks.notes ?? [])], n)?.id ?? n.id
+}
+
+// A row's icon: a page for a note, a filled ? for an open decision and scales for a settled one. A task shows its
+// status, rolled up from below (a parent never shows done while work under it is open), ringed when it comes from
+// below rather than the item's own status
+function line_icon(n: Node): HTMLElement {
+  if (n.kind === 'note') {
+    const is_record = (n as Line).is_record === true
+    return h('span', { class: 'icon s-note', title: is_record ? 'a decision once made' : 'a note' }, mdi(is_record ? mdiScaleBalance : mdiNoteTextOutline))
+  }
+  const status = rolled(n)
+  const own = is_open_decision(n) ? 'decision' : n.status
+  if (rolled_from_below(n)) {
+    return h(
+      'span',
+      { class: `icon s-${status} rolled`, title: `Shows ${rolled_word(status)}: from the work under it (its own status: ${rolled_word(own)})` },
+      mdi(status === 'decision' ? mdiHelp : STATUS_ICON[status]),
+    )
+  }
+  if (n.kind === 'decision') return h('span', { class: `icon s-${status}`, title: `a decision, ${is_open_decision(n) ? 'waiting on you' : n.status === 'dropped' ? 'dropped' : 'settled'}` }, mdi(is_open_decision(n) ? mdiHelpRhombus : mdiScaleBalance))
+  return h('span', { class: `icon s-${status}`, title: rolled_word(status) }, mdi(status === 'decision' ? mdiHelp : STATUS_ICON[status]))
 }
 
 function comments(n: Item): HTMLElement | undefined {
@@ -225,17 +256,17 @@ function say(n: Item, type: 'answer' | 'comment', text: string): void {
   if (said === '') return
   soon(
     p => {
-      const it = p.tasks.items.find(i => i.id === n.id)
+      const it = drawn_item(p.tasks.items, n)
       if (it === undefined || (it.comments ?? []).some(c => c.by === 'person' && c.text === said)) return
       if (type === 'answer') Object.assign(it, { status: 'done', note: said })
       it.comments = [...(it.comments ?? []), { by: 'person', text: said }]
     },
-    { type, id: n.id, text: said },
+    { type, ...named(n), text: said },
   )
 }
 
-function reply(n: Item, where_: string): HTMLElement {
-  const open = n.kind === 'decision' && !is_closed(n.status)
+function reply(n: Item): HTMLElement {
+  const open = is_open_decision(n)
   return h(
     'div',
     { class: 'reply' },
@@ -246,41 +277,49 @@ function reply(n: Item, where_: string): HTMLElement {
         { class: 'options' },
         n.options.map((o, i) => button(o, () => say(n, 'answer', o), i === 0 ? 'primary' : 'secondary')),
       ),
-    entry(`reply-${where_}-${n.id}`, open ? 'Or answer in your own words' : `Comment on ${n.id}`, 'Send', text =>
+    entry(key_of('reply', n), open ? 'Or answer in your own words' : `Comment on ${n.id}`, 'Send', text =>
       say(n, open ? 'answer' : 'comment', text),
     ),
   )
 }
 
-// The title's look, as the plugin pane gives it: open and active work blue, work waiting on someone
-// (or a decision under it) yellow, Claude's delete request red, finished work plain.
-function tone(n: Node | Item, staged: ReadonlySet<string>): string {
+// The title's look: open and active work blue, work waiting on someone (or a decision under it) yellow, a request to
+// delete red, finished work plain, a note muted.
+function tone(n: Node, staged: ReadonlySet<string>): string {
   if (staged.has(n.id)) return 'staged'
-  const r = 'children' in n ? rolled(n) : n.status
-  if (r === 'dropped') return 'dropped'
-  if (r === 'done') return 'closed'
+  if (n.kind === 'note') return 'note'
+  const status = rolled(n)
+  if (status === 'dropped') return 'dropped'
+  if (status === 'done') return 'closed'
   // yellow: waiting on the person (an open decision, or one under it); green: waiting on something
   // outside, such as CI or a review
-  if (n.kind === 'decision' || ('children' in n && awaits_decision(n))) return 'waiting'
-  if (r === 'waiting') return 'external'
+  if (n.kind === 'decision' || awaits_decision(n)) return 'waiting'
+  if (status === 'waiting') return 'external'
   return 'live'
 }
 
-// Waiting leaves, split by who they wait on: decisions wait on the person, tasks on something outside
-function waiting_on(nodes: Node[], decision: boolean): number {
-  return nodes.reduce(
-    (k, t) => k + (t.children.length === 0 ? (t.status === 'waiting' && (t.kind === 'decision') === decision ? 1 : 0) : waiting_on(t.children, decision)),
-    0,
+// Waiting tasks with no work under them: they wait on something outside
+function waiting_outside(nodes: Node[]): number {
+  return nodes.reduce((sum, n) => sum + (n.children.length === 0 ? (n.status === 'waiting' && n.kind !== 'decision' ? 1 : 0) : waiting_outside(n.children)), 0)
+}
+
+function note_details(n: Item): HTMLElement {
+  const has_text = n.description.trim() !== '' && (n.title !== '' || n.description.trim() !== item_title(n))
+  return h(
+    'div',
+    { class: 'details' },
+    has_text ? md(n.description, 'prose', where()) : h('p', { class: 'muted no-desc' }, 'No text beyond its title.'),
+    comments(n),
   )
 }
 
-function details(pane: PaneState, n: Item, where_: string): HTMLElement {
+function details(pane: PaneState, n: Item): HTMLElement {
+  if (n.kind === 'note') return note_details(n)
   const check = n.ref !== undefined && is_polled(n.ref) && !is_closed(n.status) ? pane.checks?.[n.ref] : undefined
   const watched = n.ref !== undefined && is_polled(n.ref) && !is_closed(n.status) && pane.checks !== undefined
   return h(
     'div',
-    { class: `details${n.kind === 'decision' && !is_closed(n.status) ? ' asking' : ''}` },
-    h('div', { class: 'details-title' }, n.title),
+    { class: `details${is_open_decision(n) ? ' asking' : ''}` },
     n.description.trim() !== '' ? md(n.description, 'prose', where()) : n.kind !== 'decision' && h('p', { class: 'muted no-desc' }, 'No description yet.'),
     n.note.trim() !== '' && h('div', { class: `details-note${n.status === 'waiting' ? (n.kind === 'decision' ? ' waiting' : ' external') : ''}` }, n.note),
     ref_url(n.ref) !== undefined && h('div', { class: 'details-check' }, h('a', { href: ref_url(n.ref) }, ref_url(n.ref))),
@@ -288,107 +327,185 @@ function details(pane: PaneState, n: Item, where_: string): HTMLElement {
     n.kind === 'decision' && md(n.explanation ?? '', 'prose', where()),
     n.kind === 'decision' && is_closed(n.status) && settled_options(n),
     comments(n),
-    reply(n, where_),
+    reply(n),
   )
 }
 
-// ▶ ✓ ✕ for an open item: segments of its title's chip, a split button.
+// A row as a press knows it; a note without a uid (a plugin before 0.62) passes its id on when it goes
+function row_name(n: Item): string {
+  return n.uid === undefined ? `${n.id} ${item_title(n)}` : `uid ${n.uid}`
+}
+
+// One button of a row. away: whether pressing it can take the row away and bring the next one under the pointer
+function row_button(n: Node, name: string, icon: string, title: string, action: Action, away: boolean): HTMLElement {
+  const press = (e: Event) => {
+    const { detail, clientX, clientY } = e as MouseEvent
+    const pressed = { item: row_name(n), at: Date.now(), ...(detail === 0 ? {} : { x: clientX, y: clientY }) }
+    if (!row_presses.accepts(pressed)) return
+    if (away) row_presses.takes_away(pressed)
+    send(action)
+  }
+  return h('button', { class: 'act', type: 'button', onclick: press, title, 'aria-label': title, 'data-key': key_of(name, n) }, mdi(icon))
+}
+
+// What a row's buttons do: remove a note; start, finish or drop an open task
 function row_actions(n: Node): HTMLElement[] {
+  if (n.kind === 'note') {
+    const more = notes_under(n)
+    const title = `Remove ${n.id}${more === 0 ? '' : more === 1 ? ' and the note under it' : ` and the ${more} notes under it`}`
+    return [row_button(n, 'remove', mdiDeleteOutline, title, { type: 'removeNote', ...named(n) }, true)]
+  }
   // a decision is settled by its answer, not started, done or dropped from the row
   if (is_closed(n.status) || n.kind === 'decision') return []
   return [
-    icon_button(mdiPlay, () => send({ type: 'run', id: n.id }), `Start ${n.id} now`, 'act'),
-    icon_button(mdiCheck, () => send({ type: 'done', id: n.id }), `Mark ${n.id} done`, 'act'),
-    icon_button(mdiClose, () => send({ type: 'drop', id: n.id }), `Drop ${n.id}`, 'act'),
+    row_button(n, 'run', mdiPlay, `Start ${n.id} now`, { type: 'run', ...named(n) }, false),
+    row_button(n, 'done', mdiCheck, `Mark ${n.id} done`, { type: 'done', ...named(n) }, true),
+    row_button(n, 'drop', mdiClose, `Drop ${n.id}`, { type: 'drop', ...named(n) }, true),
   ]
 }
 
-// An item as one linked chip, coloured by where it stands: its status, its id, its title, ▶ ✓ ✕.
-function chip(toneName: string, lead: HTMLElement[], title: HTMLElement | undefined, acts: HTMLElement[] = []): HTMLElement {
-  return h('span', { class: `chip-group t-${toneName}` }, ...lead, title, ...acts)
+function id_segment(n: Item): HTMLElement {
+  return link_button(n.id, () => send({ type: 'ref', ...named(n) }), `${n.id}: put it in the prompt`, 'id', key_of('ref', n))
 }
 
-// In the tree a row shows only its own level's number ("2."); the path above it gives the rest. The
-// full id stays on the row: its tooltip, and what a click puts in the prompt
-function id_segment(id: string, short = false): HTMLElement {
-  const label = short ? `${id.split('.').pop() ?? id}.` : id
-  const b = link_button(label, () => send({ type: 'ref', id }), `${id}: put it in the prompt`, 'id')
-  b.dataset.id = id
-  return b
+// What a decision's row says beside its title: the answer, or what there is to choose from
+function answer_segment(n: Node): HTMLElement | false {
+  if (n.kind !== 'decision') return false
+  const text = is_open_decision(n) ? n.options.join(' / ') : n.note.trim()
+  return text !== '' && h('span', { class: 'answer', title: text }, is_open_decision(n) ? text : `→ ${text}`)
 }
 
-function row(pane: PaneState, n: Node, staged: ReadonlySet<string>): HTMLElement {
-  const branch = n.children.length > 0
-  const folded = (pane.folded ?? []).includes(n.id)
+// How a row stands in the tree. fold: whether its children are shown; none when it has no arrow, for lack of children
+// or because a filter always shows what it found. hidden: how many lines a fold hides. is_context: only there to say
+// where a match belongs.
+type RowPlace = { fold: 'shown' | 'folded' | 'none'; hidden: number; is_context?: boolean }
+
+function row(pane: PaneState, n: Node, staged: ReadonlySet<string>, { fold, hidden, is_context = false }: RowPlace): HTMLElement {
+  const folded = fold === 'folded'
   const open = (pane.expanded ?? []).includes(n.id)
-  const top = n.parent === null
+  const is_top = n.parent === null
   return h(
     'div',
-    { class: `row${open ? ' open' : ''}${top ? ' top-row' : ''}`, 'data-id': n.id },
-    branch
-      ? h(
-          'button',
-          {
-            class: 'chev',
-            type: 'button',
-            title: folded ? 'Show its items' : 'Hide its items',
-            onclick: () => soon(p => (p.folded = set_in(p.folded, n.id, !folded)), { type: 'fold', id: n.id, on: !folded }),
-          },
-          mdi(folded ? mdiChevronRight : mdiChevronDown),
-        )
-      : h('span', { class: 'leaf' }),
-    chip(
-      tone(n, staged),
-      [status_icon(n), id_segment(n.id)],
+    { class: `row k-${n.kind}${open ? ' open' : ''}${is_top ? ' top-row' : ''}${is_open_decision(n) ? ' asking' : ''}${is_context ? ' context' : ''}`, 'data-id': n.id, 'data-row': row_name(n) },
+    fold === 'none'
+      ? h('span', { class: 'leaf' })
+      : h(
+            'button',
+            {
+              class: 'chev',
+              type: 'button',
+              'data-key': key_of('fold', n),
+              'aria-expanded': folded ? 'false' : 'true',
+              title: folded ? 'Show its items' : 'Hide its items',
+              onclick: () => soon(p => (p.folded = set_in(p.folded, id_in(p, n), !folded)), { type: 'fold', ...named(n), on: !folded }),
+            },
+            mdi(folded ? mdiChevronRight : mdiChevronDown),
+          ),
+    h(
+      'span',
+      { class: `chip-group t-${tone(n, staged)}` },
+      line_icon(n),
+      id_segment(n),
       h(
         'button',
         {
           class: 'title',
           type: 'button',
+          'data-key': key_of('open', n),
+          'aria-expanded': open ? 'true' : 'false',
           title: open ? 'Hide details' : 'Show details',
-          onclick: () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open }),
+          onclick: () => soon(p => (p.expanded = set_in(p.expanded, id_in(p, n), !open)), { type: 'expand', ...named(n), on: !open }),
         },
-        n.title,
+        item_title(n),
       ),
+      !open && answer_segment(n),
+      n.late === true && h('span', { class: 'late', title: 'Added after the first agent started' }, 'added later'),
       row_actions(n),
     ),
-    folded && h('span', { class: 'more' }, `+${descendants(n)}`),
+    folded && h('span', { class: 'more' }, `+${hidden}`),
   )
 }
 
-function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, top: boolean): HTMLElement {
-  const hidden = hidden_statuses(pane)
-  // a row whose status is filtered out still shows while anything under it is shown
-  const visible = (n: Node): boolean => !hidden.has(rolled(n) === 'decision' ? 'waiting' : rolled(n)) || n.children.some(visible)
-  const shown = hidden.size === 0 ? nodes : nodes.filter(visible)
+function tree(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>, is_top: boolean): HTMLElement {
+  const { rows, hidden } = status_rows(nodes, hidden_statuses(pane))
   // what the filter hides at this level, counted on one row at its end: "✓ 3 done · ✕ 1 dropped"
-  const gone = nodes.filter(n => !visible(n))
-  const summary = STATUSES.filter(s => gone.some(n => n.status === s.status)).map(s => {
-    const n = gone.filter(g => g.status === s.status).length
-    return h('span', { class: `s-${s.status}` }, mdi(STATUS_ICON[s.status]), ` ${n} ${s.label.toLowerCase()}`)
-  })
+  const summary = hidden.map(({ status, count: n }) => h('span', { class: `s-${status}` }, mdi(STATUS_ICON[status]), ` ${n} ${status}`))
   return h(
     'ul',
-    { class: top ? 'tree roots' : 'tree' },
-    shown.map(n =>
-      h(
+    { class: is_top ? 'tree roots' : 'tree' },
+    rows.map(n => {
+      const folded = n.children.length > 0 && (pane.folded ?? []).includes(n.id)
+      return h(
         'li',
-        {},
-        row(pane, n, staged),
-        (pane.expanded ?? []).includes(n.id) && details(pane, n, 'tree'),
-        n.children.length > 0 && !(pane.folded ?? []).includes(n.id) && tree(pane, n.children, staged, false),
-      ),
-    ),
+        { 'data-line': key_of('open', n) },
+        row(pane, n, staged, { fold: n.children.length === 0 ? 'none' : folded ? 'folded' : 'shown', hidden: descendants(n) }),
+        (pane.expanded ?? []).includes(n.id) && details(pane, n),
+        n.children.length > 0 && !folded && tree(pane, n.children, staged, false),
+      )
+    }),
     summary.length > 0 && h('li', { class: 'hidden-summary', title: 'Hidden by the status filter' }, ...summary.flatMap((x, i) => (i === 0 ? [x] : [' · ', x]))),
   )
 }
 
-function fold_tools(section: 'tasks' | 'decisions', apply: (mode: 'expand' | 'collapse' | 'open') => void): HTMLElement {
-  const go = (mode: 'expand' | 'collapse' | 'open') => () => {
-    apply(mode)
-    send({ type: 'foldAll', section, mode })
+function rows_in(rows: FilteredRow[]): number {
+  return rows.reduce((sum, found) => sum + 1 + rows_in(found.children), 0)
+}
+
+// What the kind filter found, under the items it belongs to. Folds of those do not count here, so nothing found is
+// hidden; a note's own fold does.
+function filtered_tree(pane: PaneState, rows: FilteredRow[], staged: ReadonlySet<string>, is_top: boolean): HTMLElement {
+  return h(
+    'ul',
+    { class: `tree filtered-tree${is_top ? ' roots' : ''}` },
+    rows.map(({ node, is_match, children }) => {
+      const can_fold = kindFilter === 'notes' && is_match && children.length > 0
+      const folded = can_fold && (pane.folded ?? []).includes(node.id)
+      return h(
+        'li',
+        { 'data-line': key_of('open', node) },
+        row(pane, node, staged, { fold: folded ? 'folded' : can_fold ? 'shown' : 'none', hidden: rows_in(children), is_context: !is_match }),
+        (pane.expanded ?? []).includes(node.id) && details(pane, node),
+        children.length > 0 && !folded && filtered_tree(pane, children, staged, false),
+      )
+    }),
+  )
+}
+
+// Expand all, Collapse all and Expand open act once, now. In the tree they fold branches; while a filter shows
+// decisions, they show or hide those decisions' details.
+function fold_tools(pane: PaneState, nodes: Node[]): HTMLElement[] {
+  const fold = (mode: 'expand' | 'collapse' | 'open') => () => {
+    const shut = folded_by(nodes, mode)
+    soon(p => (p.folded = shut.map(n => n.id)), { type: 'foldAll', section: 'tasks', mode })
+    // a plugin before 0.63 folds only what has tasks or decisions under it
+    if (last?.mismatch === undefined) return
+    const known = new Set(branches(nodes).map(n => n.id))
+    for (const n of shut) if (!known.has(n.id)) send({ type: 'fold', ...named(n), on: true })
   }
-  return h('div', { class: 'tools' }, link_button('Expand all', go('expand')), link_button('Collapse all', go('collapse')), link_button('Expand open', go('open')))
+  const show = (mode: 'expand' | 'collapse' | 'open') => () => {
+    const decisions = pane.tasks.items.filter(i => i.kind === 'decision')
+    const ids = new Set(decisions.map(d => d.id))
+    const shown = mode === 'expand' ? decisions : mode === 'collapse' ? [] : decisions.filter(is_open_decision)
+    soon(p => (p.expanded = [...(p.expanded ?? []).filter(id => !ids.has(id)), ...shown.map(d => d.id)]), { type: 'foldAll', section: 'decisions', mode })
+  }
+  switch (kindFilter) {
+    case 'notes':
+      return []
+    case 'open_decisions':
+      return [link_button('Expand all', show('open'), 'Show the details of every open decision'), link_button('Collapse all', show('collapse'), 'Hide the details of every decision')]
+    case 'decisions':
+      return [
+        link_button('Expand all', show('expand'), 'Show the details of every decision'),
+        link_button('Collapse all', show('collapse'), 'Hide the details of every decision'),
+        link_button('Expand open', show('open'), 'Show the details of the open decisions only'),
+      ]
+    case 'everything':
+      return [
+        link_button('Expand all', fold('expand')),
+        link_button('Collapse all', fold('collapse')),
+        link_button('Expand open', fold('open'), 'Fold the finished branches now, open the rest'),
+      ]
+  }
 }
 
 const STATUSES: { status: ItemStatus; label: string }[] = [
@@ -428,6 +545,44 @@ function status_filter(pane: PaneState): HTMLElement {
     ),
   )
   return box
+}
+
+// Which kinds of item the tree shows, each with how many there are
+function kind_filter(lines: Line[]): HTMLElement {
+  const label = (filter: KindFilter, words: string) => ({ value: filter, label: `${words} (${lines.filter(line => matches(line, filter)).length})` })
+  const box = select(
+    'kind-filter',
+    kindFilter,
+    [{ value: 'everything', label: 'Everything' }, label('notes', 'Only notes'), label('open_decisions', 'Only open decisions'), label('decisions', 'Only decisions')],
+    value => is_kind_filter(value) && set_kind_filter(value),
+    'Which kinds of item to show',
+  )
+  box.classList.add('kind-filter')
+  box.classList.toggle('on', kindFilter !== 'everything')
+  return box
+}
+
+const NOTHING_FOUND: Record<Exclude<KindFilter, 'everything'>, string> = {
+  notes: 'No notes yet.',
+  open_decisions: 'No decision waits on you.',
+  decisions: 'No decisions yet.',
+}
+
+// The tree, or what the kind filter leaves of it
+function lines_shown(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>): Child[] {
+  if (kindFilter === 'everything') {
+    return [nodes.length === 0 ? h('p', { class: 'muted' }, `Nothing here yet; ${agent(pane)} adds tasks, decisions and notes as the conversation goes.`) : tree(pane, nodes, staged, true)]
+  }
+  const rows = filtered_rows(nodes, kindFilter)
+  return [
+    h(
+      'p',
+      { class: 'filtered' },
+      h('span', {}, rows.length === 0 ? NOTHING_FOUND[kindFilter] : 'A filter is on. Greyed items only show where the others belong.'),
+      link_button('Show everything', () => set_kind_filter('everything'), undefined, 'ghost', 'show-everything'),
+    ),
+    rows.length > 0 && filtered_tree(pane, rows, staged, true),
+  ]
 }
 
 // How deep items may nest below a top task; a plugin from before 0.62 has no such limit
@@ -477,28 +632,18 @@ function issues_offer(pane: PaneState): HTMLElement | false {
 }
 
 function tasks_card(pane: PaneState): HTMLElement {
-  const nodes = tree_of(pane.tasks.items)
-  const all = branches(nodes)
+  const lines = line_items(pane.tasks)
+  const nodes = tree_of(lines)
+  // the posted items without the notes, which the counts leave out
+  const work = tree_of(pane.tasks.items)
   const staged = new Set(pane.tasks.pendingDelete ?? [])
-  // Expand all, Collapse all and Expand open act once, now. Smart expand is the standing setting
-  // (the plugin's auto-close): while the agent works, a branch folds when it finishes and a new
-  // decision opens
+  // Smart expand is the standing setting (the plugin's auto-close): while the agent works, a branch folds when it
+  // finishes and a new decision opens
   const smart = pane.autoClose !== false
-  const fold = (mode: 'expand' | 'collapse' | 'open') => () =>
-    soon(
-      p => {
-        if (mode === 'expand') p.folded = []
-        else if (mode === 'collapse') p.folded = all.map(n => n.id)
-        else p.folded = all.filter(is_finished).map(n => n.id)
-      },
-      { type: 'foldAll', section: 'tasks', mode },
-    )
   const tools = h(
     'div',
     { class: 'tools' },
-    link_button('Expand all', fold('expand')),
-    link_button('Collapse all', fold('collapse')),
-    link_button('Expand open', fold('open'), 'Fold the finished branches now, open the rest'),
+    fold_tools(pane, nodes),
     link_button(
       smart ? '✓ Smart expand' : 'Smart expand',
       () => soon(p => (p.autoClose = !smart), { type: 'setting', key: 'autoClose', value: !smart }),
@@ -513,16 +658,16 @@ function tasks_card(pane: PaneState): HTMLElement {
     'div',
     { class: 'counts' },
     badge('s-total', mdiFormatListBulleted, pane.tasks.items.length, 'Total', 'tasks and decisions in all'),
-    badge('s-active', STATUS_ICON.active, count(nodes, 'active'), 'Active', 'active'),
-    badge('s-waiting', mdiHelp, waiting_on(nodes, true), 'Pending decision', 'decisions waiting on you'),
-    badge('s-external', STATUS_ICON.waiting, waiting_on(nodes, false), 'Waiting', 'waiting on CI, a review or another outside event'),
-    badge('s-open', STATUS_ICON.open, count(nodes, 'open'), 'Open', 'open'),
-    badge('s-done', STATUS_ICON.done, count(nodes, 'done'), 'Done', 'done'),
-    badge('s-dropped', STATUS_ICON.dropped, count(nodes, 'dropped'), 'Dropped', 'dropped'),
+    badge('s-active', STATUS_ICON.active, count(work, 'active'), 'Active', 'active'),
+    badge('s-waiting', mdiHelp, lines.filter(is_open_decision).length, 'Pending decision', 'decisions waiting on you'),
+    badge('s-external', STATUS_ICON.waiting, waiting_outside(work), 'Waiting', 'waiting on CI, a review or another outside event'),
+    badge('s-open', STATUS_ICON.open, count(work, 'open'), 'Open', 'open'),
+    badge('s-done', STATUS_ICON.done, count(work, 'done'), 'Done', 'done'),
+    badge('s-dropped', STATUS_ICON.dropped, count(work, 'dropped'), 'Dropped', 'dropped'),
   )
   // one line after the title: the fold controls and the filter, then space, then the counts
   // line one, after the title: the fold controls and the filter; line two: the counts, full width
-  const head = [h('div', { class: 'tasks-head' }, h('div', { class: 'controls' }, tools, status_filter(pane), max_depth(pane))), counts]
+  const head = [h('div', { class: 'tasks-head' }, h('div', { class: 'controls' }, tools, kind_filter(lines), kindFilter === 'everything' && status_filter(pane), max_depth(pane))), counts]
   return card(
     pane,
     'tasks',
@@ -537,149 +682,76 @@ function tasks_card(pane: PaneState): HTMLElement {
         button('Keep', () => send({ type: 'keepDelete' })),
       ),
     issues_offer(pane),
-    nodes.length === 0 ? h('p', { class: 'muted' }, `No tasks yet; ${agent(pane)} adds them as the conversation goes.`) : tree(pane, nodes, staged, true),
+    lines_shown(pane, nodes, staged),
     entry('new-task', 'New task, or a GitHub issue link', 'Add', text => send({ type: 'addTask', text })),
+    note_entry(pane),
   )
 }
 
-// One block of the Decisions card (Open or Settled): its heading folds the whole block, kept like a card's
-function block(pane: PaneState, key: string, label: string, list: Item[], item: (d: Item) => HTMLElement): Child[] {
-  if (list.length === 0) return []
-  const shut = (pane.shutSections ?? []).includes(key)
-  const flip = () => soon(p => (p.shutSections = set_in(p.shutSections, key, !shut)), { type: 'shut', section: key, on: !shut })
+// The box for a note of the person's own, or for a decision made without a question
+function note_entry(pane: PaneState): HTMLElement {
+  const kind: NoteKind = pane.noteKind ?? 'note'
+  return h(
+    'div',
+    { class: 'note-add' },
+    select(
+      'note-kind',
+      kind,
+      [
+        { value: 'note', label: 'Note' },
+        { value: 'decision', label: 'Decision' },
+      ],
+      v => soon(p => (p.noteKind = v as NoteKind), { type: 'setting', key: 'noteKind', value: v as NoteKind }),
+      'Kind of note',
+    ),
+    entry('new-note', kind === 'decision' ? 'Record a decision (its first line is the title)' : 'Add a note (its first line is the title)', 'Add', text => send({ type: 'addNote', text, kind })),
+  )
+}
+
+// ---------------------------------------------------------------- what waits on the person
+
+// Shows a line in the tree whatever hides it, opens its details, and puts the focus on it
+function go_to(pane: PaneState, id: string): void {
+  const lines = line_items(pane.tasks)
+  const target = lines.find(line => line.id === id)
+  if (target === undefined) return
+  if (kindFilter !== 'everything' && !matches(target, kindFilter)) set_kind_filter('everything')
+  if ((pane.shutSections ?? []).includes('tasks')) soon(p => (p.shutSections = set_in(p.shutSections, 'tasks', false)), { type: 'shut', section: 'tasks', on: false })
+  for (const above of lineage(by_id_of(lines), target.parent)) {
+    if ((pane.folded ?? []).includes(above.id)) soon(p => (p.folded = set_in(p.folded, id_in(p, above), false)), { type: 'fold', ...named(above), on: false })
+  }
+  if (!(pane.expanded ?? []).includes(id)) soon(p => (p.expanded = set_in(p.expanded, id_in(p, target), true)), { type: 'expand', ...named(target), on: true })
+
+  const title = document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key_of('open', target))}"]`)
+  if (title === null) return
+  title.focus({ preventScroll: true })
+  const covered = document.querySelector('.waiting-on-you')?.getBoundingClientRect().height ?? 0
+  window.scrollBy(0, title.getBoundingClientRect().top - covered - 12)
+}
+
+// Every open decision by name, above all cards and in view while the page scrolls, whatever the folds, the filters and
+// the Tasks card hide
+function waiting_on_you(pane: PaneState): HTMLElement[] {
+  const waiting = line_items(pane.tasks).filter(is_open_decision)
+  if (waiting.length === 0) return []
   return [
     h(
-      'h3',
-      { class: 'block' },
+      'section',
+      { class: 'waiting-on-you', 'aria-label': 'Decisions waiting on you' },
+      h('h2', {}, mdi(mdiHelpRhombus), waiting.length === 1 ? '1 decision waits on you' : `${waiting.length} decisions wait on you`),
       h(
-        'button',
-        { class: 'fold', type: 'button', 'aria-expanded': shut ? 'false' : 'true', title: shut ? `Show the ${label.toLowerCase()} decisions` : `Hide the ${label.toLowerCase()} decisions`, onclick: flip },
-        mdi(shut ? mdiChevronRight : mdiChevronDown),
-        h('span', {}, `${label} (${list.length})`),
-      ),
-    ),
-    !shut && h('ul', { class: 'flat' }, list.map(item)),
-  ]
-}
-
-function decisions_card(pane: PaneState): HTMLElement {
-  const all = pane.tasks.items.filter(i => i.kind === 'decision')
-  const waiting = all.filter(i => !is_closed(i.status))
-  const settled = all.filter(i => is_closed(i.status))
-  const item = (d: Item) => {
-    const open = (pane.expanded ?? []).includes(d.id)
-    const flip = () => soon(p => (p.expanded = set_in(p.expanded, d.id, !open)), { type: 'expand', id: d.id, on: !open })
-    return h(
-      'li',
-      {},
-      h(
-        'div',
-        { class: `row${open ? ' open' : ''}`, 'data-id': d.id },
-        h('button', { class: 'chev', type: 'button', onclick: flip }, mdi(open ? mdiChevronDown : mdiChevronRight)),
-        chip(is_closed(d.status) ? tone(d, new Set()) : 'waiting', [status_icon(d), id_segment(d.id)], h('button', { class: 'title', type: 'button', onclick: flip }, d.title)),
-      ),
-      open && details(pane, d, 'list'),
-    )
-  }
-  const ids = new Set(all.map(d => d.id))
-  const tools = fold_tools('decisions', mode => {
-    const show = mode === 'expand' ? all : mode === 'collapse' ? [] : waiting
-    pane.expanded = [...(pane.expanded ?? []).filter(id => !ids.has(id)), ...show.map(d => d.id)]
-    draw()
-  })
-  return card(
-    pane,
-    'decisions',
-    `Decisions${all.length > 0 ? ` (${waiting.length} open · ${settled.length} settled)` : ''}`,
-    tools,
-    all.length === 0
-      ? h('p', { class: 'muted' }, 'No decisions yet.')
-      : [
-          ...block(pane, 'decisions:open', 'Open', waiting, item),
-          ...block(pane, 'decisions:settled', 'Settled', settled, item),
-        ],
-  )
-}
-
-// Notes draw like tasks and decisions: a chip with the icon, id and title, a row that opens to the
-// body, and notes filed under a note as its branch
-function note_rows(pane: PaneState, nodes: NoteNode[], top: boolean): HTMLElement {
-  return h(
-    'ul',
-    { class: top ? 'tree roots notes-tree' : 'tree' },
-    nodes.map(({ note: n, children }) => {
-      const open = (pane.expanded ?? []).includes(n.id)
-      const folded = (pane.folded ?? []).includes(n.id)
-      const flip = () => soon(p => (p.expanded = set_in(p.expanded, n.id, !open)), { type: 'expand', id: n.id, on: !open })
-      const decision = n.kind === 'decision'
-      return h(
-        'li',
+        'ul',
         {},
-        h(
-          'div',
-          { class: `row${open ? ' open' : ''}${top ? ' top-row' : ''}`, 'data-id': n.id },
-          children.length > 0
-            ? h(
-                'button',
-                {
-                  class: 'chev',
-                  type: 'button',
-                  title: folded ? 'Show the notes under it' : 'Hide the notes under it',
-                  onclick: () => soon(p => (p.folded = set_in(p.folded, n.id, !folded)), { type: 'fold', id: n.id, on: !folded }),
-                },
-                mdi(folded ? mdiChevronRight : mdiChevronDown),
-              )
-            : h('span', { class: 'leaf' }),
-          chip(
-            decision ? 'note-decision' : 'note',
-            [h('span', { class: `icon ${decision ? 's-note-decision' : 's-note'}`, title: decision ? 'a decision once made' : 'a note' }, mdi(decision ? mdiScaleBalance : mdiNoteTextOutline)), id_segment(n.id)],
-            h('button', { class: 'title', type: 'button', onclick: flip }, note_title(n)),
-            [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id, ...(n.uid === undefined ? {} : { uid: n.uid }) }), `Remove ${n.id}${children.length > 0 ? ' and the notes under it' : ''}`, 'act')],
-          ),
-          folded && h('span', { class: 'more' }, `+${count_notes(children)}`),
-        ),
-        open &&
+        waiting.map(d =>
           h(
-            'div',
-            { class: 'details' },
-            h('div', { class: 'details-title' }, note_title(n)),
-            n.text.trim() !== '' && (n.title !== undefined || n.text.trim() !== note_title(n)) ? md(n.text, 'prose', where()) : h('p', { class: 'muted no-desc' }, 'No text beyond its title.'),
+            'li',
+            {},
+            h('button', { type: 'button', 'data-key': key_of('go-to', d), title: `Go to ${d.id} to answer it`, onclick: () => go_to(pane, d.id) }, h('span', { class: 'id' }, d.id), h('span', { class: 'question' }, d.title)),
           ),
-        children.length > 0 && !folded && note_rows(pane, children, false),
-      )
-    }),
-  )
-}
-
-function count_notes(nodes: NoteNode[]): number {
-  return nodes.reduce((sum, n) => sum + 1 + count_notes(n.children), 0)
-}
-
-function notes_card(pane: PaneState): HTMLElement {
-  const notes = pane.tasks.notes ?? []
-  const kind: NoteKind = pane.noteKind ?? 'note'
-  return card(
-    pane,
-    'notes',
-    `Notes${notes.length > 0 ? ` (${notes.length})` : ''}`,
-    undefined,
-    notes.length === 0 ? h('p', { class: 'muted' }, 'No notes yet.') : note_rows(pane, note_tree(notes), true),
-    h(
-      'div',
-      { class: 'note-add' },
-      select(
-        'note-kind',
-        kind,
-        [
-          { value: 'note', label: 'Note' },
-          { value: 'decision', label: 'Decision' },
-        ],
-        v => soon(p => (p.noteKind = v as NoteKind), { type: 'setting', key: 'noteKind', value: v as NoteKind }),
-        'Kind of note',
+        ),
       ),
-      entry('new-note', 'Add a note (its first line is the title)', 'Add', text => send({ type: 'addNote', text, kind })),
     ),
-  )
+  ]
 }
 
 function bar(percent: number, askAt = 80): HTMLElement {
@@ -1069,14 +1141,47 @@ function hold_anchor(anchor: Anchor | undefined): void {
   if (Math.abs(moved) >= 1) window.scrollBy(0, moved)
 }
 
+// What tells a control from the others across redraws: its key, else its line or card with what it says
+function control_name(el: HTMLElement): string {
+  const { key } = el.dataset
+  if (key !== undefined) return key
+  const holder = el.closest<HTMLElement>('[data-line]')?.dataset.line ?? el.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
+  return `${holder} ${el.tagName} ${el.getAttribute('aria-label') ?? el.textContent}`
+}
+
+function line_title(line: Element | undefined): HTMLElement | undefined {
+  return line?.querySelector<HTMLElement>('.title') ?? undefined
+}
+
+// Puts the focus back on the control that had it before a redraw. When that is gone it goes to its line's title (the
+// option of an answered question), or to the line that came in its place (a removed note).
+function focus_again(root: HTMLElement, name: string, line: string | undefined, place: number): HTMLElement | undefined {
+  const lines = [...root.querySelectorAll<HTMLElement>('[data-line]')]
+  const title = line === undefined ? undefined : line_title(lines.find(el => el.dataset.line === line) ?? lines[Math.min(place, lines.length - 1)])
+  const same = [...root.querySelectorAll<HTMLElement>('button, input, select, summary, a[href]')].find(el => control_name(el) === name)
+  // a row's buttons show only while the focus is in the row
+  if (same?.classList.contains('act')) title?.focus({ preventScroll: true })
+  const target = same ?? title
+  // without scrolling to it: the reader stays where they are
+  target?.focus({ preventScroll: true })
+  return target
+}
+
+let drawn_session: string | undefined
 function draw(): void {
   const root = document.getElementById('root')
   const m = last
   if (root === null || m === undefined) return
 
-  // keep the focused box and its caret across the redraw
+  // keep the focused control, and a box's caret, across the redraw
   const focused = document.activeElement as HTMLElement | null
-  const focusKey = focused?.dataset?.key
+  // another conversation's boxes are not the ones the person was in
+  const is_same_conversation = drawn_session === m.current
+  drawn_session = m.current
+  const focus_name = focused === null || focused === document.body || !(is_same_conversation || focused.dataset.key === 'conversation') ? undefined : control_name(focused)
+  const focus_line = focused?.closest<HTMLElement>('[data-line]') ?? undefined
+  const focus_place = focus_line === undefined ? -1 : [...root.querySelectorAll('[data-line]')].indexOf(focus_line)
+  const strip_scroll = root.querySelector('.waiting-on-you ul')?.scrollTop ?? 0
   const caret = focused instanceof HTMLInputElement ? ([focused.selectionStart, focused.selectionEnd] as const) : undefined
   const scroll = window.scrollY
   const anchor = view_anchor()
@@ -1094,14 +1199,14 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), tasks_card(m.pane), decisions_card(m.pane), notes_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), ...waiting_on_you(m.pane), tasks_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
 
-  if (focusKey !== undefined) {
-    const again = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
-    // put the caret back without scrolling to the box: the reader stays where they are
-    again?.focus({ preventScroll: true })
-    if (again instanceof HTMLInputElement && caret !== undefined) again.setSelectionRange(caret[0], caret[1])
+  if (focus_name !== undefined) {
+    const again = focus_again(root, focus_name, focus_line?.dataset.line, focus_place)
+    if (again instanceof HTMLInputElement && caret !== undefined && control_name(again) === focus_name) again.setSelectionRange(caret[0], caret[1])
   }
+  if (is_same_conversation) root.querySelector('.waiting-on-you ul')?.scrollTo(0, strip_scroll)
+  row_presses.drawn(new Set([...root.querySelectorAll<HTMLElement>('[data-row]')].map(el => el.dataset.row ?? '')), Date.now())
   window.scrollTo(0, scroll)
   hold_anchor(anchor)
   void draw_diagrams()
@@ -1137,6 +1242,8 @@ window.addEventListener('message', (e: MessageEvent<ToView | CssToView>) => {
   if (e.data.current !== last?.current) {
     askingDelete = false
     laid = []
+    const kept = vscode.getState?.()
+    kindFilter = kept !== undefined && kept.session === e.data.current && is_kind_filter(kept.filter) ? kept.filter : 'everything'
   }
   last = e.data
   if ((e.data.holding ?? e.data.queued ?? 0) === 0) laid = []
