@@ -14,7 +14,6 @@ import {
   is_release,
   release_repo,
   emptySaved,
-  load_session,
   migrate_saved,
   restored_pane_message,
   save_session,
@@ -27,6 +26,7 @@ import {
 import type { Change, Fact, Step } from '../../plugin/core/index.ts'
 import { run_command } from '../server/pane.ts'
 import { FileStore } from '../server/file-store.ts'
+import { open_pane } from '../server/open-pane.ts'
 
 type HookInput = {
   hookEventName?: string
@@ -92,6 +92,11 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
   const sessionId = input.conversationId
   const workspace = input.workspacePaths?.[0] ?? input.cwd
   const event = input.hookEventName
+  const open = (id: string) =>
+    open_pane(store, id, async text => {
+      console.error(`vscode-llm-manager: ${text}`)
+      await store.pushPending(id, text)
+    })
 
   if (sessionId) {
     await store.setActiveSession(sessionId, workspace)
@@ -99,7 +104,7 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
 
   if (event === 'SessionStart') {
     if (!sessionId) return {}
-    const saved = await load_session(store, sessionId)
+    const saved = await open(sessionId)
     const parts = [`[LLM Manager] Session ID: ${sessionId}`]
     if (saved && saved.tasks.items.length > 0) {
       parts.push('', restored_pane_message(migrate_saved(saved).tasks))
@@ -117,7 +122,9 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
 
   if (event === 'PreInvocation') {
     if (!sessionId) return {}
-    const [pending, saved] = await Promise.all([store.drainPending(sessionId), load_session(store, sessionId)])
+    // opening the pane can add an update of its own
+    const saved = await open(sessionId)
+    const pending = await store.drainPending(sessionId)
     const parts: string[] = []
     if (pending.length > 0) {
       parts.push(`[LLM Manager] Updates made in the pane:\n${pending.join('\n')}`)
@@ -147,7 +154,7 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
     if (!prompt || prompt.includes('[Conversation pane]') || prompt.includes('[LLM Manager]')) {
       return { decision: 'allow' }
     }
-    const saved = await load_session(store, sessionId)
+    const saved = await open(sessionId)
     const brief = subagent_brief(saved === undefined ? [] : migrate_saved(saved).tasks.items, agentType, ANTIGRAVITY_HOST)
     return {
       decision: 'allow',
@@ -171,12 +178,12 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
     const steps = steps_of(command, cwd, home)
     const facts = factsOf(steps, home)
     const hasFailed = typeof input.error === 'string' && input.error.length > 0
-    const found = await load_session(store, sessionId)
+    const found = await open(sessionId)
     const existing = found === undefined ? emptySaved() : migrate_saved(found)
     const after = track(existing.tasks, steps, '', facts, hasFailed)
 
     if (JSON.stringify(after) !== JSON.stringify(existing.tasks)) {
-      await save_session(store, sessionId, {
+      await save_session(store.panes, sessionId, {
         ...with_tasks(existing, () => after, ANTIGRAVITY_HOST),
         updatedAt: Date.now(),
         ...(workspace ? { workspace } : {}),
@@ -185,7 +192,7 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
 
     // the cleanup tasks of the worktrees and branches made here (plugin/core/cleanup.ts)
     const change: Change = async c => {
-      const saved = await load_session(store, sessionId)
+      const saved = await open(sessionId)
       const start = saved === undefined ? emptySaved() : migrate_saved(saved)
       let lines: string[] = []
       const next = with_tasks(start, s => {
@@ -193,11 +200,11 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
         lines = done.lines
         return done.state
       }, ANTIGRAVITY_HOST)
-      if (next.tasks !== start.tasks) await save_session(store, sessionId, { ...next, updatedAt: Date.now(), ...(workspace ? { workspace } : {}) })
+      if (next.tasks !== start.tasks) await save_session(store.panes, sessionId, { ...next, updatedAt: Date.now(), ...(workspace ? { workspace } : {}) })
       return lines
     }
     await follow_created(run_command, created_by(steps, home), change)
-    await settle_cleanup(run_command, (await load_session(store, sessionId))?.tasks.items ?? [], change)
+    await settle_cleanup(run_command, (await open(sessionId))?.tasks.items ?? [], change)
     return {}
   }
 

@@ -287,7 +287,7 @@ Under the bars, in the VS Code view, you pace Claude yourself:
 | Proceed | Claude carries out the next step it last recommended. |
 | Hand off | Claude picks the open work that can go on without this conversation and hands each piece to its own sibling session in a new tab. |
 | Finalize | Claude wraps the conversation up: asks the open questions in one batch, commits and lands the finished work, closes every item, and tells you when you can delete the session. |
-| Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session, moves its transcript to the trash (`~/.local/share/vscode-llm-manager/trash`) and removes its scratchpad, session environment and file history. |
+| Delete | Deletes the conversation, after you confirm: closes its editor tab, ends its session, moves its transcript and its saved pane to the trash (`~/.local/share/vscode-llm-manager/trash`) and removes its scratchpad, session environment and file history. |
 
 The same delete is a command: `/delete` deletes the current conversation, `/delete <session id or
 prefix>` another one. A log of each delete is kept in `~/.local/state/claude-delete/delete.log`.
@@ -305,8 +305,9 @@ sit at the top of its Session card.
 
 ## Data and privacy
 
-The pane is saved in Claude Code's plugin store on your machine, keyed by the conversation, and the
-200 most recent conversations are kept. Rendered pictures and diagrams are cached in
+Each conversation's pane is saved in a file of its own in `~/.local/share/vscode-llm-manager/panes/` on
+your machine. All of them are kept until you delete the conversation, which moves its pane to the
+trash with it. Rendered pictures and diagrams are cached in
 `~/.cache/vscode-llm-manager/media`. Nothing is sent anywhere except requests for the pictures you
 link by `https` URL, which are downloaded to be shown, `gh` calls that read the pull requests, runs and
 issues the pane follows or imports, and the issues you tick and file.

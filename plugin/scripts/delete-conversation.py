@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deletes one Claude Code conversation: closes its editor tab, stops its session, moves its transcript to the trash and
+"""Deletes one Claude Code conversation: closes its editor tab, stops its session, moves its transcript and saved pane to the trash and
 removes what the session left outside it (its scratchpad, session environment and file history).
 
 Run with no argument it deletes the conversation it runs inside, which is how the /delete command uses it.
@@ -36,6 +36,8 @@ projects_dir = claude_dir / "projects"
 sessions_dir = claude_dir / "sessions"
 bridge_lock_dir = claude_dir / "ide"
 trash_dir = home / ".local/share/vscode-llm-manager/trash"
+panes_dir = home / ".local/share/vscode-llm-manager/panes"
+imported_dir = home / ".local/share/vscode-llm-manager/imported"
 temp_dir = claude_dir / "tmp"
 session_env_dir = claude_dir / "session-env"
 file_history_dir = claude_dir / "file-history"
@@ -375,6 +377,17 @@ def move_to_trash(transcript: Path) -> Path:
     return target
 
 
+def move_pane_to_trash(session_id: str) -> str:
+    """Move the conversation's saved pane, its copies set aside and its unfinished drafts into the trash as <time>-pane-<file name>."""
+    found = [path for path in panes_dir.glob("*") if path.name.startswith(f"{session_id}.")]
+    # the finished file in imported/ stays: it keeps the plugin store's old copy from being taken over again
+    found += [path for path in imported_dir.glob("*") if path.name.startswith(f"{session_id}.") and path.name != f"{session_id}.json"]
+    for path in sorted(found):
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        shutil.move(path, trash_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-pane-{path.name}")
+    return "moved its saved pane to the trash" if found else ""
+
+
 def clear_rebirth(transcript: Path) -> str:
     """Remove the empty transcript a dying session writes back in its last seconds."""
     removed = 0
@@ -554,6 +567,7 @@ def main() -> int:
         lambda: close_tab(session_id, project_dirs),
         lambda: stop_session(session_id),
         lambda: f"moved to {move_to_trash(transcript)}",
+        lambda: move_pane_to_trash(session_id),
         lambda: clear_rebirth(transcript),
         lambda: remove_leftovers(session_id),
     ):

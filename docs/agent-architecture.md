@@ -697,8 +697,9 @@ covers saved panes with a `notes` list and handoffs not yet claimed.
   its own: under the item it mentions, or placed by the rule above when it mentions none or several.
 - No note is dropped. The migration test counts a merged note as kept: items after equal items before
   plus notes before minus merged notes, and each merged note's text is found in its item.
-- The code to extend: `restore` and `migrate_ids` in `hooks/register.tsx`, `migrate_saved` in
-  `core/act.ts`, `import_old_store` in `hooks/register.tsx`.
+- The code to extend: `show_saved` and `migrate_ids` in `hooks/register.tsx`, `migrate_saved` in
+  `core/act.ts`. Panes from earlier versions and installs are copied into files as they are and pass
+  through these when they are opened.
 
 ### Fixed with it
 
@@ -1015,15 +1016,17 @@ Today the only return path is a sentence that asks the receiver to send a messag
 
 ## 8. Prerequisites and related issues
 
-- **[#20](https://github.com/BeatLink/vscode-llm-manager/issues/20) comes before any build.** The
-  shared store file was 4,669,815 bytes on 2026-12-27, against a limit of 4 MiB (the limit:
-  declared). Which byte count the engine applies is **unverified**.
-  Every headless `claude -p` run loads the plugin and saves a pane, and the store keeps only the
-  newest 200, so test runs evict real saved panes (tested live: the research runs evicted 16). The
-  fix must never let an empty pane push out one with content. Until #20 is fixed no `claude -p`
-  probes are run, so the mechanics that need one are in the Open checks table.
-- The store gains run notes, claims and saved marks. Its size budget is part of the design: the
-  fields of a run note are small, and a report is stored once, as that note's body.
+- **[#20](https://github.com/BeatLink/vscode-llm-manager/issues/20) comes before any build.** Every
+  saved pane is a file of its own, `~/.local/share/vscode-llm-manager/panes/<session id>.json`, with no
+  limit on their number or size. A pane goes only when its conversation is deleted
+  ([How it works](architecture.md#state)).
+- A headless `claude -p` run loads the plugin and saves a pane file of its own; it pushes no other pane
+  out. The mechanics that need such a run are in the Open checks table.
+- Run notes and saved marks are part of a pane, so they are in its file. Claims, and what else
+  sessions share, are in the plugin's shared store, which Claude Code limits to 4 MiB in all
+  (declared). Which byte count the engine applies is **unverified**. The panes that versions up to
+  0.61.0 saved there still count towards it.
+- A report is stored once, as its run note's body.
 - [#19](https://github.com/BeatLink/vscode-llm-manager/issues/19) is fixed with the line items.
 - [#9](https://github.com/BeatLink/vscode-llm-manager/issues/9) proposes project notes kept in the
   repository. Section 6 covers it. Proposed: close #9 as superseded when build issue 11 lands.
@@ -1055,7 +1058,6 @@ The build checks these first. All are **unverified**.
 
 | Check | Build issue |
 | --- | --- |
-| Which byte count the store limit applies | 1 |
 | Whether CI can run `claude plugin test` | 2 |
 | Refusing the main session's edit and shell calls in the editor and a terminal | 6 |
 | Guards behave in the editor and a terminal as they do under `claude -p` | 7 |
@@ -1128,10 +1130,12 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 
 1. **fix: the shared store file is near its size limit** (existing
    [#20](https://github.com/BeatLink/vscode-llm-manager/issues/20), not opened again)
-   - Scope: keep the store under 4 MiB; prune by size; never let an empty pane push out one with
-     content; write the index with a version check.
+   - Scope: every saved pane in a file of its own, with no limit on number or size; the folder is the
+     list; whole-file writes; the panes in the store copied into files, the store entries left as
+     they are; a failed save and a damaged file shown.
    - Depends on: nothing.
-   - Checked by: a plugin suite test that saves near the limit and succeeds.
+   - Checked by: plugin suite tests with more than 200 panes, more than 4 MiB of panes, a copy that is
+     stopped and run again, saves at the same moment, and a damaged file.
 2. **ci: run the plugin's test suite on every pull request**
    - Scope: add `claude plugin test plugin` and `claude plugin validate plugin` to the required
      check.
@@ -1185,7 +1189,7 @@ In order. Each is small enough for one builder run and one checker run. "The plu
 9. **feat: each agent run is one note, its report checked**
    - Scope: the run note, created at the start with its heading fields (role, stage, model, state)
      and completed at the report (token figure, verdict, body); the stopped and failed states; the
-     reason for a raised model; session token totals; its size budget; the report shape, with the
+     reason for a raised model; session token totals; the report shape, with the
      builder's landing message and files; the note filed under the task named on the prompt's first
      line; no rows added for a run, cleanup tasks included, and no task items from an agent; the new
      subagent brief.

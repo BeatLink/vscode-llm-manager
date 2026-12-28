@@ -13,6 +13,8 @@ import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
 import { ago, check_label, debug_add, debug_line, debug_path, poll_stalled } from '../core/debug.ts'
+import { delete_session, import_sessions, is_session_id, list_session_ids, load_session, open_session, save_session } from '../core/store.ts'
+import type { EarlierStore, Files, PaneFolder } from '../core/store.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -22,6 +24,179 @@ const PANE = {
 } as const
 
 const TOOL = 'mcp__vscode-llm-manager__tasks'
+
+// ---------------------------------------------------------------- a disk in memory
+
+const PANES = '/home/u/.local/share/vscode-llm-manager'
+const pane_file = (id: string) => `${PANES}/panes/${id}.json`
+const imported_file = (id: string) => `${PANES}/imported/${id}.json`
+const FOUR_MIB = 4 * 1024 * 1024
+
+type Disk = {
+  files: Record<string, string>
+  times: Record<string, number>
+  // called before each change and read; a throw fails the call
+  before: (call: string, path: string) => void
+  has_sync: boolean
+}
+
+function new_disk(files: Record<string, string> = {}): Disk {
+  const now = Date.now()
+  const times = Object.fromEntries(Object.keys(files).map((path, index) => [path, now + index + 1]))
+  return { files, times, before: () => undefined, has_sync: true }
+}
+
+function put(disk: Disk, path: string, text: string): void {
+  disk.files[path] = text
+  disk.times[path] = Math.max(Date.now(), ...Object.values(disk.times)) + 1
+}
+
+function take(disk: Disk, path: string): string {
+  const text = disk.files[path]
+  if (text === undefined) throw new Error(`${path} failed: ENOENT`)
+  return text
+}
+
+function move(disk: Disk, from: string, to: string): void {
+  disk.files[to] = take(disk, from)
+  disk.times[to] = disk.times[from] ?? 0
+  delete disk.files[from]
+  delete disk.times[from]
+}
+
+function names_in(disk: Disk, folder: string): string[] {
+  return Object.keys(disk.files).filter(path => path.startsWith(`${folder}/`) && !path.slice(folder.length + 1).includes('/')).map(path => path.slice(folder.length + 1))
+}
+
+// The core's file calls on that disk; a write lands in two halves, as a real one can be seen to.
+function files_on(disk: Disk): Files {
+  const turn = () => Promise.resolve()
+  return {
+    list: async folder => names_in(disk, folder).map(name => ({ name, modified_at: disk.times[`${folder}/${name}`] ?? 0 })),
+    read: async path => {
+      await turn()
+      disk.before('read', path)
+      return disk.files[path]
+    },
+    write: async (path, text) => {
+      put(disk, path, text.slice(0, text.length / 2))
+      await turn()
+      disk.before('write', path)
+      put(disk, path, text)
+      await turn()
+    },
+    rename: async (from, to) => {
+      disk.before('rename', to)
+      move(disk, from, to)
+      await turn()
+    },
+    link: async (from, to) => {
+      disk.before('link', to)
+      if (disk.files[to] !== undefined) return false
+      put(disk, to, take(disk, from))
+      return true
+    },
+    remove: async path => {
+      disk.before('remove', path)
+      take(disk, path)
+      delete disk.files[path]
+    },
+  }
+}
+
+const folder_on = (disk: Disk): PaneFolder => ({ files: files_on(disk), root: PANES })
+
+const DISK_RAN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+
+// A stand-in that throws is skipped, so a call fails by its deny.
+function refusal(disk: Disk, call: string, path: string): { deny: string } | undefined {
+  try {
+    disk.before(call, path)
+    return undefined
+  } catch (error) {
+    return { deny: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+// The engine's file calls and the few commands the saving runs, on that disk.
+function use_disk(on: any, disk: Disk): void {
+  const encoder = new TextEncoder()
+  const size_of = (text: string) => encoder.encode(text).length
+  on('fs.exists', (_: unknown, e: { path: string }) => ({ value: disk.files[e.path] !== undefined || names_in(disk, e.path).length > 0 }))
+  on('fs.stat', (_: unknown, e: { path: string }) => ({
+    value: { kind: 'file', size: size_of(take(disk, e.path)), mtimeMs: disk.times[e.path] ?? 0, isLink: false, version: disk.times[e.path] ?? 0 },
+  }))
+  on('fs.list', (_: unknown, e: { path: string }) => ({
+    value: names_in(disk, e.path).map(name => ({ name, kind: 'file', size: 1, mtimeMs: disk.times[`${e.path}/${name}`] ?? 0, isLink: false })),
+  }))
+  on('fs.read', (_: unknown, e: { path: string; as?: string; offset?: number; length?: number }) => {
+    const refused = refusal(disk, 'read', e.path)
+    if (refused !== undefined) return refused
+    const text = take(disk, e.path)
+    if (e.as !== 'bytes') {
+      if (size_of(text) > FOUR_MIB) throw new Error('over 4 MiB')
+      return { value: text }
+    }
+    const bytes = encoder.encode(text).slice(e.offset, (e.offset ?? 0) + (e.length ?? 0))
+    if (bytes.length > FOUR_MIB) throw new Error('over 4 MiB')
+    return { value: { base64: (bytes as unknown as { toBase64(): string }).toBase64() } }
+  })
+  on('fs.write', (_: unknown, e: { path: string; data?: string; content?: string; text?: string }) => {
+    const text = String(e.data ?? e.content ?? e.text)
+    if (size_of(text) > FOUR_MIB) throw new Error('over 4 MiB')
+    put(disk, e.path, text.slice(0, text.length / 2))
+    const refused = refusal(disk, 'write', e.path)
+    if (refused !== undefined) return refused
+    put(disk, e.path, text)
+    return { value: undefined }
+  })
+  on('fs.rename', (_: unknown, e: { from: string; to: string }) => {
+    const refused = refusal(disk, 'rename', e.to)
+    if (refused !== undefined) return refused
+    move(disk, e.from, e.to)
+    return { value: undefined }
+  })
+  on('fs.remove', (_: unknown, e: { path: string }) => {
+    take(disk, e.path)
+    delete disk.files[e.path]
+    return { value: undefined }
+  })
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    const [command, ...rest] = e.argv
+    if (command === 'sh' && rest[1] === 'printf %s "$HOME"') return { value: { ...DISK_RAN, stdout: '/home/u' } }
+    if (command === 'sync') {
+      if (!disk.has_sync) return { deny: 'sync: not found' }
+      const refused = refusal(disk, 'sync', rest[0] ?? '')
+      return { value: refused === undefined ? DISK_RAN : { ...DISK_RAN, exitCode: 1, stderr: refused.deny } }
+    }
+    if (command === 'sh' && rest[1] === 'command -v "$1"') return { value: { ...DISK_RAN, exitCode: disk.has_sync ? 0 : 1 } }
+    if (command === 'sh' && rest[1]?.includes('cat -- "$@" > "$target"')) {
+      const [target = '', ...parts] = rest.slice(3)
+      put(disk, target, parts.map(part => take(disk, part)).join(''))
+      return { value: DISK_RAN }
+    }
+    if (command === 'ln') {
+      const [from = '', to = ''] = rest
+      if (disk.files[to] !== undefined) return { value: { ...DISK_RAN, exitCode: 1, stderr: 'File exists' } }
+      put(disk, to, take(disk, from))
+      return { value: DISK_RAN }
+    }
+    return { value: { ...DISK_RAN, exitCode: 127, stderr: `${command}: not found` } }
+  })
+}
+
+const pane_with = (title: string) => ({
+  tasks: { items: [{ id: 'T.1', parent: null, kind: 'task', title, description: '', status: 'open', note: '', options: [] }], roots: 1, counters: {} },
+  expanded: [],
+  showDone: true,
+}) as any
+
+const title_in = (text: string | undefined): string | undefined => (text === undefined ? undefined : JSON.parse(text).tasks.items[0]?.title)
+
+// A store of an earlier version that fails the test when anything tries to change it.
+const earlier_on = (kv: Record<string, unknown>): EarlierStore => ({ get: async key => kv[key], keys: async () => Object.keys(kv) })
+
+// ---------------------------------------------------------------- the pane
 
 function quiet(on: any, session = 'test') {
   on('ui.toast', () => ({ value: undefined }))
@@ -256,8 +431,9 @@ test('a new decision opens on its own, in the tree and the decision list togethe
   await ui.unmount()
 })
 
-test('the pane is saved to the store and restored into an empty pane', async ($, on) => {
+test('a pane an earlier version left in the store is restored into an empty pane', async ($, on) => {
   quiet(on, 's1')
+  use_disk(on, new_disk())
   on('command.register', () => ({ value: undefined }))
   on('tool.register', () => ({ value: undefined }))
   const saved = {
@@ -301,7 +477,6 @@ test('the newest earlier store with panes (conversation or another install) is c
   quiet(on, 'old1')
   on('command.register', () => ({ value: undefined }))
   on('tool.register', () => ({ value: undefined }))
-  on('process.run', () => ({ value: { exitCode: 0, stdout: '/home/u', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
   const old = {
     saved: ['old1'],
     'session:old1': {
@@ -310,21 +485,26 @@ test('the newest earlier store with panes (conversation or another install) is c
       showDone: true,
     },
   }
-  on('fs.list', () => ({
-    value: [
-      { name: 'conversation_local-abc.json', kind: 'file', mtimeMs: 1 },
-      { name: 'vscode-llm-manager_local-def.json', kind: 'file', mtimeMs: 3 },
-      { name: 'vscode-llm-manager_inline-ghi.json', kind: 'file', mtimeMs: 5 },
-      { name: 'other_local-x.json', kind: 'file', mtimeMs: 9 },
-    ],
-  }) as never)
   // the newest with panes saved wins: the inline store has none, the local one is newer than conversation's
-  on('fs.read', (_: unknown, e: { path: string }) => ({ value: /vscode-llm-manager_local-def\.json$/.test(e.path) ? JSON.stringify(old) : /conversation_local/.test(e.path) ? JSON.stringify({ saved: [] }) : '{}' }) as never)
-  mock.store(on)
+  const stores = '/home/u/.claude/plugins/store'
+  const disk = new_disk({
+    [`${stores}/conversation_local-abc.json`]: JSON.stringify({ saved: [] }),
+    [`${stores}/vscode-llm-manager_local-def.json`]: JSON.stringify({ ...old, 'session:old2': pane_with('Not in the index'), extensionOffer: 'declined' }),
+    [`${stores}/vscode-llm-manager_inline-ghi.json`]: '{}',
+    [`${stores}/other_local-x.json`]: '{}',
+  })
+  use_disk(on, disk)
+  const kv: Record<string, unknown> = {}
+  shared_store(on, kv)
+  const clock = mock.clock(on)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
+  await clock.advance(1)
 
   expect(await run($, [])).toMatch(/T.1 \[open\] From before/)
+  expect(title_in(disk.files[pane_file('old2')])).toBe('Not in the index')
+  // the settings go into the store, the panes do not
+  expect(kv).toEqual({ extensionOffer: 'declined', 'imported-conversation': true })
 })
 
 test('a usage reading before session.start keeps the saved pane and adds its decision', async ($, on) => {
@@ -352,8 +532,9 @@ test('a usage reading before session.start keeps the saved pane and adds its dec
     expanded: [],
     showDone: true,
   }
-  const kv: Record<string, unknown> = { 'session:s3': saved, saved: ['s3'] }
-  shared_store(on, kv)
+  const disk = new_disk({ [pane_file('s3')]: JSON.stringify(saved) })
+  use_disk(on, disk)
+  shared_store(on, {})
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.measure', () => ({ changed: ['rateLimits'] }) as never)
   mock.clock(on, { now: Date.parse('2026-12-01T10:00:00Z') })
@@ -367,20 +548,623 @@ test('a usage reading before session.start keeps the saved pane and adds its dec
   const pane = await run($, [])
   expect(pane).toMatch(/T.1 \[open\] Kept/)
   expect(pane).toMatch(/D.2 \[decision, waiting\] Weekly usage at 92%/)
-  expect(JSON.stringify(kv['session:s3'])).toMatch(/Kept/)
+  expect(title_in(disk.files[pane_file('s3')])).toBe('Kept')
 })
 
-test('every change is saved under the session id', async ($, on) => {
+// ---------------------------------------------------------------- saved panes, a file each
+
+function starts(on: any, session: string | (() => string), disk: Disk, kv: Record<string, unknown> = {}) {
+  const toasts: string[] = []
+  on('ui.toast', (_: unknown, e: any) => (toasts.push(String(e.text ?? e.message ?? JSON.stringify(e))), { value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: typeof session === 'string' ? session : session() }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  use_disk(on, disk)
+  shared_store(on, kv)
+  mock.session(on)
+  return { toasts, clock: mock.clock(on) }
+}
+
+const START = { cwd: '/', surface: 'vscode', isInteractive: true } as never
+
+test('every change is saved in the file of its session, and no pane goes into the store', async ($, on) => {
   quiet(on, 's2')
-  const store: Record<string, unknown> = {}
-  on('store.set', (_: unknown, e: { key: string; value: unknown }) => ((store[e.key] = e.value), { value: undefined }))
-  on('store.get', (_: unknown, e: { key: string }) => ({ value: store[e.key] }))
-  on('store.delete', (_: unknown, e: { key: string }) => (delete store[e.key], { value: undefined }))
+  const disk = new_disk()
+  use_disk(on, disk)
+  const kv: Record<string, unknown> = {}
+  shared_store(on, kv)
 
   await run($, [{ op: 'add', title: 'Remember me' }])
 
-  expect(JSON.stringify(store['session:s2'])).toMatch(/Remember me/)
-  expect(store['saved']).toEqual(['s2'])
+  expect(title_in(disk.files[pane_file('s2')])).toBe('Remember me')
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['s2.json'])
+  expect(Object.keys(kv).filter(key => key === 'saved' || key.startsWith('session:'))).toEqual([])
+})
+
+test('more than 200 panes all stay, in the order they were saved', async ($, on) => {
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  const ids = Array.from({ length: 450 }, (_, index) => `s${index}`)
+  for (const id of ids) await save_session(panes, id, pane_with(id))
+  expect(await list_session_ids(panes)).toEqual(ids)
+
+  const { clock } = starts(on, 'new', disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'One more' }])
+  await clock.advance(1)
+  expect(await list_session_ids(panes)).toEqual([...ids, 'new'])
+  for (const id of ids) expect(title_in(disk.files[pane_file(id)])).toBe(id)
+})
+
+test('panes of more than 4 MiB together all stay', async () => {
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  const ids = Array.from({ length: 12 }, (_, index) => `s${index}`)
+  for (const id of ids) await save_session(panes, id, pane_with(`${id} ${'x'.repeat(1024 * 1024)}`))
+  expect(await list_session_ids(panes)).toEqual(ids)
+  for (const id of ids) expect(title_in(disk.files[pane_file(id)])?.length).toBe(1024 * 1024 + id.length + 1)
+})
+
+// characters of one to four bytes, so that parts and ranges are cut inside some of them
+const LARGE = 'aé€😀'.repeat(600_000)
+
+test('one pane over 4 MiB is saved whole', async ($, on) => {
+  const disk = new_disk()
+  const { toasts } = starts(on, 'big', disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Big', description: LARGE }])
+  expect(JSON.parse(disk.files[pane_file('big')] ?? '').tasks.items[0].description === LARGE).toBe(true)
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['big.json'])
+  expect(toasts).toEqual([])
+})
+
+test('one pane over 4 MiB is loaded whole', async ($, on) => {
+  const pane = pane_with('Big')
+  pane.tasks.items[0].description = LARGE
+  const disk = new_disk({ [pane_file('big')]: JSON.stringify(pane) })
+  const { toasts } = starts(on, 'big', disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'More' }])
+  const items = JSON.parse(disk.files[pane_file('big')] ?? '').tasks.items
+  expect(items.map((item: { title: string }) => item.title)).toEqual(['Big', 'More'])
+  expect(items[0].description === LARGE).toBe(true)
+  expect(toasts).toEqual([])
+})
+
+test('a session id that could lead out of the folder is refused', async () => {
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  for (const id of ['', '.', '..', '../x', 'a/b', 'a\\b', '/etc/x', '.hidden', 'a.b', 'a\0b', 'a\n', 'x'.repeat(129)]) {
+    expect(is_session_id(id)).toBe(false)
+    await expect(save_session(panes, id, pane_with('x'))).rejects.toThrow(/is not a session id/)
+    await expect(load_session(panes, id, () => undefined)).rejects.toThrow(/is not a session id/)
+    await expect(delete_session(panes, id)).rejects.toThrow(/is not a session id/)
+  }
+  expect(disk.files).toEqual({})
+  expect(is_session_id('7a036e8c-c970-4ba0-be54-431d0245fd3d')).toBe(true)
+})
+
+test('saves at the same moment each land whole, and a reader never sees part of one', async () => {
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  await save_session(panes, 'same', pane_with('start'))
+  const seen: (string | undefined)[] = []
+  let is_saving = true
+  const reader = (async () => {
+    while (is_saving) seen.push((await load_session(panes, 'same', text => void seen.push(`REPORT ${text}`)))?.tasks.items[0]?.title)
+  })()
+  const titles = Array.from({ length: 30 }, (_, index) => `save ${index}`)
+  await Promise.all([...titles.map(title => save_session(panes, 'same', pane_with(title))), ...titles.map((title, index) => save_session(panes, `other${index}`, pane_with(title)))])
+  is_saving = false
+  await reader
+
+  expect(seen.length).toBeGreaterThan(1)
+  expect(seen.filter(title => title !== 'start' && !titles.includes(title ?? ''))).toEqual([])
+  expect(titles).toContain(title_in(disk.files[pane_file('same')]))
+  expect((await list_session_ids(panes)).length).toBe(31)
+  expect(names_in(disk, `${PANES}/panes`).filter(name => name.endsWith('.tmp'))).toEqual([])
+})
+
+test('a save that fails leaves the pane as it was, is shown once, and the next change saves again', async ($, on) => {
+  const disk = new_disk()
+  const { toasts } = starts(on, 's5', disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Saved' }])
+  const before = disk.files[pane_file('s5')]
+
+  disk.before = (call, path) => {
+    if (call === 'write' && path.includes('/panes/')) throw new Error('ENOSPC: no space left')
+  }
+  await run($, [{ op: 'add', title: 'Lost for now' }])
+  await run($, [{ op: 'add', title: 'This too' }])
+  expect(disk.files[pane_file('s5')]).toBe(before)
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['s5.json'])
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/The pane could not be saved: .*no space left/)
+
+  disk.before = () => undefined
+  await run($, [{ op: 'add', title: 'Works again' }])
+  expect(JSON.parse(disk.files[pane_file('s5')] ?? '').tasks.items).toHaveLength(4)
+})
+
+test('a save that failed is tried once more when the session ends', async ($, on) => {
+  const disk = new_disk()
+  starts(on, 's5', disk)
+  on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }) as never)
+  await $.session.start(START)
+  disk.before = call => {
+    if (call === 'rename') throw new Error('EIO')
+  }
+  await run($, [{ op: 'add', title: 'Late' }])
+  expect(title_in(disk.files[pane_file('s5')])).toBeUndefined()
+  disk.before = () => undefined
+  await $.session.end({ sessionId: 's5', reason: 'other' } as never)
+  expect(title_in(disk.files[pane_file('s5')])).toBe('Late')
+})
+
+for (const [kind, text] of [['half-written', '{"tasks":{"items":[{"id"'], ['empty', ''], ['not a pane', '{"other":1}'], ['null', 'null']] as const) {
+  test(`a damaged pane file (${kind}) is reported and kept, never overwritten`, async ($, on) => {
+    const disk = new_disk({ [pane_file('s6')]: text })
+    const { toasts } = starts(on, 's6', disk)
+    await $.session.start(START)
+    await run($, [{ op: 'add', title: 'After' }])
+
+    const kept = names_in(disk, `${PANES}/panes`).find(name => name.startsWith('s6.damaged-'))
+    expect(kept).toBeDefined()
+    expect(disk.files[`${PANES}/panes/${kept}`]).toBe(text)
+    expect(toasts.filter(toast => toast.includes('damaged') && toast.includes(String(kept)))).toHaveLength(1)
+    expect(title_in(disk.files[pane_file('s6')])).toBe('After')
+    expect(await list_session_ids(folder_on(disk))).toEqual(['s6'])
+  })
+}
+
+test('a pane file that cannot be read is reported, and nothing is saved over it', async ($, on) => {
+  const text = JSON.stringify(pane_with('Out of reach'))
+  const disk = new_disk({ [pane_file('s7')]: text })
+  const { toasts } = starts(on, 's7', disk)
+  disk.before = (call, path) => {
+    if (call === 'read' && path === pane_file('s7')) throw new Error('EIO')
+  }
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Meanwhile' }])
+  expect(disk.files[pane_file('s7')]).toBe(text)
+  expect(toasts.filter(toast => /The saved pane could not be read: .*EIO/.test(toast))).toHaveLength(1)
+
+  // readable again: both panes are kept
+  disk.before = () => undefined
+  await run($, [{ op: 'add', title: 'Later' }])
+  const kept = names_in(disk, `${PANES}/panes`).find(name => name.startsWith('s7.other-'))
+  expect(disk.files[`${PANES}/panes/${kept}`]).toBe(text)
+  expect(title_in(disk.files[pane_file('s7')])).toBe('Meanwhile')
+  expect(toasts.filter(toast => toast.includes(String(kept)))).toHaveLength(1)
+})
+
+test('deleting one conversation removes its pane alone', async () => {
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  for (const id of ['a', 'b', 'ab']) await save_session(panes, id, pane_with(id))
+  await delete_session(panes, 'a')
+  await delete_session(panes, 'missing')
+  expect(await list_session_ids(panes)).toEqual(['b', 'ab'])
+})
+
+// ---------------------------------------------------------------- panes from earlier versions
+
+function earlier_kv(count: number): Record<string, unknown> {
+  const kv: Record<string, unknown> = { 'usage-answers': { a: 'b' }, saved: Array.from({ length: count - 5 }, (_, index) => `e${index + 5}`) }
+  for (let index = 0; index < count; index++) kv[`session:e${index}`] = pane_with(`earlier ${index}`)
+  return kv
+}
+
+test('every pane in the store is copied to a file, those missing from the index too, and the store is not touched', async ($, on) => {
+  const kv = earlier_kv(230)
+  const before = JSON.stringify(kv)
+  const disk = new_disk()
+  const { clock, toasts } = starts(on, 'e7', disk, kv)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'New here' }])
+  await clock.advance(1)
+
+  expect(JSON.stringify(kv)).toBe(before)
+  expect((await list_session_ids(folder_on(disk))).length).toBe(230)
+  for (let index = 0; index < 230; index++) {
+    expect(title_in(disk.files[pane_file(`e${index}`)])).toBe(`earlier ${index}`)
+    expect(disk.files[imported_file(`e${index}`)]).toBe(JSON.stringify(kv[`session:e${index}`]))
+  }
+  expect(JSON.parse(disk.files[pane_file('e7')] ?? '').tasks.items).toHaveLength(2)
+  expect(toasts).toEqual([])
+})
+
+test('copying again changes nothing: not a pane saved since, not a deleted one', async () => {
+  const kv = earlier_kv(10)
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  expect(await import_sessions(panes, earlier_on(kv))).toEqual({ copied: 10, failed: [], refused: [] })
+  await save_session(panes, 'e1', pane_with('saved since'))
+  await delete_session(panes, 'e2')
+  const before = { ...disk.files }
+
+  expect(await import_sessions(panes, earlier_on(kv))).toEqual({ copied: 0, failed: [], refused: [] })
+  expect((await open_session(panes, 'e1', earlier_on(kv), text => { throw new Error(text) }))?.saved.tasks.items[0]?.title).toBe('saved since')
+  expect(await open_session(panes, 'e2', earlier_on(kv), text => { throw new Error(text) })).toBeUndefined()
+  expect(disk.files).toEqual(before)
+})
+
+test('a copy that stops at any step is finished by the next one', async () => {
+  for (let stop = 1; stop <= 24; stop++) {
+    const kv = earlier_kv(6)
+    const disk = new_disk()
+    const panes = folder_on(disk)
+    let calls = 0
+    disk.before = () => {
+      if (++calls >= stop) throw new Error('stopped')
+    }
+    const first = await import_sessions(panes, earlier_on(kv))
+    expect(first.failed.length).toBeGreaterThan(0)
+    for (const [path, text] of Object.entries(disk.files)) {
+      if (!path.endsWith('.tmp')) JSON.parse(text)
+    }
+
+    disk.before = () => undefined
+    expect((await import_sessions(panes, earlier_on(kv))).failed).toEqual([])
+    expect((await list_session_ids(panes)).sort()).toEqual(['e0', 'e1', 'e2', 'e3', 'e4', 'e5'])
+    for (let index = 0; index < 6; index++) expect(title_in(disk.files[pane_file(`e${index}`)])).toBe(`earlier ${index}`)
+  }
+})
+
+test('sessions that copy at the same moment do not undo a save', async () => {
+  const kv = earlier_kv(8)
+  const disk = new_disk()
+  const panes = folder_on(disk)
+  const saving = (async () => {
+    await open_session(panes, 'e3', earlier_on(kv), text => { throw new Error(text) })
+    await save_session(panes, 'e3', pane_with('worked on'))
+  })()
+  const done = await Promise.all([import_sessions(panes, earlier_on(kv)), import_sessions(panes, earlier_on(kv)), saving])
+  expect(done[0].failed).toEqual([])
+  expect(done[1].failed).toEqual([])
+  expect(title_in(disk.files[pane_file('e3')])).toBe('worked on')
+  expect((await list_session_ids(panes)).length).toBe(8)
+})
+
+test('a store entry that is no pane, or has no usable id, is skipped and named', async () => {
+  const disk = new_disk()
+  const kv = { 'session:good': pane_with('Good'), 'session:junk': 'text', 'session:../up': pane_with('Up') }
+  const done = await import_sessions(folder_on(disk), earlier_on(kv))
+  expect(done).toEqual({ copied: 1, failed: [], refused: ['junk', '../up'] })
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['good.json'])
+})
+
+test('a store copy saved later by an earlier version is taken over when its conversation opens', async ($, on) => {
+  const kv: Record<string, unknown> = { 'session:s8': pane_with('First'), saved: ['s8'] }
+  const disk = new_disk()
+  await import_sessions(folder_on(disk), earlier_on(kv))
+  kv['session:s8'] = pane_with('Went on in the earlier version')
+
+  const { toasts } = starts(on, 's8', disk, kv)
+  await $.session.start(START)
+  expect(await run($, [])).toMatch(/T.1 \[open\] Went on in the earlier version/)
+  expect(title_in(disk.files[pane_file('s8')])).toBe('Went on in the earlier version')
+  expect(toasts).toEqual([])
+})
+
+// ---------------------------------------------------------------- a pane already in memory
+
+// The plugin's state in memory, which a test can fill and hand to the next one, as a reload of the plugin does.
+type Memory = Record<string, { value: unknown; version: number }>
+
+function use_memory(on: any, memory: Memory): void {
+  on('state.get', (_: unknown, e: { key: string }) => ({ value: memory[e.key] ?? { value: undefined, version: 0 } }))
+  on('state.set', (_: unknown, e: { key: string; value: unknown }) => {
+    const version = (memory[e.key]?.version ?? 0) + 1
+    memory[e.key] = { value: JSON.parse(JSON.stringify(e.value)), version }
+    return { value: { isSet: true, version } }
+  })
+}
+
+const memory_with = (title: string): Memory => ({ tasks: { value: pane_with(title).tasks, version: 1 } })
+const titles_in = (text: string | undefined): string[] => (text === undefined ? [] : JSON.parse(text).tasks.items.map((item: { title: string }) => item.title))
+const beside = (disk: Disk, id: string): string[] => names_in(disk, `${PANES}/panes`).filter(name => name.startsWith(`${id}.`) && name !== `${id}.json`)
+const QUESTION = 'There is another copy of this pane with other tasks or notes'
+
+test('an old window that reloads the plugin keeps the newer edits of another window beside its own pane, and asks', async ($, on) => {
+  const newer = JSON.stringify(pane_with('Newer edits'))
+  const disk = new_disk({ [pane_file('X')]: newer, [imported_file('X')]: JSON.stringify(pane_with('First')) })
+  const { toasts } = starts(on, 'X', disk, { saved: ['X'], 'session:X': pane_with('Old window') })
+  use_memory(on, memory_with('Old window'))
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Next' }])
+
+  expect(beside(disk, 'X')).toHaveLength(1)
+  const kept = `${PANES}/panes/${beside(disk, 'X')[0]}`
+  expect(disk.files[kept]).toBe(newer)
+  expect(titles_in(disk.files[pane_file('X')])).toEqual(['Old window', QUESTION, 'Next'])
+  expect(title_in(disk.files[imported_file('X')])).toBe('Old window')
+  const outline = await run($, [])
+  expect(outline).toMatch(/\[decision, waiting\] There is another copy of this pane/)
+  expect(toasts.filter(toast => toast.includes(kept))).toHaveLength(1)
+})
+
+test('an old window that reloads the plugin replaces a file that is only the copy of its store entry, without a question', async ($, on) => {
+  const first = JSON.stringify(pane_with('First'))
+  const disk = new_disk({ [pane_file('X')]: first, [imported_file('X')]: first })
+  const { toasts } = starts(on, 'X', disk, { saved: ['X'], 'session:X': pane_with('Went on') })
+  use_memory(on, memory_with('Went on'))
+  await $.session.start(START)
+  expect(titles_in(disk.files[pane_file('X')])).toEqual(['Went on'])
+  expect(beside(disk, 'X')).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+const RELOADED: Memory = {}
+const RELOAD_DISK = new_disk()
+
+test('before a reload: a change is saved, and the next save fails', async ($, on) => {
+  starts(on, 'R', RELOAD_DISK)
+  use_memory(on, RELOADED)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Saved' }])
+  RELOAD_DISK.before = call => {
+    if (call === 'rename') throw new Error('EIO')
+  }
+  await run($, [{ op: 'add', title: 'Not saved' }])
+  RELOAD_DISK.before = () => undefined
+  expect(titles_in(RELOAD_DISK.files[pane_file('R')])).toEqual(['Saved'])
+})
+
+test('after the reload: the unsaved change is still there and is saved, with nothing set aside', async ($, on) => {
+  const { toasts } = starts(on, 'R', RELOAD_DISK)
+  use_memory(on, RELOADED)
+  await $.session.start(START)
+  expect(titles_in(RELOAD_DISK.files[pane_file('R')])).toEqual(['Saved', 'Not saved'])
+  expect(beside(RELOAD_DISK, 'R')).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+test('after another reload: a file that another window saved meanwhile is kept beside the pane, and asked about', async ($, on) => {
+  const other = JSON.stringify(pane_with('Another window'))
+  put(RELOAD_DISK, pane_file('R'), other)
+  starts(on, 'R', RELOAD_DISK)
+  use_memory(on, RELOADED)
+  await $.session.start(START)
+  expect(titles_in(RELOAD_DISK.files[pane_file('R')])).toEqual(['Saved', 'Not saved', QUESTION])
+  expect(beside(RELOAD_DISK, 'R').map(name => RELOAD_DISK.files[`${PANES}/panes/${name}`])).toEqual([other])
+})
+
+const UNREAD: Memory = {}
+const UNREAD_DISK = new_disk({ [pane_file('U')]: JSON.stringify(pane_with('Out of reach')) })
+
+test('before a reload: the saved pane cannot be read, and a task is added', async ($, on) => {
+  starts(on, 'U', UNREAD_DISK)
+  use_memory(on, UNREAD)
+  UNREAD_DISK.before = (call, path) => {
+    if (call === 'read' && path === pane_file('U')) throw new Error('EIO')
+  }
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Meanwhile' }])
+  UNREAD_DISK.before = () => undefined
+  expect(titles_in(UNREAD_DISK.files[pane_file('U')])).toEqual(['Out of reach'])
+})
+
+test('after the reload: the file that was never read is kept beside the pane, and asked about', async ($, on) => {
+  starts(on, 'U', UNREAD_DISK)
+  use_memory(on, UNREAD)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Later' }])
+  expect(titles_in(UNREAD_DISK.files[pane_file('U')])).toEqual(['Meanwhile', QUESTION, 'Later'])
+  expect(beside(UNREAD_DISK, 'U').map(name => titles_in(UNREAD_DISK.files[`${PANES}/panes/${name}`]))).toEqual([['Out of reach']])
+})
+
+test('when the conversation changes inside the process, each pane is loaded and saved as its own', async ($, on) => {
+  const disk = new_disk({ [pane_file('B')]: JSON.stringify(pane_with('Of B')) })
+  let session = 'A'
+  const { toasts } = starts(on, () => session, disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Of A' }])
+
+  session = 'B'
+  expect(await run($, [{ op: 'add', title: 'Added in B' }])).toMatch(/Of B[\s\S]*Added in B/)
+  expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A'])
+  expect(titles_in(disk.files[pane_file('B')])).toEqual(['Of B', 'Added in B'])
+
+  session = 'A'
+  await run($, [{ op: 'add', title: 'Back in A' }])
+  expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A', 'Back in A'])
+  expect(titles_in(disk.files[pane_file('B')])).toEqual(['Of B', 'Added in B'])
+
+  // a new conversation, as after /clear, goes on with the pane and leaves the old file as it is
+  session = 'C'
+  await run($, [{ op: 'add', title: 'After clear' }])
+  expect(titles_in(disk.files[pane_file('C')])).toEqual(['Of A', 'Back in A', 'After clear'])
+  expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A', 'Back in A'])
+  expect(toasts).toEqual([])
+})
+
+test('a change that could not be saved is saved for its own conversation when another one is opened', async ($, on) => {
+  const disk = new_disk({ [pane_file('B')]: JSON.stringify(pane_with('Of B')) })
+  let session = 'A'
+  starts(on, () => session, disk)
+  await $.session.start(START)
+  disk.before = call => {
+    if (call === 'rename') throw new Error('EIO')
+  }
+  await run($, [{ op: 'add', title: 'Of A' }])
+  expect(disk.files[pane_file('A')]).toBeUndefined()
+  disk.before = () => undefined
+
+  session = 'B'
+  await run($, [{ op: 'add', title: 'Added in B' }])
+  expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A'])
+  expect(titles_in(disk.files[pane_file('B')])).toEqual(['Of B', 'Added in B'])
+})
+
+test('what is added while the pane of a conversation cannot be read stays out of the one that was left', async ($, on) => {
+  const disk = new_disk({ [pane_file('B')]: JSON.stringify(pane_with('Of B')) })
+  let session = 'A'
+  starts(on, () => session, disk)
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'Of A' }])
+  disk.before = (call, path) => {
+    if (call === 'read' && path === pane_file('B')) throw new Error('EIO')
+  }
+  session = 'B'
+  await run($, [{ op: 'add', title: 'Meant for B' }])
+  disk.before = () => undefined
+  await run($, [{ op: 'add', title: 'Later' }])
+  expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A'])
+  expect(titles_in(disk.files[pane_file('B')])).toEqual(['Meant for B', QUESTION, 'Later'])
+  expect(beside(disk, 'B').map(name => titles_in(disk.files[`${PANES}/panes/${name}`]))).toEqual([['Of B']])
+})
+
+// ---------------------------------------------------------------- taking over, faults and leftovers
+
+const OTHER_INSTALL = { 'imported-conversation': true, extensionOffer: 'declined', saved: ['p1'], 'session:p1': pane_with('P1'), 'session:p2': pane_with('P2') }
+const INSTALL_DISK = new_disk({ '/home/u/.claude/plugins/store/vscode-llm-manager_local-def.json': JSON.stringify(OTHER_INSTALL) })
+const INSTALL_KV: Record<string, unknown> = {}
+
+test('a failed copy from another install is not marked as done, whatever that install says of itself', async ($, on) => {
+  const disk = INSTALL_DISK
+  const kv = INSTALL_KV
+  const { clock, toasts } = starts(on, 'new', disk, kv)
+  disk.before = (call, path) => {
+    if (call === 'write' && path.includes('/panes/p')) throw new Error('ENOSPC')
+  }
+  await $.session.start(START)
+  await clock.advance(1)
+  expect(kv).toEqual({ extensionOffer: 'declined' })
+  expect(toasts.filter(toast => /Not every pane .* could be copied/.test(toast))).toHaveLength(1)
+  disk.before = () => undefined
+})
+
+test('the next session finishes that copy', async ($, on) => {
+  const { clock, toasts } = starts(on, 'p1', INSTALL_DISK, INSTALL_KV)
+  await $.session.start(START)
+  await clock.advance(1)
+  expect(await run($, [])).toMatch(/P1/)
+  expect(title_in(INSTALL_DISK.files[pane_file('p2')])).toBe('P2')
+  expect(INSTALL_KV).toEqual({ extensionOffer: 'declined', 'imported-conversation': true })
+  expect(toasts).toEqual([])
+})
+
+test('opening a pane writes nothing, so a store copy saved later by an earlier version is still shown', async ($, on) => {
+  const kv: Record<string, unknown> = { 'session:s8': pane_with('First'), saved: ['s8'] }
+  const disk = new_disk()
+  const { toasts } = starts(on, 's8', disk, kv)
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, used: 5 }, rateLimits: [] } }) as never)
+  await $.session.start(START)
+  expect(disk.files[pane_file('s8')]).toBe(JSON.stringify(kv['session:s8']))
+  kv['session:s8'] = pane_with('Went on in the earlier version')
+  const opened = await open_session(folder_on(disk), 's8', earlier_on(kv), text => { throw new Error(text) })
+  expect(opened?.saved.tasks.items[0]?.title).toBe('Went on in the earlier version')
+})
+
+test('a pane changed in its file and in the store is shown from the file, with a waiting decision that says where the other is', async ($, on) => {
+  const kv = { 'session:s9': pane_with('In the store'), saved: ['s9'] }
+  const disk = new_disk({ [pane_file('s9')]: JSON.stringify(pane_with('In the file')), [imported_file('s9')]: JSON.stringify(pane_with('First')) })
+  const { toasts } = starts(on, 's9', disk, kv)
+  await $.session.start(START)
+  expect(titles_in(disk.files[pane_file('s9')])).toEqual(['In the file', QUESTION])
+  const question = JSON.parse(disk.files[pane_file('s9')] ?? '').tasks.items[1]
+  expect(question.kind).toBe('decision')
+  expect(question.status).toBe('waiting')
+  expect(question.description).toBe(`Shown here: ${pane_file('s9')}. Not shown: ${imported_file('s9')}.`)
+  expect(title_in(disk.files[imported_file('s9')])).toBe('In the store')
+  expect(toasts).toHaveLength(1)
+})
+
+test('a failed flush keeps the old file and is reported; without a sync command the pane is saved', async ($, on) => {
+  const good = JSON.stringify(pane_with('Good'))
+  const disk = new_disk({ [pane_file('f')]: good })
+  const { toasts } = starts(on, 'f', disk)
+  disk.before = call => {
+    if (call === 'sync') throw new Error('sync: error syncing: No space left on device')
+  }
+  await $.session.start(START)
+  await run($, [{ op: 'add', title: 'New' }])
+  expect(disk.files[pane_file('f')]).toBe(good)
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['f.json'])
+  expect(toasts.join('\n')).toMatch(/The pane could not be saved: sync: error syncing: No space left/)
+
+  disk.has_sync = false
+  await run($, [{ op: 'add', title: 'Newer' }])
+  expect(titles_in(disk.files[pane_file('f')])).toEqual(['Good', 'New', 'Newer'])
+})
+
+test('two windows that open a pane at the same moment do not undo the save of the first', async () => {
+  for (const has_file of [false, true]) {
+    const first = JSON.stringify(pane_with('First'))
+    const disk = new_disk(has_file ? { [pane_file('x')]: first, [imported_file('x')]: first } : {})
+    const earlier = earlier_on({ 'session:x': pane_with('In the store') })
+    const no_report = (text: string) => { throw new Error(text) }
+    const quick = folder_on(disk)
+    let is_first = true
+    // the other window opens and saves just before this one writes
+    const slow: PaneFolder = {
+      ...quick,
+      files: {
+        ...quick.files,
+        write: async (path, text) => {
+          if (is_first) {
+            is_first = false
+            await open_session(quick, 'x', earlier, no_report)
+            await save_session(quick, 'x', pane_with('Edited in the other window'))
+          }
+          await quick.files.write(path, text)
+        },
+      },
+    }
+    const opened = await open_session(slow, 'x', earlier, no_report)
+    expect(opened?.saved.tasks.items[0]?.title).toBe('Edited in the other window')
+    expect(opened?.other_copy).toBeUndefined()
+    expect(title_in(disk.files[pane_file('x')])).toBe('Edited in the other window')
+  }
+})
+
+test('a pane is shown even when nothing can be written', async ($, on) => {
+  const disk = new_disk({ [pane_file('h')]: JSON.stringify(pane_with('Fine pane')), [imported_file('h')]: JSON.stringify(pane_with('First')) })
+  const { toasts } = starts(on, 'h', disk, { saved: ['h'], 'session:h': pane_with('In the store') })
+  disk.before = call => {
+    if (call === 'write') throw new Error('ENOSPC')
+  }
+  await $.session.start(START)
+  const outline = await run($, [])
+  expect(outline).toMatch(/Fine pane/)
+  expect(outline).toMatch(/\[decision, waiting\] There is another copy/)
+  expect(toasts.join('\n')).toMatch(/It is kept in the plugin store, entry session:h/)
+})
+
+test('a pane that is only in the store is shown even when no file can be written', async ($, on) => {
+  const disk = new_disk()
+  const { toasts } = starts(on, 'h', disk, { saved: ['h'], 'session:h': pane_with('In the store') })
+  disk.before = call => {
+    if (call === 'write') throw new Error('ENOSPC')
+  }
+  await $.session.start(START)
+  expect(await run($, [])).toMatch(/In the store/)
+  expect(toasts.join('\n')).toMatch(/could not be written .*ENOSPC/)
+  disk.before = () => undefined
+  await run($, [{ op: 'add', title: 'More' }])
+  expect(titles_in(disk.files[pane_file('h')])).toEqual(['In the store', 'More'])
+})
+
+test('drafts of saves that were cut off are removed after a day, never one that can still be in use', async ($, on) => {
+  const old = Date.now() - 25 * 60 * 60 * 1000
+  const drafts = ['gone.json.ab12.tmp', 'gone.json.ab12.tmp.0', 'here.json.cd34.tmp', 'here.json']
+  const disk = new_disk(Object.fromEntries([...drafts.map(name => [`${PANES}/panes/${name}`, 'half']), [`${PANES}/imported/gone.json.ef56.tmp`, 'half']]))
+  for (const path of Object.keys(disk.files)) disk.times[path] = path.includes('here.json.') ? Date.now() : old
+  const { clock } = starts(on, 'new', disk)
+  await $.session.start(START)
+  await clock.advance(1)
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['here.json.cd34.tmp', 'here.json'])
+  expect(names_in(disk, `${PANES}/imported`)).toEqual([])
+})
+
+test('deleting a pane takes its own drafts and no other', async () => {
+  const disk = new_disk({ [pane_file('a')]: '{}', [`${PANES}/panes/a.json.ab.tmp`]: '', [`${PANES}/imported/a.json.cd.tmp`]: '', [imported_file('a')]: '{}', [`${PANES}/panes/ab.json.ef.tmp`]: '' })
+  await delete_session(folder_on(disk), 'a')
+  expect(Object.keys(disk.files)).toEqual([imported_file('a'), `${PANES}/panes/ab.json.ef.tmp`])
 })
 
 test('worktrees, commits and PRs are tracked under the active item and closed when they land', async ($, on) => {
@@ -1026,6 +1810,7 @@ test('the usage section shows the context fill with Compact beside it, and holds
 })
 
 test('usage bars show each window and crossing the threshold asks once, with halt resuming at reset', async ($, on) => {
+  use_disk(on, new_disk())
   quiet(on)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: undefined }))
