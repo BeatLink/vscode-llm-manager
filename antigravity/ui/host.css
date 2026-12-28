@@ -89,3 +89,36 @@
   font-size: 0.9em;
   z-index: 10;
 }
+
+.undelivered {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: 48px;
+  padding: 10px;
+  border: 1px solid var(--vscode-charts-orange);
+  border-radius: 4px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  z-index: 9;
+}
+
+.undelivered p {
+  margin: 0 0 6px;
+}
+
+.undelivered textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 4em;
+  margin-bottom: 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border);
+  font: inherit;
+}
+
+.undelivered button + button {
+  margin-left: 6px;
+}

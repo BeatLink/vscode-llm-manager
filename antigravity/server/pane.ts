@@ -2,9 +2,6 @@
 // file under the plugin's data folder. Clicks go through core's pane_act, so both hosts answer them
 // alike; what Antigravity can't do from here (send a message, fill the prompt) goes back to the page.
 
-import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   ANTIGRAVITY_HOST,
   apply,
@@ -27,7 +24,7 @@ import {
   save_session,
   with_tasks,
 } from '../../plugin/core/index.ts'
-import type { Applied, Effect, ImportOp, Op, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
+import type { Applied, Effect, ImportOp, Op, Report, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
 import type { Action, PaneState } from '../../plugin/core/protocol.ts'
 import type { PaneStore } from './file-store.ts'
 import { open_pane } from './open-pane.ts'
@@ -46,40 +43,18 @@ export type Snapshot = {
 }
 
 // What the page carries out after a click: a message to send, or text for the next one.
-export type PageEffect = { type: 'submit' | 'fill'; text: string } | { type: 'toast'; text: string }
+// undelivered: words of the person that were not sent, kept on the page until they put them away; said tells why.
+export type PageEffect = { type: 'submit' | 'fill'; text: string } | { type: 'toast'; text: string } | { type: 'undelivered'; text: string; said: string }
 
-// Antigravity keeps each conversation in one file named by its id
-function transcript_of(home: string, sessionId: string): string {
-  const file = join(home, '.gemini', 'antigravity', 'conversations', `${sessionId}.db`)
-  return existsSync(file) ? file : ''
-}
-
-// runs gh for core/issues.ts
-export const run_command: RunCommand = (argv, cwd) =>
-  new Promise(done =>
-    execFile(argv[0] ?? '', argv.slice(1), { timeout: 30_000, maxBuffer: 8 << 20, ...(cwd === undefined ? {} : { cwd }) }, (err, stdout, stderr) =>
-      done({ exitCode: err === null ? 0 : typeof err.code === 'number' ? err.code : 1, stdout, stderr: stderr !== '' ? stderr : (err?.message ?? '') }),
-    ),
-  )
-
-export type HostDeleter = (sessionId: string) => Promise<boolean>
-
-// Antigravity's language server deletes a conversation when asked with its CSRF token.
-export async function delete_antigravity_conversation(sessionId: string): Promise<boolean> {
-  const env = typeof process === 'undefined' ? {} : process.env
-  const addr = env.ANTIGRAVITY_LS_ADDRESS
-  const csrf = env.ANTIGRAVITY_CSRF_TOKEN
-  if (!addr || !csrf || sessionId === '' || sessionId === 'default') return false
-  try {
-    const res = await fetch(`http://${addr}/product.v1.ConversationService/DeleteConversation`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-antigravity-csrf-token': csrf },
-      body: JSON.stringify({ conversationId: sessionId }),
-    })
-    return res.ok
-  } catch {
-    return false
-  }
+// What the service asks of the machine it runs on (host.ts); without Node here, so the preview page can run the service too
+export type PaneHost = {
+  home: string
+  // runs gh for core/issues.ts
+  run: RunCommand
+  // whether Antigravity deleted the conversation
+  delete_conversation: (sessionId: string) => Promise<boolean>
+  // the file Antigravity keeps the conversation in, '' when there is none
+  transcript_of: (sessionId: string) => string
 }
 
 function label_of(saved: Saved, id: string): string {
@@ -90,15 +65,11 @@ function label_of(saved: Saved, id: string): string {
 
 export class PaneService {
   private readonly store: PaneStore
-  private readonly deleteHostConversation: HostDeleter
-  private readonly home: string
-  private readonly run: RunCommand
+  private readonly host: PaneHost
 
-  constructor(store: PaneStore, deleteHostConversation: HostDeleter = delete_antigravity_conversation, home = '', run: RunCommand = run_command) {
+  constructor(store: PaneStore, host: PaneHost) {
     this.store = store
-    this.deleteHostConversation = deleteHostConversation
-    this.home = home
-    this.run = run
+    this.host = host
   }
 
   async session_id(explicit?: string): Promise<string> {
@@ -111,13 +82,18 @@ export class PaneService {
 
   // What the person is told about a saved pane: at the next click, and to the agent in its next answer
   private notices: string[] = []
+  // the problems the person was told of, by conversation, until an opening finds them gone
+  private told = new Map<string, string[]>()
 
-  private report_to(sessionId: string): (text: string) => Promise<void> {
-    return async text => {
-      console.error(`vscode-llm-manager: ${text}`)
-      if (this.notices.includes(text)) return
-      this.notices.push(text)
-      await this.store.pushPending(sessionId, text)
+  private report_to(sessionId: string): Report {
+    return async (text, problem) => {
+      const told = this.told.get(sessionId) ?? []
+      if (!told.includes(problem)) {
+        console.error(`vscode-llm-manager: ${text}`)
+        this.told.set(sessionId, [...told, problem])
+        this.notices.push(text)
+      }
+      await this.store.pushNotice(sessionId, text, problem)
     }
   }
 
@@ -126,7 +102,14 @@ export class PaneService {
   }
 
   private async found(sessionId: string): Promise<Saved | undefined> {
-    return open_pane(this.store, sessionId, this.report_to(sessionId))
+    const report = this.report_to(sessionId)
+    const problems: string[] = []
+    const saved = await open_pane(this.store, sessionId, (text, problem) => {
+      problems.push(problem)
+      return report(text, problem)
+    })
+    this.told.set(sessionId, problems)
+    return saved
   }
 
   // Copies the panes an earlier version kept in the store into files
@@ -182,11 +165,11 @@ export class PaneService {
         tasks: to_lists(saved.tasks),
         usage: [],
         context: { window: 0 },
-        session: { id: sessionId, transcript: transcript_of(this.home, sessionId), peerName: '', peerAddress: '' },
+        session: { id: sessionId, transcript: this.host.transcript_of(sessionId), peerName: '', peerAddress: '' },
         host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
       },
       cwd: active?.sessionId === sessionId ? (active.workspace ?? saved.workspace ?? '') : (saved.workspace ?? ''),
-      home: this.home,
+      home: this.host.home,
     }
   }
 
@@ -215,7 +198,7 @@ export class PaneService {
     }
     for (const op of ops) {
       if (op.op === 'import') lines.push(...(await this.import_issue(sessionId, with_ids_now(op, now))))
-      if (op.op === 'file') lines.push(...(await run_file(this.run, await this.cwd(sessionId), with_ids_now(op, now), c => this.change_with(sessionId, c))))
+      if (op.op === 'file') lines.push(...(await run_file(this.host.run, await this.cwd(sessionId), with_ids_now(op, now), c => this.change_with(sessionId, c))))
     }
     if (rest.length < ops.length) next = await this.load(sessionId)
     const pending = await this.store.drainPending(sessionId)
@@ -245,6 +228,9 @@ export class PaneService {
         case 'fill':
           page.push({ type: effect.type, text: effect.text })
           break
+        case 'undelivered':
+          page.push(effect)
+          break
         case 'tell':
           await this.store.pushPending(sessionId, effect.text)
           break
@@ -261,7 +247,7 @@ export class PaneService {
       await delete_session(this.store.panes, sessionId)
       await this.store.clearPending(sessionId)
       await this.store.clearActiveSessionIf(sessionId)
-      const gone = await this.deleteHostConversation(sessionId)
+      const gone = await this.host.delete_conversation(sessionId)
       page.push({ type: 'toast', text: gone ? 'Deleted the conversation.' : 'Removed its pane; delete the conversation in Antigravity.' })
       return { snapshot: await this.snapshot(), effects: [...page, ...this.take_notices()] }
     }
@@ -269,7 +255,7 @@ export class PaneService {
     await save_session(this.store.panes, sessionId, { ...saved, updatedAt: Date.now() })
     for (const effect of effects) {
       if (effect.type === 'fileIssues') {
-        const said = await file_issues(this.run, effect.repo, effect.drafts, async (uid, ref) => {
+        const said = await file_issues(this.host.run, effect.repo, effect.drafts, async (uid, ref) => {
           await this.change_with(sessionId, s => ({ state: mark_filed(s, uid, ref), lines: [] }))
         })
         page.push({ type: 'submit', text: said })
@@ -309,12 +295,12 @@ export class PaneService {
   }
 
   private async import_issue(sessionId: string, op: ImportOp): Promise<string[]> {
-    return run_import(this.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c), (s, ops) => apply(s, ops, HOST.defaultAuthor))
+    return run_import(this.host.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c), (s, ops) => apply(s, ops, HOST.defaultAuthor))
   }
 
   // the cleanup tasks that something outside finished: a merge on GitHub, a command in a terminal
   async settle_cleanup(sessionId: string): Promise<void> {
-    const told = await settle_cleanup(this.run, (await this.load(sessionId)).tasks.items, c => this.change_with(sessionId, c))
+    const told = await settle_cleanup(this.host.run, (await this.load(sessionId)).tasks.items, c => this.change_with(sessionId, c))
     for (const t of told) await this.store.pushPending(sessionId, t)
   }
 

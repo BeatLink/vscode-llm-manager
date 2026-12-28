@@ -205,8 +205,8 @@ so a tab's label matches a listed title whole or by that cut form.
 - A redraw keeps the focus where it was: on the same control of the same item, or on the item's title when the
   control is gone, or on the line that came in its place. Controls are known by the item's `uid`, since ids move. The
   strip of open decisions keeps its scroll place. What is typed and not sent is kept for its conversation and item.
-- After a press that takes a row away (the bin, ✓ or ✕), a second one on the same spot counts for no other row for
-  0.7 seconds, and as long after the redraw that moved the rows (`src/view/memory.ts`). Presses by keyboard are not held
+- After a press that can take a row away (the bin, ✓, ✕ or an answer), a second one on the same spot counts for no
+  other item for 0.7 seconds, and as long after the redraw that moved the rows (`plugin/core/presses.ts`). Presses by keyboard are not held
   back: the focus goes to a title.
 - Auto-compact (on/off and its depth) sits in the Usage card under the context bar it frees.
 - The Tasks header is two lines. The first holds the title, with Expand all, Collapse all, Expand open,
@@ -276,7 +276,9 @@ the same pane as Claude Code's:
 
 - **One reducer.** Every view `Action` goes through core's `pane_act(saved, action, host)`, which
   answers the new saved pane and the effects for the host to carry out: `submit` (a message the agent
-  acts on now), `tell` (a note it reads with its next turn), `fill`, `compact`, `deleteConversation`.
+  acts on now), `tell` (a note it reads with its next turn), `fill`, `compact`, `deleteConversation`, and
+  `undelivered` (the person's words for an item that is gone: Claude Code puts them in the prompt box, and
+  Antigravity's page keeps them, with *Copy*, until they are put away).
   The Claude Code plugin runs them with `$.prompt`, `$.session` and its own compact and delete; the
   Antigravity server queues `tell` for its `PreInvocation` hook and the next `tasks` answer, and hands
   `submit` and `fill` to the page, which sends them with the MCP App's `ui/message` and
@@ -298,7 +300,9 @@ the same pane as Claude Code's:
   closes at the depth. A plugin from before `host` existed is drawn as Claude Code, without pacing.
 
 Antigravity's saved panes are files in `panes/` in the plugin's data folder, one per conversation and
-without a limit, and what conversations share is in `store.json` beside it; panes from the older
+without a limit, and what conversations share is in `store.json` beside it. A problem found when a pane is
+opened is told once for as long as it is found: `store.json` holds what was told (`notices:<conversation>`), since each hook
+is a process of its own. Panes from the older
 Conversation plugin (`plugin_data/conversation`) are copied over on first start and get today's ids
 on load.
 

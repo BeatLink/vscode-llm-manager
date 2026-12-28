@@ -85,6 +85,8 @@ declare module 'claude-code' {
       hiddenStatuses: string[]
       autoClose: boolean
       noteKind: NoteKind
+      // which kinds of item the plugin's own pane shows; not saved
+      kindFilter: 'everything' | 'notes' | 'open_decisions' | 'decisions'
       usage: UsageWindow[]
       threshold: number
       weeklyThreshold: number

@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 
 import { apply, is_cleanup, settle_cleanup } from '../../plugin/core/index.ts'
 import type { Change, Op, RunCommand, Tasks } from '../../plugin/core/index.ts'
-import { run_command } from '../server/pane.ts'
+import { run_command } from '../server/host.ts'
 
 function setup() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cleanup-')))

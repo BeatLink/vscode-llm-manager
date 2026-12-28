@@ -29,6 +29,8 @@ graph LR
 | `core/ids.ts` | Ids and mentions of them, and renumbering. |
 | `core/saved.ts` | The tree to and from its saved form, and notes from before they were items of the tree. |
 | `core/tree.ts` | Applying ops and the rules of the tree, the tree, the outline Claude reads. |
+| `core/filters.ts` | What a pane shows of the tree: the status filter, the kind filter, and a decision's words beside its title. The VS Code view and the plugin's pane both use it. |
+| `core/presses.ts` | Telling the second half of a double press from a press on another item. |
 | `core/rules.ts` | Every text Claude is given: the tool description (the rules for every turn) and schema, the button prompts, Finalize's rules, the subagent brief. |
 | `core/guide.ts` | The tool's guide leaves (tasks, ids, delete, watch, comments, decisions, notes, format), which reach Claude with the first use of what they cover or on request, and which notes an answer shows in full. |
 | `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
@@ -171,7 +173,28 @@ ids mentioned in pane texts, and the tool answer lists the renames. A pane saved
 The ops of a call name items by the ids from before it: `apply()` keeps the uid of each, and
 of each id that the call gives out. The tool shows a note's
 `uid`, and refuses to rewrite or remove a note without it (`wrong_note()` in `core/tree.ts`). A click in the view
-carries the uids of what was drawn.
+carries the uids of what was drawn. In the plugin's pane, the buttons and boxes that change an item have its uid in their
+key, so a press never reaches the item that has its id by now.
+
+## The plugin's pane
+
+`ui.render` in `hooks/register.tsx` draws the tree that is in memory, notes and decisions in their places.
+
+- The kind filter is the atom `kindFilter`: not saved, and back to everything when another conversation's pane is
+  shown. A match stands under the items it belongs to, which are dimmed and have no arrow.
+- Hide done leaves out what is done or dropped, and says at the end of each level how many. A note shows where the item
+  it lies under does.
+- The strip above the tree names every open decision. A press takes a filter off that hides it, unfolds what is above
+  it, opens its details, scrolls to it (`$.ui.scroll`) and puts the focus on it.
+- After a press that takes a row away, a press on the row that came in its place counts only after 0.7 seconds, and so
+  does an answer to another question. A press here tells no pointer, so the row's place in the tree stands for it.
+- A title and the answer beside it are cut to the width that the row leaves them. JSX fragments are not used in rows:
+  the drawing makes a column of one.
+- An answer or a comment for an item that is gone comes back as the effect `undelivered` (`pane_act()` in `core/act.ts`):
+  the words go into the prompt box, or into the message where there is none.
+
+The `tasks` tool is registered at `session.start`. Each prompt looks whether the session still lists it and registers
+it again if not, at most three times in a row.
 
 ## Rendering text
 

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Drafts, RowPresses, SLIP_IN_MILLISECONDS } from '../src/view/memory.ts'
+import { RowPresses, SLIP_IN_MILLISECONDS } from '../../plugin/core/presses.ts'
+import { Drafts } from '../src/view/memory.ts'
 
 const spot = { x: 400, y: 200 }
 

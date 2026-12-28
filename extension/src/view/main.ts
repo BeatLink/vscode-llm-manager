@@ -15,10 +15,12 @@ import { offered, ref_url, related_notes, tick_issue } from '../../../plugin/cor
 import { is_polled } from '../../../plugin/core/watch.ts'
 import { MAX_DEPTH } from '../../../plugin/core/types.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
-import { filtered_rows, is_kind_filter, is_open_decision, line_items, matches, notes_under, status_rows } from './lines.ts'
-import type { FilteredRow, KindFilter, Line } from './lines.ts'
+import { FILTER_HINT, NOTHING_FOUND, answer_words, filter_options, filtered_rows, is_kind_filter, is_open_decision, matches, notes_under, status_rows } from '../../../plugin/core/filters.ts'
+import type { FilteredRow, KindFilter, Line } from '../../../plugin/core/filters.ts'
+import { RowPresses } from '../../../plugin/core/presses.ts'
+import { line_items } from './lines.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
-import { Drafts, RowPresses } from './memory.ts'
+import { Drafts } from './memory.ts'
 import type { Where } from './markdown.ts'
 import type { CssToView, FromView, ToView } from './messages.ts'
 
@@ -128,12 +130,12 @@ function link_button(label: string, onclick: () => void, title?: string, cls = '
   return h('button', { class: cls, type: 'button', onclick, title, 'data-key': key }, label)
 }
 
-function button(label: string, onclick: () => void, kind: 'primary' | 'secondary' = 'secondary', title?: string): HTMLElement {
+function button(label: string, onclick: (e: Event) => void, kind: 'primary' | 'secondary' = 'secondary', title?: string): HTMLElement {
   return h('button', { class: `btn ${kind}`, type: 'button', onclick, title }, label)
 }
 
-// A one-line box with its send button; its text survives redraws, Enter sends.
-function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void): HTMLElement {
+// A one-line box with its send button; its text survives redraws, Enter sends. accepts: whether a press on the button counts
+function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void, accepts: (e: Event) => boolean = () => true): HTMLElement {
   const input = h('input', { type: 'text', placeholder, 'data-key': key, 'aria-label': placeholder }) as HTMLInputElement
   const session = last?.current
   input.value = drafts.get(session, key)
@@ -151,7 +153,7 @@ function entry(key: string, placeholder: string, label: string, onsend: (text: s
       go()
     }
   })
-  return h('div', { class: 'entry' }, input, button(label, go, 'primary'))
+  return h('div', { class: 'entry' }, input, button(label, e => accepts(e) && go(), 'primary'))
 }
 
 function select(key: string, value: string, options: { value: string; label: string }[], onpick: (value: string) => void, label: string): HTMLElement {
@@ -275,10 +277,14 @@ function reply(n: Item): HTMLElement {
       h(
         'div',
         { class: 'options' },
-        n.options.map((o, i) => button(o, () => say(n, 'answer', o), i === 0 ? 'primary' : 'secondary')),
+        n.options.map((o, i) => button(o, e => is_meant(e, n, true) && say(n, 'answer', o), i === 0 ? 'primary' : 'secondary')),
       ),
-    entry(key_of('reply', n), open ? 'Or answer in your own words' : `Comment on ${n.id}`, 'Send', text =>
-      say(n, open ? 'answer' : 'comment', text),
+    entry(
+      key_of('reply', n),
+      open ? 'Or answer in your own words' : `Comment on ${n.id}`,
+      'Send',
+      text => say(n, open ? 'answer' : 'comment', text),
+      e => is_meant(e, n, open),
     ),
   )
 }
@@ -304,11 +310,10 @@ function waiting_outside(nodes: Node[]): number {
 }
 
 function note_details(n: Item): HTMLElement {
-  const has_text = n.description.trim() !== '' && (n.title !== '' || n.description.trim() !== item_title(n))
   return h(
     'div',
     { class: 'details' },
-    has_text ? md(n.description, 'prose', where()) : h('p', { class: 'muted no-desc' }, 'No text beyond its title.'),
+    n.description.trim() !== '' ? md(n.description, 'prose', where()) : h('p', { class: 'muted no-desc' }, 'No text beyond its title.'),
     comments(n),
   )
 }
@@ -336,15 +341,19 @@ function row_name(n: Item): string {
   return n.uid === undefined ? `${n.id} ${item_title(n)}` : `uid ${n.uid}`
 }
 
-// One button of a row. away: whether pressing it can take the row away and bring the next one under the pointer
+// Whether a press on an item's button counts, and is not the second half of a double press on another item. away: whether
+// it can take the item away and bring the next one under the pointer
+function is_meant(e: Event, n: Item, away: boolean): boolean {
+  const { detail, clientX, clientY } = e as MouseEvent
+  const press = { item: row_name(n), at: Date.now(), ...(detail === 0 ? {} : { x: clientX, y: clientY }) }
+  if (!row_presses.accepts(press)) return false
+  if (away) row_presses.takes_away(press)
+  return true
+}
+
+// One button of a row; away as for is_meant
 function row_button(n: Node, name: string, icon: string, title: string, action: Action, away: boolean): HTMLElement {
-  const press = (e: Event) => {
-    const { detail, clientX, clientY } = e as MouseEvent
-    const pressed = { item: row_name(n), at: Date.now(), ...(detail === 0 ? {} : { x: clientX, y: clientY }) }
-    if (!row_presses.accepts(pressed)) return
-    if (away) row_presses.takes_away(pressed)
-    send(action)
-  }
+  const press = (e: Event) => is_meant(e, n, away) && send(action)
   return h('button', { class: 'act', type: 'button', onclick: press, title, 'aria-label': title, 'data-key': key_of(name, n) }, mdi(icon))
 }
 
@@ -370,9 +379,8 @@ function id_segment(n: Item): HTMLElement {
 
 // What a decision's row says beside its title: the answer, or what there is to choose from
 function answer_segment(n: Node): HTMLElement | false {
-  if (n.kind !== 'decision') return false
-  const text = is_open_decision(n) ? n.options.join(' / ') : n.note.trim()
-  return text !== '' && h('span', { class: 'answer', title: text }, is_open_decision(n) ? text : `→ ${text}`)
+  const text = answer_words(n)
+  return text !== '' && h('span', { class: 'answer', title: text }, text)
 }
 
 // How a row stands in the tree. fold: whether its children are shown; none when it has no arrow, for lack of children
@@ -549,23 +557,16 @@ function status_filter(pane: PaneState): HTMLElement {
 
 // Which kinds of item the tree shows, each with how many there are
 function kind_filter(lines: Line[]): HTMLElement {
-  const label = (filter: KindFilter, words: string) => ({ value: filter, label: `${words} (${lines.filter(line => matches(line, filter)).length})` })
   const box = select(
     'kind-filter',
     kindFilter,
-    [{ value: 'everything', label: 'Everything' }, label('notes', 'Only notes'), label('open_decisions', 'Only open decisions'), label('decisions', 'Only decisions')],
+    filter_options(lines),
     value => is_kind_filter(value) && set_kind_filter(value),
     'Which kinds of item to show',
   )
   box.classList.add('kind-filter')
   box.classList.toggle('on', kindFilter !== 'everything')
   return box
-}
-
-const NOTHING_FOUND: Record<Exclude<KindFilter, 'everything'>, string> = {
-  notes: 'No notes yet.',
-  open_decisions: 'No decision waits on you.',
-  decisions: 'No decisions yet.',
 }
 
 // The tree, or what the kind filter leaves of it
@@ -578,7 +579,7 @@ function lines_shown(pane: PaneState, nodes: Node[], staged: ReadonlySet<string>
     h(
       'p',
       { class: 'filtered' },
-      h('span', {}, rows.length === 0 ? NOTHING_FOUND[kindFilter] : 'A filter is on. Greyed items only show where the others belong.'),
+      h('span', {}, rows.length === 0 ? NOTHING_FOUND[kindFilter] : FILTER_HINT),
       link_button('Show everything', () => set_kind_filter('everything'), undefined, 'ghost', 'show-everything'),
     ),
     rows.length > 0 && filtered_tree(pane, rows, staged, true),
