@@ -74,7 +74,7 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 | Direction | Request | Body | Meaning |
 |---|---|---|---|
 | plugin → ext | `POST /hello` | `{ v, session, pluginVersion, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
-| plugin → ext | `POST /state` | `{ v, session, seq, pane, taken }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `seq` grows by one each time; the extension ignores an older one. The plugin posts one at a time, reading each pane after the last post, so a higher `seq` is never an older pane. `taken` is how many of the view's actions (counted as `/actions` counts them) the plugin had applied when it read the pane; after a batch of actions it posts a pane even when they changed nothing. |
+| plugin → ext | `POST /state` | `{ v, session, seq, pane, taken }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. The notes are a list beside the items, as in the pane's file ([How it works](architecture.md#notes-in-the-file)), so an extension of an earlier version shows them too. `seq` grows by one each time; the extension ignores an older one. The plugin posts one at a time, reading each pane after the last post, so a higher `seq` is never an older pane. `taken` is how many of the view's actions (counted as `/actions` counts them) the plugin had applied when it read the pane; after a batch of actions it posts a pane even when they changed nothing. |
 | plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
 | plugin → ext | `GET /actions?session=&after=` | `{ v, next, actions }` | A long poll: answered at once when actions wait after the `after`-th, else held up to 25 s. The plugin asks again with `after=next`; an action is dropped only once a later ask shows it arrived, so a lost answer is sent again. (The mods API's fetch resolves once the body is read, so a held stream can't be read line by line.) |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
@@ -95,12 +95,13 @@ Actions:
 | `shut` | `section, on` | Shuts or opens a card (Tasks, Decisions, Notes, Usage) |
 | `addTask` | `text` | The New task box; an issue's URL, `owner/repo#12` or `#12` is imported |
 | `addNote` | `text, kind?` | The Add a note box, as a note or a decision |
-| `removeNote` | `id` | A note's ✕ |
+| `removeNote` | `id, uid?` | A note's ✕. `uid` is the note's own number, so the note that was drawn is removed, wherever it is by then |
 | `ref` | `id` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
 | `bar` | `name`: `sync`, `summarize`, `proceed`, `handoff`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
 | `compact` | | Compact now |
-| `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
-| `confirmDelete`, `keepDelete` | | The answers to Claude's request to delete items |
+| `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `maxDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
+| `confirmDelete` | `uids?` | Delete, on Claude's request to delete items. `uids` are the items of the request as it was drawn; what was added to it since goes on waiting |
+| `keepDelete` | | Keep, on that request |
 | `tickIssue` | `uid, on` | Ticks an item offered as a GitHub issue |
 | `fileIssues` | `repo` | Files the ticked items; ignored when the offer is now for another repository |
 | `keepIssues` | | Files none and drops the offer |

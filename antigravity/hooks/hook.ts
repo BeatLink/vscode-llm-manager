@@ -5,23 +5,20 @@ import { join } from 'node:path'
 
 import {
   ANTIGRAVITY_HOST,
+  agent_started,
   LEAN_MODE_INSTRUCTION,
-  commit_message,
-  created_by,
-  follow_created,
   settle_cleanup,
   is_push,
   is_release,
   release_repo,
   emptySaved,
-  migrate_saved,
   restored_pane_message,
   save_session,
   steps_of,
   subagent_brief,
   track,
   with_tasks,
-  worktree_path,
+  removed_worktree,
 } from '../../plugin/core/index.ts'
 import type { Change, Fact, Step } from '../../plugin/core/index.ts'
 import { run_command } from '../server/pane.ts'
@@ -48,8 +45,8 @@ function getDataDir(): string {
 function factsOf(steps: Step[], home: string): Fact[] {
   return steps.map((step): Fact => {
     try {
-      if (step.git >= 0 && step.w.includes('worktree') && (step.w.includes('add') || step.w.includes('remove'))) {
-        const path = worktree_path(step, home, step.w.includes('add') ? 'add' : 'remove')
+      if (step.git >= 0 && step.w.includes('worktree') && step.w.includes('remove')) {
+        const path = removed_worktree(step, home)
         return path === '' ? {} : { exists: existsSync(`${path}/.git`) }
       }
 
@@ -64,22 +61,6 @@ function factsOf(steps: Step[], home: string): Fact[] {
         return { repo, workflows, ...(sha === '' ? {} : { sha }) }
       }
 
-      const message = commit_message(step)
-      if (step.git >= 0 && step.w.includes('commit')) {
-        const out = execFileSync('git', ['-C', step.cwd, 'log', '-20', '--format=%h%x09%s'], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        })
-        if (message !== '') {
-          const firstLine = message.split('\n')[0]
-          const line = out.split('\n').find(l => l.slice(l.indexOf('\t') + 1) === firstLine)
-          return line === undefined ? {} : { hash: line.slice(0, line.indexOf('\t')) }
-        }
-        const first = out.split('\n')[0]
-        if (first && first.includes('\t')) {
-          return { hash: first.slice(0, first.indexOf('\t')) }
-        }
-      }
     } catch {
       // lookup failure leaves step without extra fact
     }
@@ -107,7 +88,7 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
     const saved = await open(sessionId)
     const parts = [`[LLM Manager] Session ID: ${sessionId}`]
     if (saved && saved.tasks.items.length > 0) {
-      parts.push('', restored_pane_message(migrate_saved(saved).tasks))
+      parts.push('', restored_pane_message(saved.tasks))
     }
     return {
       injectSteps: [
@@ -150,12 +131,14 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
     }
     const args = input.toolCall.args ?? {}
     const prompt = typeof args.Prompt === 'string' ? args.Prompt : undefined
-    const agentType = typeof args.TypeName === 'string' ? args.TypeName : 'self'
     if (!prompt || prompt.includes('[Conversation pane]') || prompt.includes('[LLM Manager]')) {
       return { decision: 'allow' }
     }
     const saved = await open(sessionId)
-    const brief = subagent_brief(saved === undefined ? [] : migrate_saved(saved).tasks.items, agentType, ANTIGRAVITY_HOST)
+    const tasks = saved?.tasks ?? emptySaved().tasks
+    const started = agent_started(tasks)
+    if (saved !== undefined && started !== tasks) await save_session(store.panes, sessionId, { ...saved, tasks: started, updatedAt: Date.now() })
+    const brief = subagent_brief(tasks, ANTIGRAVITY_HOST)
     return {
       decision: 'allow',
       overwrite: {
@@ -179,7 +162,7 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
     const facts = factsOf(steps, home)
     const hasFailed = typeof input.error === 'string' && input.error.length > 0
     const found = await open(sessionId)
-    const existing = found === undefined ? emptySaved() : migrate_saved(found)
+    const existing = found ?? emptySaved()
     const after = track(existing.tasks, steps, '', facts, hasFailed)
 
     if (JSON.stringify(after) !== JSON.stringify(existing.tasks)) {
@@ -190,10 +173,10 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
       })
     }
 
-    // the cleanup tasks of the worktrees and branches made here (plugin/core/cleanup.ts)
+    // the cleanup tasks that earlier versions added (plugin/core/cleanup.ts)
     const change: Change = async c => {
       const saved = await open(sessionId)
-      const start = saved === undefined ? emptySaved() : migrate_saved(saved)
+      const start = saved ?? emptySaved()
       let lines: string[] = []
       const next = with_tasks(start, s => {
         const done = c(s)
@@ -203,7 +186,6 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
       if (next.tasks !== start.tasks) await save_session(store.panes, sessionId, { ...next, updatedAt: Date.now(), ...(workspace ? { workspace } : {}) })
       return lines
     }
-    await follow_created(run_command, created_by(steps, home), change)
     await settle_cleanup(run_command, (await open(sessionId))?.tasks.items ?? [], change)
     return {}
   }

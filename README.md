@@ -20,7 +20,7 @@ summarize, carry on or wrap up.
   the prompt is filled in for you to send, the tasks move to the new session's pane, and the new
   session knows how to message the first one back. **Hand off** in the pane's bar asks Claude to
   pick the work that can go on apart and hand it over.
-- **Notes** for findings and decisions that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets the whole pane back after every compaction, so a compaction loses nothing that was noted.
+- **Notes** for findings that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets the whole pane back after every compaction, so a compaction loses nothing that was noted.
 - **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
 - **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click
@@ -41,7 +41,7 @@ summarize, carry on or wrap up.
   - **mermaid-cli** (`mmdc`) to draw Mermaid diagrams; on Nix it is fetched automatically.
   - **VS Code** or **VSCodium** on your `PATH` (`code` or `codium`), so file links open in the editor
     (otherwise they open with your desktop's default app).
-  - **git** and the **GitHub CLI** (`gh`), for worktree, commit and pull request tracking.
+  - **git** and the **GitHub CLI** (`gh`), for pull request, issue and CI tracking.
   - **Python 3** on Linux, for Delete, `/delete` and `/sweep`.
 
 ## Installation
@@ -139,7 +139,8 @@ sample conversation, to try it in a browser.
 
 Each request you make becomes a top-level task, and the steps Claude takes nest under it. Every item
 has an id that reads as its place in the tree: `T.1` is the first task, `T.3.2` the second step of the
-third, `T.3.2.1` a step under that. Refer to items by id in your messages ("skip T.3.2"). Ids follow the
+third, `T.3.2.1` a step under that. The letter says what it is: `T` a task, `D` a decision, `N` a note, so
+`N.3.4` is the note at the fourth place under `T.3`. Refer to items by id in your messages ("skip T.3.2"). Ids follow the
 tree, so when an item is moved or deleted the ids after it shift, and Claude is told every change.
 
 | Icon | Meaning |
@@ -173,6 +174,13 @@ Under the tree, **New task** adds a top-level task and tells Claude. The tree's 
   done and opens a decision as soon as it is asked. Turn it off and the tree stays as you leave it.
 - **Collapse all / Expand all**, **Expand open** (once: open only the branches with work left) and
   **Hide done / Show done**.
+- **Nest … levels** (4 to start with): how deep items may lie below a top task. An item that Claude puts
+  deeper is refused, and Claude is told where it fits.
+
+Three rules keep the tree in order. One task is active at a time, apart from the tasks above it: press ▶
+while another one is active, and Claude is asked to close that one first. Nothing nests deeper than the
+level you set. And once Claude has started an agent, each new task has to name the section it belongs to,
+and is marked as added later.
 
 Click a title and its details open in a bordered box under the row: its description (here with
 before/after screenshots), its note, its comments, and a box to comment on it.
@@ -180,7 +188,8 @@ before/after screenshots), its note, its comments, and a box to comment on it.
 <img src="docs/images/task-expanded.png" alt="An expanded task with before and after screenshots" width="440">
 
 When Claude asks to delete tasks, they turn red and a card asks you to confirm; nothing is removed
-until you press Delete there.
+until you press Delete there. The card says what goes along, notes counted. What comes under them after Claude
+asked is no part of the request: it stays, and moves up.
 
 ### Left-open work as GitHub issues
 
@@ -198,15 +207,12 @@ whoever wrote it, not from you.
 
 The plugin follows what Claude starts and reports when it ends, without Claude polling it:
 
-- **git and GitHub.** A `git worktree add` adds a Worktree task, and a new branch a Branch
-  task, with what each leaves to do under it: land it on the default branch, fast-forward the local
-  one, remove the worktree, delete the branch here and on origin. The plugin closes each when git
-  shows it done (a branch deleted before its work was seen on the default branch is marked dropped);
-  it never lands or deletes anything itself;
-  each `git commit` is recorded (as done) under it. `gh pr create` adds a PR task that the plugin
+- **git and GitHub.** `gh pr create` adds a PR task that the plugin
   checks every minute: CI running, passed or failing, the review, then done when merged or dropped
   when closed. A `git push` or `gh release create` in a repository with GitHub Actions adds a
-  *CI for push* or *CI for release* task that follows every run on that commit or tag.
+  *CI for push* or *CI for release* task that follows every run on that commit or tag. Commits, worktrees
+  and branches add no rows. The cleanup tasks that 0.61 added for a worktree or branch still close when git
+  shows them done.
 - **Background commands.** A command Claude leaves running in the background gets a task that
   closes when it ends: done on exit 0, open with the exit code when it fails, dropped when stopped.
 - **Anything else** Claude names: the tasks tool takes `watch` on a task, a pull request, an issue, an Actions
@@ -234,12 +240,22 @@ see its options again, with your pick marked, and the reasoning behind it. Click
 
 ### Notes
 
-Notes hold what isn't a task: a finding or a recorded decision. They draw like tasks: an icon, an id
-and a title, and a click on the title opens the note's text. Claude files related notes under one
-another by topic, so they read as a tree (N.2.1 is the first note under N.2). Add your own from the
-box under the list (its first line is the title), and remove any with ✕, with the notes under it.
+Notes hold what isn't a task, such as a finding. Each one belongs to an item of the task tree, and its id
+says which: `N.2.1` lies under `T.2`. A note about the whole session lies under the first task. The Notes
+section lists them all: an icon, an id and a title, and a click on the title opens the note's text. Add
+your own from the box under the list (its first line is the title): it goes under the task it names, or
+else the active one. Remove any with ✕, with the notes under it.
 
-<img src="docs/images/notes.png" alt="Notes: a finding with a file link, and a recorded decision" width="440">
+A decision that was made without a question in the pane is a decision too, not a note. Claude records it, or you
+do by choosing *Decision* in the box, and it stands in the Decisions section as settled.
+
+**Panes from before 0.62** get their notes filed in the tree when they are opened. A note goes under the
+task it names if it names exactly one, and else under the first task; notes under notes stay there. A
+recorded decision becomes the answer of the open question it names, or a settled decision of its own.
+Nothing is dropped, and the file as it was is kept beside the new one as
+`<session id>.before-line-items.json`.
+
+<img src="docs/images/notes.png" alt="Notes: two findings, one opened to its text" width="440">
 
 ### Pictures, diagrams and links
 

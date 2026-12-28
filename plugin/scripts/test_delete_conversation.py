@@ -81,13 +81,13 @@ class SavedPane(unittest.TestCase):
 
     def test_the_pane_goes_to_the_trash_with_what_was_set_aside(self):
         self.panes.mkdir()
-        for name in (f"{GONE}.json", f"{GONE}.damaged-ab12.json", f"{LIVE}.json"):
+        for name in (f"{GONE}.json", f"{GONE}.damaged-ab12.json", f"{GONE}.before-line-items.json", f"{LIVE}.json"):
             (self.panes / name).write_text(name)
 
         self.assertEqual(dc.move_pane_to_trash(GONE), "moved its saved pane to the trash")
 
         self.assertEqual([path.name for path in self.panes.iterdir()], [f"{LIVE}.json"])
-        self.assertEqual(sorted(path.read_text() for path in self.trash.iterdir()), [f"{GONE}.damaged-ab12.json", f"{GONE}.json"])
+        self.assertEqual(sorted(path.read_text() for path in self.trash.iterdir()), [f"{GONE}.before-line-items.json", f"{GONE}.damaged-ab12.json", f"{GONE}.json"])
         self.assertTrue(all(path.name.endswith(path.read_text()) for path in self.trash.iterdir()))
 
     def test_unfinished_drafts_go_too_and_the_mark_of_the_old_store_copy_stays(self):

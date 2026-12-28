@@ -1,3 +1,4 @@
+import { by_id_of, lineage } from './ids.ts'
 import { apply, by_ref, is_closed } from './tree.ts'
 import type { Item, ItemStatus, Op, Tasks } from './types.ts'
 
@@ -11,8 +12,8 @@ export function base_name(path: string): string {
 
 // The deepest active item kept by the agent, the latest when several
 export function focus_of(items: Item[]): string | undefined {
-  const depth = (i: Item): number =>
-    i.parent === null ? 0 : 1 + depth(items.find(p => p.id === i.parent) ?? { ...i, parent: null })
+  const by_id = by_id_of(items)
+  const depth = (i: Item): number => lineage(by_id, i.id).length
   const active = items.filter(i => i.status === 'active' && (i.ref === undefined || i.ref.startsWith('issue:')))
 
   return active.sort((a, b) => depth(b) - depth(a) || items.indexOf(b) - items.indexOf(a))[0]?.id
@@ -78,17 +79,9 @@ export function steps_of(command: string, cwd: string, home: string): Step[] {
   })
 }
 
-export function worktree_path(step: Step, home: string, verb: 'add' | 'remove'): string {
-  const rest = step.w.slice(step.w.indexOf(verb) + 1)
-  const plain: string[] = []
-
-  for (let i = 0; i < rest.length; i++) {
-    const word = rest[i] ?? ''
-    if (word === '-b' || word === '-B') i++
-    else if (!word.startsWith('-')) plain.push(word)
-  }
-
-  return plain[0] === undefined ? '' : resolve_path(step.cwd, home, plain[0])
+export function removed_worktree(step: Step, home: string): string {
+  const path = step.w.slice(step.w.indexOf('remove') + 1).find(word => !word.startsWith('-'))
+  return path === undefined ? '' : resolve_path(step.cwd, home, path)
 }
 
 // A git push (git -c ... push too), not a stash push
@@ -107,21 +100,12 @@ export function is_release(step: Step): boolean {
   return step.gh >= 0 && step.w[step.gh + 1] === 'release' && step.w[step.gh + 2] === 'create'
 }
 
-// The message of -m, or of a flag cluster ending in m such as -qm or -am
-export function commit_message(step: Step): string {
-  const m = step.w.findIndex(word => /^-[a-zA-Z]*m$/.test(word))
-  return m >= 0 ? (step.w[m + 1] ?? '') : ''
-}
+// What a step left behind, looked up after the call: whether a removed worktree's .git still exists; for a push or a
+// release the GitHub repository, the commit pushed, and whether it has workflows
+export type Fact = { exists?: boolean; repo?: string; sha?: string; workflows?: boolean }
 
-// What each step left behind, looked up after the call: whether a worktree's
-// .git exists, and a commit's hash from git log where it ran
-// For a push or a release: the GitHub repository, the commit pushed, and whether it has workflows
-export type Fact = { exists?: boolean; hash?: string; repo?: string; sha?: string; workflows?: boolean }
-
-// Applies each command of a chain in turn, so a later one (a worktree removed
-// after its commit) sees what the earlier ones added. After a failed call a
-// step counts only with evidence it ran: its worktree there or gone, its
-// commit in git log, its PR's URL in the output
+// Applies each command of a chain in turn, so a later one sees what the earlier ones added.
+// After a failed call a step counts only with evidence it ran: its worktree gone, its PR's URL in the output
 export function track(start: Tasks, steps: Step[], output: string, facts: Fact[], hasFailed: boolean): Tasks {
   let state = start
   const focus = focus_of(start.items)
@@ -134,29 +118,8 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
     const { w, git, gh } = step
     const fact = facts[index] ?? {}
 
-    if (git >= 0 && w.includes('worktree') && w.includes('add')) {
-      const rest = w.slice(w.indexOf('add') + 1)
-      let branch = ''
-      const plain: string[] = []
-
-      for (let i = 0; i < rest.length; i++) {
-        const word = rest[i] ?? ''
-        if (word === '-b' || word === '-B') branch = rest[++i] ?? ''
-        else if (!word.startsWith('-')) plain.push(word)
-      }
-
-      const name = base_name(plain[0] ?? '')
-      if (name !== '' && by_ref(items, `worktree:${name}`) === undefined && (!hasFailed || fact.exists === true)) {
-        ops.push({
-          op: 'add',
-          ...under(focus),
-          title: `Worktree ${name}`,
-          status: 'active',
-          note: branch,
-          ref: `worktree:${name}`,
-        })
-      }
-    } else if (git >= 0 && w.includes('worktree') && w.includes('remove')) {
+    if (git >= 0 && w.includes('worktree') && w.includes('remove')) {
+      // panes saved by 0.61 and earlier hold an item per worktree
       const path = w.slice(w.indexOf('remove') + 1).find(x => !x.startsWith('-')) ?? ''
       const item = by_ref(items, `worktree:${base_name(path)}`)
 
@@ -167,29 +130,6 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
           ops.push({ op: 'update', id: c.id, status: 'done' })
         }
       }
-    } else if (git >= 0 && w.includes('commit')) {
-      const message = commit_message(step)
-      const head = output.match(/^\[([^\]\s]+)[^\]]*?\s([0-9a-f]{7,})\]\s*(.*)$/m)
-      const hash = fact.hash ?? head?.[2] ?? ''
-      const subject = message !== '' ? message : (head?.[3] ?? '')
-      const tree = worktree_in(items, command)
-
-      // nothing to show for it: no message we could read and no hash (it made no commit)
-      if ((hasFailed && fact.hash === undefined) || (subject === '' && hash === '')) {
-        state = apply(state, ops).state
-        continue
-      }
-
-      // a commit is a record of work done, not work to do: it goes in as done, so nobody has to
-      // close it; its first line is its title (the hash when the message could not be read)
-      const first = subject.split('\n')[0]?.trim() ?? ''
-      ops.push({
-        op: 'add',
-        ...under(tree?.id ?? focus),
-        title: `Commit ${first !== '' ? first : hash}`,
-        status: 'done',
-        note: hash,
-      })
     } else if (git >= 0 && is_push(step) && !hasFailed && fact.repo !== undefined && fact.sha !== undefined && fact.workflows === true) {
       // a push starts the repository's CI on that commit: watch it
       const ref = `ci:${fact.repo}@${fact.sha}`

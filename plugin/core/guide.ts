@@ -1,6 +1,7 @@
 // The tasks tool's documentation as a tree: a short root (the tool description, rules.ts) that every
 // request carries, and these leaves, which reach the model only when it uses what they cover (once a
 // session, until a compaction) or asks for them with guide: [topics].
+import type { Applied } from './tree.ts'
 import type { Op } from './types.ts'
 
 export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'issues', 'handoff'] as const
@@ -16,25 +17,30 @@ export const NOTE_FORM =
 export const GUIDES: Record<GuideTopic, string> = {
   tasks: [
     'Group related work under what triggered it: a step goes under the task it serves, a fix found while testing goes',
-    'under that test step, a follow-up under the item it follows, a question under the step that raised it. Nest as deep',
-    'as the causes go rather than flattening related items into siblings. add takes parent (absent only for a new',
-    'request), title, description (what it is and why, shown when the row is expanded), status and note. Move a',
+    'under that test step, a follow-up under the item it follows, a question under the step that raised it. Items nest',
+    'only so many levels below a top task (the person sets how many, 4 to start with); one that lies deeper is refused, and the answer says where',
+    'it fits. add takes parent (absent only for a new request), title, description (what it is and why, shown when the',
+    "row is expanded), status and note. Once an agent has started, a new task names its section: parent, or '' for a",
+    'request that is a section of its own; it is marked added later. Move a',
     "misplaced item with update and parent ('' for the top level) and position (1 for first; absent, last).",
     'Statuses: active while working on it, waiting when it waits on the person or on CI, open when not started,',
-    'done or dropped when finished; finished or abandoned work is marked done or dropped, not deleted.',
-    'A worktree or branch you create in Bash gets its cleanup tasks on its own: land it on the default branch,',
-    'fast-forward the local one, remove the worktree, delete the branch. The plugin closes each when git shows it',
-    'done, so do the work and leave their statuses alone. They record what is left, and are not leave to land or push.',
+    'done or dropped when finished; finished or abandoned work is marked done or dropped, not deleted. One task is',
+    'active at a time, its parents aside: a second one stays as it is until the first is done, waiting or open.',
   ].join(' '),
   ids: [
-    'An id is its place: T.1 is the first top-level task, T.3.6.5 the fifth child of the sixth child of T.3; a',
-    'decision takes D for T (D.2.2), a note N (N.2.1 is the first note under N.2). A move, an add with position, or a',
-    'confirmed delete renumbers what follows; the answer lists each rename (renumbered T.4 → T.3), ids that texts in',
-    'the pane mention are rewritten, and an id read before is stale after one.',
+    'An id is its place: T.1 is the first top-level task, T.3.6.5 the fifth child of the sixth child of T.3. The',
+    'letter gives the kind: T a task, D a decision (D.2.2), N a note (N.2.3 is the third item under T.2). A move, an add',
+    'with position, a removed note or a confirmed delete renumbers what follows; the answer lists each rename (renumbered',
+    'T.4 → T.3), ids that texts in the pane mention are rewritten, and an id read before is stale after one. Within one',
+    'call every op names items by the ids from before the call, whatever the ops above it moved; an id that was free',
+    'then is the item the call gave it to, by adding or moving it, and stays with that item for the rest of the call;',
+    'given out twice, it is the later one. An item put at an earlier position gets an id that was taken, so give it its',
+    'children in the next call. A note also has a number that never changes, its uid, shown as [note 17].',
   ].join(' '),
   delete: [
     'op delete with ids (several at once is fine) asks the person to delete items, each with everything under it, for',
     'clutter or mistakes: they stay until the person presses Delete in the pane, and the outcome arrives as a message.',
+    'What comes under them after the request is no part of it and stays, under the nearest item above.',
     'Finished or abandoned work is marked done or dropped instead.',
   ].join(' '),
   watch: [
@@ -61,14 +67,19 @@ export const GUIDES: Record<GuideTopic, string> = {
     'options. Keep each visual concise, labelled and readable at a glance, and skip it where words are clearer.',
   ].join(' '),
   notes: [
-    'Notes hold what is not a task: findings, context, and decisions once made (op note with kind decision). Save',
+    'Notes hold what is not a task: findings and context. Save',
     'one in the same step you learn it, before the next tool call: a finding and its evidence, a cause, a constraint,',
-    'how something works, a command, id or number that took effort to get, what the person said they want, a',
-    `decision, and what was tried and failed. ${NOTE_FORM} Give each note a short title and its body in text. Rewrite`,
-    'a note that turned out wrong instead of adding a second one: update with a note id rewrites its title from title',
-    'and its text from note. File related notes under one another by topic (parent: a note id), so the notes read as',
-    'a tree sorted by topic, and reorganize them as topics emerge: update a note with parent moves it, and the notes',
-    "under it, there ('' for the top level). op remove deletes a note with the notes under it.",
+    'how something works, a command, id or number that took effort to get, what the person said they want, and what was',
+    `tried and failed. ${NOTE_FORM} Give each note a short title and its body in text. A note lies in the tree under the`,
+    "item it belongs to: parent takes that item's id, or '' for what applies to the whole session, which goes under the",
+    'first top-level task; without parent it goes under the task it names, else the active one. File related notes under',
+    'one another by topic (parent: a note id). Rewrite a note that turned out wrong instead of adding a second one:',
+    'update with a note id rewrites its title from title and its body from note, and moves it, with the notes under it,',
+    'with parent. A rewrite and op remove take the uid too (uid: 17 for the line N.2.3 [note 17]): when the id is another',
+    "note's by now, nothing changes and the answer says where yours is. A move alone needs no uid. A note has no status.",
+    'op remove deletes a note with the notes under it. A decision once made is a',
+    'decision item: answer the open one (update with status done and the answer in note), or record one that was never',
+    'asked with op note and kind decision.',
   ].join(' '),
   format: [
     'Descriptions, explanations, notes and comments are markdown the pane draws in full: tables, code, links (a URL',
@@ -91,7 +102,7 @@ export const GUIDES: Record<GuideTopic, string> = {
     'take work off this one, when the person asks for one or a piece of work is better done apart. text is its first',
     'prompt, written for a reader with none of this conversation: the goal, the files (absolute paths), what is',
     "decided, what done means, and what this session keeps so the two don't overlap. ids names the tasks (each with",
-    'everything under it) and notes (each with the notes under it) to hand over: the tasks move, so the open ones are',
+    'everything under it, its notes too) and notes (each with the notes under it) to hand over: the tasks move, so the open ones are',
     'dropped here with a note saying where they went; the notes are copied and stay here too. The prompt waits in the',
     "new tab's box until the person sends it, and the tasks and notes load into that session's pane then. The new",
     'session is told how to message this one back. Runs after the other ops of its call; one handoff per sibling.',
@@ -105,7 +116,7 @@ export function topics_of(op: Op): GuideTopic[] {
   const is_decision = o.kind === 'decision' || o.options !== undefined || o.explanation !== undefined
   if (op.op === 'add') out.push(is_decision ? 'decisions' : 'tasks')
   if (op.op === 'update' && is_decision) out.push('decisions')
-  if (op.op === 'note' || op.op === 'remove' || (op.op === 'update' && /^N/i.test(String(o.id ?? '')))) out.push('notes')
+  if (op.op === 'note' || op.op === 'remove' || (op.op === 'add' && o.kind === 'note') || (op.op === 'update' && /^N/i.test(String(o.id ?? '')))) out.push('notes')
   if (o.position !== undefined || (op.op === 'update' && o.parent !== undefined)) out.push('ids')
   if (op.op === 'delete') out.push('delete')
   if (op.op === 'handoff') out.push('handoff')
@@ -136,14 +147,8 @@ export function guide_lines(ops: Op[], asked: unknown, seen: Set<string>): strin
   return lines
 }
 
-// the note ids an answer shows in full: those asked for, and those the call wrote
-export function shown_notes(ops: Op[], lines: string[], read: unknown): Set<string> {
-  const ids = new Set<string>()
-  for (const r of Array.isArray(read) ? read : typeof read === 'string' ? [read] : []) ids.add(String(r).toUpperCase())
-  for (const op of ops) {
-    const id = (op as { id?: unknown }).id
-    if (op.op === 'update' && typeof id === 'string' && /^N/i.test(id)) ids.add(id.toUpperCase())
-  }
-  for (const line of lines) for (const m of line.matchAll(/\b(?:added|updated) (N(?:\.\d+)+)/g)) ids.add(m[1])
-  return ids
+// The ids an answer shows in full: those asked for, by the ids from before the call, and what the call wrote
+export function shown_notes(applied: Pick<Applied, 'written' | 'now'>, read: unknown): Set<string> {
+  const asked = Array.isArray(read) ? read : typeof read === 'string' ? [read] : []
+  return new Set([...asked.map(id => applied.now(String(id))), ...applied.written])
 }

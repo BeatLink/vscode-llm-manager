@@ -2,18 +2,20 @@ import { expect, mock, test } from 'claude-code/testing'
 import { file_refs, locate, open_target, parts } from '../core/media.ts'
 import { PROTOCOL, compare_versions, is_window_info, pick_window, run_folder, same_release, vsix_url } from '../core/protocol.ts'
 import type { WindowInfo } from '../core/protocol.ts'
-import { apply, normal_id, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
-import { pane_act, with_tasks } from '../core/act.ts'
-import { COMPACT_AFTER_TASK, HANDOFF_PROMPT, SYNC_PROMPT, TOOL_DESCRIPTION } from '../core/rules.ts'
+import { mentions, normal_id, renumber, rewrite_refs } from '../core/ids.ts'
+import { LAYOUT, to_lists, to_tree } from '../core/saved.ts'
+import { apply, confirm_delete, delete_request, outline, pane_text, rolled, rolled_from_below, tree_of } from '../core/tree.ts'
+import { as_drawn, migrate_saved, pane_act, with_tasks } from '../core/act.ts'
+import { COMPACT_AFTER_TASK, HANDOFF_PROMPT, SYNC_PROMPT, TOOL_DESCRIPTION, TOOL_SCHEMA, subagent_brief } from '../core/rules.ts'
 import { ANTIGRAVITY_HOST, CLAUDE_CODE_HOST } from '../core/capabilities.ts'
-import { GUIDE_TOPICS } from '../core/guide.ts'
+import { GUIDES, GUIDE_TOPICS } from '../core/guide.ts'
 import { HANDOFF_KEEP_MS, handoff_token, handoff_token_of, import_handoff, mark_handed, pick_handoff, prefill, sibling_url, stale_handoffs } from '../core/handoff.ts'
 import { can_file, file_issues, issue_draft, issue_ref, mark_filed, names_issue, no_pings, offer_issues, offered, tick_issue, watch_ops } from '../core/issues.ts'
 import { steps_of, track } from '../core/git.ts'
 import { CI_GRACE_MS, notification_result, parse_watch, watch_answer } from '../core/watch.ts'
 import { segment_of, settings_of, should_hold, tool_segment, with_tools, without_off } from '../core/mcp.ts'
 import { ago, check_label, debug_add, debug_line, debug_path, poll_stalled } from '../core/debug.ts'
-import { ask_about_copies, delete_session, import_sessions, is_session_id, list_session_ids, load_session, make_room, open_session, save_session } from '../core/store.ts'
+import { ask_about_copies, delete_session, import_sessions, is_session_id, list_session_ids, load_session, make_room, open_session, remove_dead_drafts, save_session } from '../core/store.ts'
 import type { EarlierStore, Files, PaneFolder } from '../core/store.ts'
 
 const PANE = {
@@ -24,6 +26,10 @@ const PANE = {
 } as const
 
 const TOOL = 'mcp__vscode-llm-manager__tasks'
+// the limit of the tests that take more than the kit's 5 s on a very slow runner
+const SLOW_RUNNER_MS = 30_000
+
+const EMPTY = { items: [], roots: 0, counters: {} }
 
 // ---------------------------------------------------------------- a disk in memory
 
@@ -40,6 +46,8 @@ type Disk = {
   // awaited by the engine's reads and writes, so a test can hold one up
   wait?: (call: string, path: string) => Promise<void> | undefined
   has_sync: boolean
+  // answers a git command; without it git is not found
+  git?: (command: string) => { stdout: string; exitCode?: number }
 }
 
 function new_disk(files: Record<string, string> = {}): Disk {
@@ -179,6 +187,7 @@ function use_disk(on: any, disk: Disk): void {
       put(disk, target, parts.map(part => take(disk, part)).join(''))
       return { value: DISK_RAN }
     }
+    if (command === 'git' && disk.git !== undefined) return { value: { ...DISK_RAN, ...disk.git(rest.slice(2).join(' ')) } }
     if (command === 'ln') {
       const [from = '', to = ''] = rest
       if (disk.files[to] !== undefined) return { value: { ...DISK_RAN, exitCode: 1, stderr: 'File exists' } }
@@ -242,7 +251,7 @@ test('ids follow creation order per top-level branch and nest without limit', as
     { op: 'add', parent: 'T.1.1', title: 'Deeper' },
     { op: 'add', parent: 'T.1.1.1', title: 'Deeper still' },
   ])
-  expect(first).toMatch(/added T.1\nadded T.2\nadded T.1\.1\nadded T.2\.1\nadded T.1\.1\.1\nadded T.1\.1\.1\.1/)
+  expect(first).toMatch(/added T.1\nadded T.2\nadded T.1\.1 under T.1 \(First request\)\nadded T.2\.1 under T.2 .*\nadded T.1\.1\.1 under T.1\.1 .*\nadded T.1\.1\.1\.1 under T.1\.1\.1 /)
   expect(first).toMatch(/\n      T.1.1.1.1 \[open\] Deeper still/)
 
   const missing = await run($, [{ op: 'add', parent: 'zz', title: 'Lost' }])
@@ -258,16 +267,15 @@ test('ids follow position: a move renumbers, the renames are listed, and texts t
     { op: 'add', parent: 'T.3', title: 'Child' },
     { op: 'add', parent: 'T.1', title: 'First step' },
   ])
-  await run($, [{ op: 'note', text: 'See T.3.1 and T.3; T.2 stays' }])
+  await run($, [{ op: 'note', text: 'See T.3.1 and T.3; T.2 stays', parent: 'T.1' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'details-T.3.1', link: { href: 'https://act.invalid/details/T.3.1' } })
   await ui.unmount()
 
   const moved = await run($, [{ op: 'update', id: 'T.3', parent: 'T.1', position: 1 }])
-  expect(moved).toMatch(/^moved T.3 → T.1\.1\nrenumbered T.3 → T.1\.1, T.1\.1 → T.1\.2 \(with what is under them\)/)
-  expect(moved).toContain('T.1 [open] One\n  T.1.1 [open] Three\n    T.1.1.1 [open] Child\n  T.1.2 [open] First step\nT.2 [open] Two')
-  expect(moved).toContain('N.1 [note] See T.1.1.1 and T.1.1; T.2 stays')
+  expect(moved).toMatch(/^moved T.3 → T.1\.1\nrenumbered T.3 → T.1\.1, T.1\.1 → T.1\.2, N.1\.2 → N.1\.3 \(with what is under them\)/)
+  expect(without_uids(moved)).toContain('T.1 [open] One\n  T.1.1 [open] Three\n    T.1.1.1 [open] Child\n  T.1.2 [open] First step\n  N.1.3 [note] See T.1.1.1 and T.1.1; T.2 stays\nT.2 [open] Two')
 
   const ui2 = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui2.find({ key: 'details-T.1.1.1' })).toBeDefined()
@@ -624,7 +632,7 @@ test('one pane over 4 MiB is saved whole', async ($, on) => {
   expect(toasts).toEqual([])
 })
 
-test('one pane over 4 MiB is loaded whole', async ($, on) => {
+test('one pane over 4 MiB is loaded whole', { timeoutMs: SLOW_RUNNER_MS }, async ($, on) => {
   const pane = pane_with('Big')
   pane.tasks.items[0].description = LARGE
   const disk = new_disk({ [pane_file('big')]: JSON.stringify(pane) })
@@ -870,7 +878,7 @@ function use_memory(on: any, memory: Memory): void {
 
 const memory_with = (title: string): Memory => ({ tasks: { value: pane_with(title).tasks, version: 1 } })
 const titles_in = (text: string | undefined): string[] => (text === undefined ? [] : JSON.parse(text).tasks.items.map((item: { title: string }) => item.title))
-const beside = (disk: Disk, id: string): string[] => names_in(disk, `${PANES}/panes`).filter(name => name.startsWith(`${id}.`) && name !== `${id}.json`)
+const beside = (disk: Disk, id: string): string[] => names_in(disk, `${PANES}/panes`).filter(name => name.startsWith(`${id}.`) && name !== `${id}.json` && name !== `${id}.before-line-items.json`)
 const QUESTION = 'There is another copy of this pane with other tasks or notes'
 
 test('an old window that reloads the plugin keeps the newer edits of another window beside its own pane, and asks', async ($, on) => {
@@ -1022,6 +1030,678 @@ test('what is added while the pane of a conversation cannot be read stays out of
   expect(beside(disk, 'B').map(name => titles_in(disk.files[`${PANES}/panes/${name}`]))).toEqual([['Of B']])
 })
 
+// ---------------------------------------------------------------- panes from before notes were items of the tree
+
+const old_item = (id: string, parent: string | null, title: string, more: Record<string, unknown> = {}) =>
+  ({ id, parent, kind: 'task', title, description: '', status: 'open', note: '', options: [], ...more }) as any
+const old_note = (id: string, text: string, more: Record<string, unknown> = {}) => ({ id, kind: 'note', text, ...more }) as any
+const old_tree = (items: any[], notes?: any[]) => ({ items: items.map((i, k) => ({ uid: k + 1, ...i })), roots: 1, counters: { uid: items.length }, ...(notes === undefined ? {} : { notes, noteCount: notes.length }) }) as any
+// the outline without the uids of the notes
+const without_uids = (text: string) => text.replace(/\[note \d+\]/g, '[note]')
+const plain_outline = (items: any[]) => outline(tree_of(items)).map(without_uids)
+const tree_lines = (state: any) => plain_outline(to_tree(state).state.items)
+const words_in = (value: unknown) => JSON.stringify(value)
+
+// Loads an old state and checks what the design asks of it: items after equal items before plus notes before minus merged notes, and a second load that changes nothing.
+function loads(state: any, merged = 0) {
+  const before = JSON.stringify(state)
+  const { state: after, renames } = to_tree(state)
+  expect(JSON.stringify(state)).toBe(before)
+  expect(after.items).toHaveLength(state.items.length + (state.notes ?? []).length - merged)
+  expect(after.notes).toBeUndefined()
+  expect(new Set(after.items.map(i => i.uid)).size).toBe(after.items.length)
+  expect(new Set(after.items.map(i => i.id)).size).toBe(after.items.length)
+  // every item is reached from the top, so none is hidden
+  expect(outline(tree_of(after.items)).filter(line => /^ *[TDN]\.[\d.]+ \[/.test(line))).toHaveLength(after.items.length)
+  expect(to_tree(after)).toEqual({ state: after, renames: new Map() })
+  const again = to_tree(JSON.parse(JSON.stringify(to_lists(after))))
+  expect(again.state).toEqual(after)
+  expect(JSON.stringify(again.state)).toBe(JSON.stringify(after))
+  expect(again.renames).toEqual(new Map())
+  return { after, renames, lines: plain_outline(after.items) }
+}
+
+test('the example of the design: plain notes go under the first task, a decision note answers its decision', () => {
+  const { after, lines } = loads(
+    old_tree(
+      [old_item('T.1', null, 'Add export'), old_item('T.1.1', 'T.1', 'Build it'), old_item('D.1.2', 'T.1', 'CSV or JSON?', { kind: 'decision', status: 'waiting', options: ['CSV', 'JSON'] }), old_item('T.2', null, 'Fix the menu')],
+      [old_note('N.1', 'Export code lives in core/'), old_note('N.2', 'D.1.2: JSON', { kind: 'decision' }), old_note('N.3', 'The menu reads a stale value')],
+    ),
+    1,
+  )
+  expect(lines).toEqual([
+    'T.1 [open] Add export',
+    '  T.1.1 [open] Build it',
+    '  D.1.2 [decision, done] CSV or JSON? (JSON)',
+    '  N.1.3 [note] Export code lives in core/',
+    '  N.1.4 [note] The menu reads a stale value',
+    'T.2 [open] Fix the menu',
+  ])
+  expect(after.items.find(i => i.id === 'D.1.2')!.description).toBe('D.1.2: JSON')
+})
+
+test('a note goes under the one task it names, else under the first one, and keeps its nesting', () => {
+  const { after, renames, lines } = loads(
+    old_tree(
+      [old_item('D.1', null, 'First?', { kind: 'decision', status: 'waiting' }), old_item('T.2', null, 'One', { description: 'see N.2.1.1, N.10 and N.11' }), old_item('T.2.1', 'T.2', 'Step'), old_item('T.3', null, 'Two', { note: 'N.2' })],
+      [
+        old_note('N.1', 'names none'),
+        old_note('N.2', 'about T.3', { title: 'Topic' }),
+        old_note('N.2.1', 'about T.2, but nested'),
+        old_note('N.2.1.1', 'deep, see N.2.1'),
+        old_note('N.10', 'names T.2.1 and T.3'),
+        old_note('N.11', 'x', { title: 'Of T.2.1 (T.2.1)' }),
+        old_note('N.12', 'names D.1 alone'),
+        old_note('N.13.4', 'its topic is gone, T.9 too, and t3.micro is no task'),
+      ],
+    ),
+  )
+  expect(lines).toEqual([
+    'D.1 [decision, waiting] First?',
+    'T.2 [open] One',
+    '  T.2.1 [open] Step',
+    '    N.2.1.1 [note] Of T.2.1 (T.2.1)',
+    '  N.2.2 [note] names none',
+    '  N.2.3 [note] names T.2.1 and T.3',
+    '  N.2.4 [note] names D.1 alone',
+    '  N.2.5 [note] its topic is gone, T.9 too, and t3.micro is no task',
+    'T.3 [open] Two (N.3.1)',
+    '  N.3.1 [note] Topic',
+    '    N.3.1.1 [note] about T.2, but nested',
+    '      N.3.1.1.1 [note] deep, see N.3.1.1',
+  ])
+  expect(after.items.find(i => i.id === 'T.2')!.description).toBe('see N.3.1.1.1, N.2.3 and N.2.1.1')
+  expect(renames.get('N.2.1.1')).toBe('N.3.1.1.1')
+})
+
+test('a decision note answers a decision only when it names that one alone, unanswered, and no other note names it', () => {
+  const decision = (id: string, more: Record<string, unknown> = {}) => old_item(id, 'T.1', `Q ${id}`, { kind: 'decision', status: 'waiting', ...more })
+  const state = old_tree(
+    [
+      old_item('T.1', null, 'One'),
+      decision('D.1.1', { description: 'Which?' }),
+      decision('D.1.2', { status: 'done', note: 'A' }),
+      decision('D.1.3'),
+      decision('D.1.4', { status: 'dropped' }),
+      decision('D.1.5'),
+      old_item('T.2', null, 'Two'),
+    ],
+    [
+      old_note('N.1', 'B, since A is slow.\nMeasured.', { kind: 'decision', title: 'Answer to D.1.1' }),
+      old_note('N.1.1', 'the numbers'),
+      old_note('N.2', 'D.1.2 stays A', { kind: 'decision' }),
+      old_note('N.3', 'D.1.3: yes', { kind: 'decision' }),
+      old_note('N.4', 'more on D.1.3'),
+      old_note('N.5', 'D.1.4: no longer', { kind: 'decision' }),
+      old_note('N.6', 'D.1.5 and T.2 go together', { kind: 'decision' }),
+      old_note('N.7', 'Ship weekly', { kind: 'decision', title: 'Rhythm' }),
+      old_note('N.8', 'Only T.2 is frozen', { kind: 'decision' }),
+      old_note('N.4.1', 'under a note', { kind: 'decision' }),
+      old_note('N.9', '', { kind: 'decision', title: 'No text' }),
+    ],
+  )
+  const { after, lines } = loads(state, 2)
+  expect(lines).toEqual([
+    'T.1 [waiting; shows pending decision from below] One',
+    '  D.1.1 [decision, done] Q D.1.1 (Answer to D.1.1)',
+    '    N.1.1.1 [note] the numbers',
+    '  D.1.2 [decision, done] Q D.1.2 (A)',
+    '    D.1.2.1 [decision, done] D.1.2 stays A',
+    '  D.1.3 [decision, waiting] Q D.1.3',
+    '    D.1.3.1 [decision, done] D.1.3: yes',
+    '  D.1.4 [decision, dropped] Q D.1.4 (no longer)',
+    '  D.1.5 [decision, waiting] Q D.1.5',
+    '  N.1.6 [note] more on D.1.3',
+    '    D.1.6.1 [decision, done] under a note',
+    '  D.1.7 [decision, done] Rhythm (Ship weekly)',
+    '  D.1.8 [decision, done] No text',
+    'T.2 [open] Two',
+    '  D.2.1 [decision, done] D.1.5 and T.2 go together',
+    '  D.2.2 [decision, done] Only T.2 is frozen',
+  ])
+  // each merged note's text is in its item
+  expect(after.items.find(i => i.id === 'D.1.1')!.description).toBe('Which?\n\nAnswer to D.1.1\n\nB, since A is slow.\nMeasured.')
+  expect(after.items.find(i => i.id === 'D.1.4')!.description).toBe('D.1.4: no longer')
+})
+
+test('panes with no notes, no task, no item or unusual items load whole', () => {
+  // the first panes had letter ids and neither uids nor notes
+  const letters = loads({ items: [old_item('a', null, 'One', { description: 'see a1' }), old_item('a1', 'a', 'Step'), old_item('b', null, 'Two')], roots: 2, counters: { a: 1 } })
+  expect(letters.lines).toEqual(['T.1 [open] One', '  T.1.1 [open] Step', 'T.2 [open] Two'])
+  expect(letters.after.items[0]!.description).toBe('see T.1.1')
+  // then n1, n2 beside t1.1
+  const lower = loads({ items: [old_item('t1', null, 'One', { note: 'n2' }), old_item('t1.1', 't1', 'Step')], roots: 1, counters: {}, notes: [old_note('n1', 'on t1.1'), old_note('n2', 'plain')], noteCount: 2 })
+  expect(lower.lines).toEqual(['T.1 [open] One (N.1.2)', '  T.1.1 [open] Step', '    N.1.1.1 [note] on T.1.1', '  N.1.2 [note] plain'])
+
+  expect(loads(old_tree([], [old_note('N.1', 'a'), old_note('N.1.1', 'b'), old_note('N.2', 'c', { kind: 'decision' })])).lines).toEqual(['N.1 [note] a', '  N.1.1 [note] b', 'D.2 [decision, done] c'])
+  expect(loads(old_tree([old_item('D.1', null, 'Q', { kind: 'decision', status: 'waiting' })], [old_note('N.1', 'plain')])).lines).toEqual(['D.1 [decision, waiting] Q', 'N.2 [note] plain'])
+  expect(loads(old_tree([], [])).lines).toEqual([])
+
+  // a task saved with kind note, an item whose parent is gone, two that lie under each other, and two notes with one id
+  const odd = old_tree(
+    [old_item('T.1', null, 'Kept as a task', { kind: 'note', status: 'active' }), old_item('T.2', 'T.9', 'Adrift'), old_item('T.3', 'T.4', 'Round'), old_item('T.4', 'T.3', 'About')],
+    [old_note('N.1', 'one'), old_note('N.1', 'two'), old_note('N.1.1', 'under one'), { id: 'N.3', kind: 'note' }],
+  )
+  const { lines } = loads(odd)
+  expect(lines).toHaveLength(8)
+  expect(lines[0]).toBe('T.1 [active] Kept as a task')
+  for (const word of ['Adrift', 'Round', 'About', 'one', 'two', 'under one']) expect(lines.filter(line => line.endsWith(`] ${word}`))).toHaveLength(1)
+})
+
+test('a pane with thousands of items and notes loads whole and in time', { timeoutMs: SLOW_RUNNER_MS }, () => {
+  const items = Array.from({ length: 2000 }, (_, k) => (k % 10 === 0 ? old_item(`T.${k / 10 + 1}`, null, `Task ${k}`) : old_item(`T.${Math.floor(k / 10) + 1}.${k % 10}`, `T.${Math.floor(k / 10) + 1}`, `Step ${k}`)))
+  const notes = Array.from({ length: 3000 }, (_, k) => old_note(k % 3 === 2 ? `N.${k - 1}.1` : `N.${k + 1}`, `Text ${k} on T.${(k % 200) + 1} ${'x'.repeat(200)}`, k % 7 === 0 ? { kind: 'decision' } : { title: `Note ${k}` }))
+  const start = Date.now()
+  const { after } = loads(old_tree(items, notes))
+  expect(Date.now() - start).toBeLessThan(SLOW_RUNNER_MS)
+  const text = words_in(after.items)
+  for (let k = 0; k < notes.length; k += 97) expect(text).toContain(`Text ${k} on`)
+})
+
+test('comments, explanations, answers and settings of an old pane stay, and open rows follow their notes', () => {
+  const old = {
+    tasks: old_tree([old_item('T.1', null, 'One', { comments: [{ by: 'person', text: 'see N.1' }], explanation: 'why N.1', status: 'done' })], [old_note('N.1', 'a')]),
+    expanded: ['T.1', 'N.1'],
+    folded: ['N.1'],
+    showDone: false,
+    noteKind: 'decision' as const,
+    asked: ['x'],
+  }
+  old.tasks.pendingDelete = ['T.1']
+  const saved = migrate_saved(old)
+  expect(saved).toMatchObject({ expanded: ['T.1', 'N.1.1'], folded: ['N.1.1'], showDone: false, noteKind: 'decision', asked: ['x'] })
+  expect(saved.tasks.items[0]).toMatchObject({ comments: [{ by: 'person', text: 'see N.1.1' }], explanation: 'why N.1.1', status: 'done' })
+  expect(saved.tasks.pendingDelete).toEqual(['T.1'])
+  expect(migrate_saved(saved)).toBe(saved)
+})
+
+// What 0.61.2 does with the saved form: it renumbers the items, and spreads every item and note it changes.
+const older_window = (saved: any, change: (state: any) => void): any => {
+  const state = JSON.parse(JSON.stringify(saved))
+  change(state)
+  return { items: state.items, roots: state.roots, counters: state.counters, notes: state.notes, noteCount: state.noteCount }
+}
+
+test('a window on 0.61.2 sees every note of a pane this version saved, and what it changes is taken over', () => {
+  const tree = apply(EMPTY, [
+    { op: 'add', title: 'One' },
+    { op: 'add', parent: 'T.1', title: 'Step' },
+    { op: 'note', parent: 'T.1.1', title: 'On the step', text: 'a' },
+    { op: 'note', parent: 'N.1.1.1', text: 'nested' },
+    { op: 'note', parent: 'N.1.1.1', kind: 'decision', text: 'made here' },
+    { op: 'note', parent: '', title: 'Whole', text: 'c' },
+    { op: 'add', parent: 'T.1', title: 'After the note, see N.1.2' },
+    { op: 'add', title: 'Two' },
+  ]).state
+  const saved = to_lists(tree)
+  // its cards: tasks and decisions as a tree without gaps in the parents, and each note once
+  expect(saved.items.map(i => `${i.id} under ${i.parent}`)).toEqual(['T.1 under null', 'T.1.1 under T.1', 'D.1.1.1.2 under T.1.1', 'T.1.3 under T.1', 'T.2 under null'])
+  expect(saved.notes!.map(n => `${n.id} ${n.title ?? ''} ${n.text}`)).toEqual(['N.1.1.1 On the step a', 'N.1.1.1.1  nested', 'N.1.2 Whole c'])
+  expect(to_lists(saved)).toBe(saved)
+  // the number after noteCount is free, also as the start of another note's id
+  expect(saved.noteCount).toBe(1)
+
+  // nothing changed there, apart from the ids it closed up
+  const renumbered = older_window(saved, s => {
+    s.items.find((i: any) => i.id === 'T.1.3').id = 'T.1.2'
+    s.items.find((i: any) => i.id === 'D.1.1.1.2').id = 'D.1.1.1'
+  })
+  expect(tree_lines(renumbered)).toEqual(plain_outline(tree.items))
+
+  // it adds, moves, removes and rewrites notes, and deletes a task with a note under it
+  const changed = older_window(saved, s => {
+    s.notes.push({ id: 'N.2', kind: 'note', text: 'new, on T.2' }, { id: 'N.2.1', kind: 'decision', text: 'under the new one' }, { id: 'N.3', kind: 'note', text: 'plain' })
+    s.notes.find((n: any) => n.id === 'N.1.2').id = 'N.2.2'
+    s.notes.find((n: any) => n.id === 'N.1.1.1').text = 'rewritten'
+    s.items = s.items.filter((i: any) => !['T.1.1', 'D.1.1.1.2'].includes(i.id))
+    s.noteCount = 3
+  })
+  expect(tree_lines(changed)).toEqual([
+    'T.1 [open] One',
+    '  T.1.1 [open] After the note, see N.2.1.2',
+    '  N.1.2 [note] On the step',
+    '    N.1.2.1 [note] nested',
+    '  N.1.3 [note] plain',
+    'T.2 [open] Two',
+    '  N.2.1 [note] new, on T.2',
+    '    D.2.1.1 [decision, done] under the new one',
+    '    N.2.1.2 [note] Whole',
+  ])
+  expect(to_tree(changed).state.items.find(i => i.id === 'N.1.2')!.description).toBe('rewritten')
+})
+
+test('the file of the earlier layout is kept beside the pane once, is never taken for a pane, and goes with the conversation', async ($, on) => {
+  const old = pane_with('First')
+  old.tasks.notes = [old_note('N.1', 'keep me')]
+  const text = JSON.stringify(old, null, 1)
+  const kept = `${PANES}/panes/old.before-line-items.json`
+  const disk = new_disk({ [pane_file('old')]: text })
+  const { toasts } = starts(on, 'old', disk)
+  await $.session.start(START)
+  await run($, [])
+  // reading the pane writes nothing
+  expect(disk.files[pane_file('old')]).toBe(text)
+  expect(disk.files[kept]).toBeUndefined()
+
+  await run($, [{ op: 'add', title: 'More' }])
+  expect(disk.files[kept]).toBe(text)
+  expect(JSON.parse(disk.files[pane_file('old')]!).tasks).toMatchObject({ counters: { layout: LAYOUT }, notes: [{ id: 'N.1.1', text: 'keep me' }] })
+  await run($, [{ op: 'remove', id: 'N.1.1', uid: 2 }])
+  expect(disk.files[kept]).toBe(text)
+  expect(toasts).toEqual([])
+
+  // a pane an older window saved over it does not replace the copy
+  const panes = folder_on(disk)
+  put(disk, pane_file('old'), JSON.stringify(pane_with('Older')))
+  await save_session(panes, 'old', pane_with('Newest'))
+  expect(disk.files[kept]).toBe(text)
+
+  await remove_dead_drafts(panes, Date.now() + 2 * 24 * 60 * 60 * 1000)
+  expect(await list_session_ids(panes)).toEqual(['old'])
+  expect(disk.files[kept]).toBe(text)
+  await delete_session(panes, 'old')
+  expect(names_in(disk, `${PANES}/panes`)).toEqual([])
+})
+
+test('a pane is not saved in the new layout while the old file cannot be kept', async () => {
+  const text = JSON.stringify(pane_with('First'))
+  const disk = new_disk({ [pane_file('A')]: text })
+  disk.before = (call, path) => {
+    if (call === 'link' && path.includes('before-line-items')) throw new Error('ENOSPC')
+  }
+  await expect(save_session(folder_on(disk), 'A', pane_with('Second'))).rejects.toThrow('ENOSPC')
+  expect(disk.files[pane_file('A')]).toBe(text)
+  expect(names_in(disk, `${PANES}/panes`)).toEqual(['A.json'])
+  // a pane saved in this layout from the start has no copy
+  disk.before = () => undefined
+  await save_session(folder_on(disk), 'B', pane_with('New'))
+  await save_session(folder_on(disk), 'B', pane_with('Newer'))
+  expect(beside(disk, 'B')).toEqual([])
+  expect(disk.files[`${PANES}/panes/B.before-line-items.json`]).toBeUndefined()
+})
+
+test('Claude is told the new note ids when an old pane opens, and nothing of them the next time', async ($, on) => {
+  const old = pane_with('First')
+  old.tasks.notes = [old_note('N.1', 'keep me')]
+  const disk = new_disk({ [pane_file('old')]: JSON.stringify(old) })
+  let session = 'old'
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: session }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  use_disk(on, disk)
+  shared_store(on, {})
+  mock.clock(on)
+  const rows = mock.session(on)
+  await $.session.start(START)
+  expect(words_in(rows.appended())).toMatch(/so their ids changed: N.1 → N.1.1\./)
+  await run($, [{ op: 'add', title: 'More' }])
+  const told = rows.appended().length
+  session = 'other'
+  await run($, [])
+  session = 'old'
+  await run($, [])
+  const later = words_in(rows.appended().slice(told))
+  expect(later).toMatch(/restored after a restart/)
+  expect(later).not.toMatch(/ids changed/)
+})
+
+test('a window that reloads the plugin from 0.61 with a pane in memory keeps its notes, files them, and keeps the old file', async ($, on) => {
+  const pane = pane_with('First')
+  pane.tasks.notes = [old_note('N.1', 'keep me'), old_note('N.2', 'on T.1', { kind: 'decision' })]
+  const text = JSON.stringify(pane)
+  const disk = new_disk({ [pane_file('X')]: text })
+  const { toasts } = starts(on, 'X', disk)
+  use_memory(on, { tasks: { value: pane.tasks, version: 1 } })
+  await $.session.start(START)
+  expect(await run($, [])).toMatch(/T.1 \[open\] First\n  N.1.1 \[note \d+\] keep me\n  D.1.2 \[decision, done\] on T.1/)
+  expect(JSON.parse(disk.files[pane_file('X')]!).tasks.notes).toMatchObject([{ id: 'N.1.1', text: 'keep me' }])
+  expect(disk.files[`${PANES}/panes/X.before-line-items.json`]).toBe(text)
+  expect(beside(disk, 'X')).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+// ---------------------------------------------------------------- the rules that keep the tree ordered and shallow
+
+test('one task is active at a time, its parents aside, and the answer names the other', () => {
+  const start = apply(EMPTY, [
+    { op: 'add', title: 'One', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'Step', status: 'active' },
+    { op: 'add', title: 'Two', status: 'active' },
+  ])
+  expect(start.state.items.map(i => i.status)).toEqual(['active', 'active', 'open'])
+  expect(start.lines.at(-1)).toBe('T.2 not set active: T.1 (One) is active, and one task is active at a time; set that one done, waiting or open first')
+  const refused = apply(start.state, [{ op: 'update', id: 'T.2', status: 'active', note: 'soon' }])
+  expect(refused.state.items[2]).toMatchObject({ status: 'open', note: 'soon' })
+  // moved under the active one it is a step of it, and a second step is still refused
+  const moved = apply(start.state, [{ op: 'update', id: 'T.2', status: 'active', parent: 'T.1' }])
+  expect(moved.lines.join('\n')).toMatch(/T.1.2 not set active: T.1.1 \(Step\) is active/)
+  const next = apply(start.state, [{ op: 'update', id: 'T.1.1', status: 'done' }, { op: 'update', id: 'T.1', status: 'waiting' }, { op: 'update', id: 'T.2', status: 'active' }])
+  expect(next.state.items.map(i => i.status)).toEqual(['waiting', 'done', 'active'])
+  // rows the plugin keeps itself, and what an old pane has active already, stand
+  const kept = apply(start.state, [{ op: 'add', title: 'Run', status: 'active', ref: 'bg:1' }]).state
+  expect(kept.items.at(-1)!.status).toBe('active')
+  const clicked = pane_act({ tasks: start.state, expanded: [], showDone: true }, { type: 'run', id: 'T.2' }, CLAUDE_CODE_HOST)
+  expect(clicked.saved.tasks.items[2]!.status).toBe('open')
+  expect(clicked.effects).toEqual([{ type: 'submit', text: 'T.2 (Two): start working on this task now. T.1 (One) is still active: set it done, waiting or open, then set T.2 active.' }])
+})
+
+test('an item too deep is refused with the place where it fits; the depth is a setting', () => {
+  const chain = (n: number): any[] => Array.from({ length: n }, (_, k) => ({ op: 'add', title: `L${k + 1}`, ...(k === 0 ? {} : { parent: `T${'.1'.repeat(k)}` }) }))
+  const deep = apply(EMPTY, chain(6))
+  expect(deep.state.items).toHaveLength(5)
+  expect(deep.lines.at(-1)).toBe('skipped "L6": items nest at most 4 levels below a top task; it fits under T.1.1.1.1 (L4)')
+  expect(apply(deep.state, [{ op: 'note', parent: 'T.1.1.1.1.1', text: 'x' }]).lines[0]).toMatch(/skipped note "x": .*fits under T.1.1.1.1 /)
+  // a note the plugin files is a leaf and exempt
+  const filed = apply(apply(deep.state, [{ op: 'update', id: 'T.1.1.1.1.1', status: 'active' }]).state, [{ op: 'note', text: 'filed' }])
+  expect(filed.lines).toEqual(['added N.1.1.1.1.1.1 [note 6] under T.1.1.1.1.1 (L5)'])
+
+  const branch = apply(deep.state, [{ op: 'add', title: 'B' }, { op: 'add', parent: 'T.2', title: 'B1' }]).state
+  expect(apply(branch, [{ op: 'update', id: 'T.2', parent: 'T.1.1.1.1' }]).lines[0]).toMatch(/skipped: T.2 not moved under T.1.1.1.1: .*it fits under T.1.1.1 /)
+  const set = pane_act({ tasks: branch, expanded: [], showDone: true }, { type: 'setting', key: 'maxDepth', value: 2 }, CLAUDE_CODE_HOST).saved
+  // what lies deeper already stays, and can be worked on
+  expect(set.tasks.items).toHaveLength(7)
+  const lower = apply(set.tasks, [{ op: 'update', id: 'T.1.1.1.1', title: 'L4b' }, { op: 'add', parent: 'T.1.1.1', title: 'No' }, { op: 'update', id: 'T.1.1.1.1', parent: 'T.1.1.1', position: 1 }])
+  expect(lower.lines).toEqual(['updated T.1.1.1.1', 'skipped "No": items nest at most 2 levels below a top task; it fits under T.1.1 (L2)', 'updated T.1.1.1.1'])
+  expect(lower.state.maxDepth).toBe(2)
+  expect(to_tree(to_lists(lower.state)).state.maxDepth).toBe(2)
+})
+
+test('several ops of one call name notes by the ids from before it, so no other note is removed or rewritten', () => {
+  const s = apply(EMPTY, ['a', 'b', 'c', 'd'].map(text => ({ op: 'note', text }) as const)).state
+  const done = apply(s, [{ op: 'remove', id: 'N.1', uid: 1 }, { op: 'remove', id: 'N.2', uid: 2 }, { op: 'update', id: 'N.4', uid: 4, note: 'D' }, { op: 'remove', id: 'N.1', uid: 1 }])
+  expect(done.state.items.map(i => i.description)).toEqual(['c', 'D'])
+  expect(done.lines.at(-1)).toMatch(/skipped: no item N.1 \(removed above\)/)
+  // a decision under a removed note moves up
+  const under = apply(s, [{ op: 'note', kind: 'decision', parent: 'N.2', text: 'made' }, { op: 'remove', id: 'N.2', uid: 2 }]).state
+  expect(under.items.map(i => `${i.id} ${i.kind}`)).toEqual(['N.1 note', 'N.2 note', 'N.3 note', 'D.4 decision'])
+  // the view's second click for the same note finds another one there
+  const pane = { tasks: s, expanded: [], showDone: true }
+  const once = pane_act(pane, { type: 'removeNote', id: 'N.1', uid: 1 }, CLAUDE_CODE_HOST).saved
+  expect(pane_act(once, { type: 'removeNote', id: 'N.1', uid: 1 }, CLAUDE_CODE_HOST)).toEqual({ saved: once, effects: [] })
+})
+
+// ---------------------------------------------------------------- no note is lost through an id that moved
+
+const ids_of = (state: any) => state.items.map((i: any) => `${i.id} ${i.title}`)
+// T.1 with the notes one to four (uids 2 to 5), and T.2 (uid 6)
+const four_notes = () => apply(EMPTY, [{ op: 'add', title: 'Work' }, ...['one', 'two', 'three', 'four'].map(title => ({ op: 'note', parent: 'T.1', title, text: `${title} body` }) as const), { op: 'add', parent: '', title: 'Other' }]).state
+const saved_as = (tasks: any) => ({ tasks, expanded: [], showDone: true }) as any
+
+test('a confirmed delete removes what the request showed; what came under it since moves up and stays', () => {
+  // filed there by this version when it opened the pane
+  const old = { ...old_tree([old_item('T.1', null, 'Old work'), old_item('T.2', null, 'Rest')], [old_note('N.1', 'the wishes, for T.1')]), pendingDelete: ['T.1'] }
+  const opened = to_tree(old).state
+  expect(ids_of(opened)).toEqual(['T.1 Old work', 'T.2 Rest', 'N.1.1 '])
+  expect(delete_request(opened)).toBe('T.1 (Old work). What is not part of the request stays: 1 note.')
+  const done = confirm_delete(opened)
+  expect(done.deleted.map(i => i.id)).toEqual(['T.1'])
+  expect(done.state.items.map(i => `${i.id} ${i.title}${i.description}`)).toEqual(['T.1 Rest', 'N.1.1 the wishes, for T.1'])
+  // with nothing else in the pane the note stands at the top
+  expect(ids_of(confirm_delete(to_tree({ ...old, items: old.items.slice(0, 1) }).state).state)).toEqual(['N.1 '])
+
+  // the answer of a decision that was to go stays a decision of its own
+  const asked = { ...old_tree([old_item('T.1', null, 'Work'), old_item('D.1.1', 'T.1', 'Which?', { kind: 'decision', status: 'waiting' })], [old_note('N.1', 'D.1.1: the second, since it is quick', { kind: 'decision' })]), pendingDelete: ['D.1.1'] }
+  expect(JSON.stringify(confirm_delete(to_tree(asked).state).state)).toMatch(/the second, since it is quick/)
+
+  // added after the request, under a step of it, with work of its own below
+  let s = apply(EMPTY, [{ op: 'add', title: 'Keep' }, { op: 'add', parent: 'T.1', title: 'Go' }, { op: 'add', parent: 'T.1.1', title: 'Step' }, { op: 'note', parent: 'T.1.1', title: 'shown', text: 'x' }, { op: 'delete', ids: ['T.1.1'] }]).state
+  expect(delete_request(s)).toBe('T.1.1 (Go), with 1 task and 1 note under it.')
+  s = apply(s, [{ op: 'note', parent: 'T.1.1.1', title: 'late', text: 'y' }, { op: 'note', parent: 'N.1.1.1.1', title: 'under late', text: 'z' }, { op: 'add', kind: 'decision', parent: 'N.1.1.2', title: 'late too', options: ['a'] }]).state
+  expect(delete_request(to_lists(s))).toBe('T.1.1 (Go), with 1 task and 1 note under it. What is not part of the request stays: 1 decision and 2 notes.')
+  const pressed = pane_act(saved_as(s), { type: 'confirmDelete' }, CLAUDE_CODE_HOST)
+  expect(ids_of(pressed.saved.tasks)).toEqual(['T.1 Keep', 'N.1.1 late', 'N.1.1.1 under late', 'D.1.2 late too'])
+  expect(pressed.effects).toEqual([{ type: 'tell', text: 'The person confirmed deleting T.1.1, T.1.1.1, N.1.1.2 from the conversation pane; they are gone. This renumbered N.1.1.1.1 → N.1.1, D.1.1.2.1 → D.1.2 (with what is under them).' }])
+})
+
+test('a step that came under a task after the request takes its place, and the folds still follow', () => {
+  const s = apply(EMPTY, [{ op: 'add', title: 'Rest' }, { op: 'add', title: 'Go', status: 'done' }, { op: 'delete', ids: ['T.2'] }, { op: 'add', parent: 'T.2', title: 'Late', status: 'done' }, { op: 'add', parent: 'T.2.1', title: 'Late step', status: 'done' }]).state
+  const pressed = pane_act({ ...saved_as(s), folded: ['T.2.1'] }, { type: 'confirmDelete' }, CLAUDE_CODE_HOST).saved
+  expect(ids_of(pressed.tasks)).toEqual(['T.1 Rest', 'T.2 Late', 'T.2.1 Late step'])
+  expect(pressed.folded).toEqual(['T.2'])
+})
+
+test('a click on Delete covers the request as the view drew it, not what was added to it since', () => {
+  const drawn = apply(four_notes(), [{ op: 'delete', ids: ['N.1.1'] }]).state
+  const now = apply(drawn, [{ op: 'delete', ids: ['N.1.3'] }]).state
+  const click = as_drawn({ type: 'confirmDelete' }, to_lists(drawn))
+  expect(click).toEqual({ type: 'confirmDelete', uids: [2] })
+  const { saved } = pane_act(saved_as(now), click, CLAUDE_CODE_HOST)
+  expect(ids_of(saved.tasks)).toEqual(['T.1 Work', 'N.1.1 two', 'N.1.2 three', 'N.1.3 four', 'T.2 Other'])
+  expect(saved.tasks.pendingDelete).toEqual(['N.1.2'])
+})
+
+test('the ops of one call name items by the ids from before it, after a move and an add in between too', () => {
+  const s = four_notes()
+  // regrouped and cleaned up in one call
+  const moved = apply(s, [{ op: 'update', id: 'N.1.1', parent: 'T.2' }, { op: 'remove', id: 'N.1.3', uid: 4 }, { op: 'update', id: 'N.1.2', uid: 3, note: 'two, rewritten' }])
+  expect(moved.state.items.map(i => `${i.id} ${i.title}: ${i.description}`)).toEqual(['T.1 Work: ', 'N.1.1 two: two, rewritten', 'N.1.2 four: four body', 'T.2 Other: ', 'N.2.1 one: one body'])
+  // placed first, so the rest moves down
+  const placed = apply(s, [{ op: 'note', parent: 'T.1', position: 1, title: 'zero', text: '' }, { op: 'remove', id: 'N.1.1', uid: 2 }, { op: 'update', id: 'N.1.5', title: 'free before, so there is none' }])
+  expect(ids_of(placed.state)).toEqual(['T.1 Work', 'N.1.1 zero', 'N.1.2 two', 'N.1.3 three', 'N.1.4 four', 'T.2 Other'])
+  // a task or decision as well, by either letter, as id, as parent and in a request to delete
+  const tasks = apply(EMPTY, [{ op: 'add', title: 'A' }, { op: 'add', title: 'B' }, { op: 'add', kind: 'decision', title: 'C?', options: ['x'] }]).state
+  const all = apply(tasks, [{ op: 'add', title: 'First', position: 1 }, { op: 'update', id: 'T.2', status: 'done' }, { op: 'update', id: 'T.3', note: 'x' }, { op: 'note', parent: 'T.1', title: 'of A', text: '' }, { op: 'delete', ids: ['T.1'] }])
+  expect(all.state.items.map(i => `${i.id} ${i.title} ${i.status} ${i.note}`.trim())).toEqual(['T.1 First open', 'T.2 A open', 'T.3 B done', 'D.4 C? waiting x', 'N.2.1 of A done'])
+  expect(all.state.pendingDelete).toEqual(['T.2', 'N.2.1'])
+  // an id that was free before the call is the item the call added
+  expect(ids_of(apply(tasks, [{ op: 'add', title: 'D' }, { op: 'add', parent: 'T.4', title: 'D1' }]).state).at(-1)).toBe('T.4.1 D1')
+})
+
+test('an id that the call gave out stays with its item for the rest of the call', () => {
+  const old = (n: number) => apply(EMPTY, Array.from({ length: n }, (_, k) => ({ op: 'add', title: `old${k + 1}` }) as const)).state
+  // a new section, and the tasks that go into it
+  const section = apply(old(4), [{ op: 'add', title: 'SECTION' }, { op: 'update', id: 'T.1', parent: 'T.5' }, { op: 'update', id: 'T.2', parent: 'T.5' }])
+  expect(ids_of(section.state)).toEqual(expect.arrayContaining(['T.1 old3', 'T.2 old4', 'T.3 SECTION', 'T.3.1 old1', 'T.3.2 old2']))
+  const first = apply(old(2), [{ op: 'add', title: 'NEW' }, { op: 'add', title: 'FIRST', position: 1 }, { op: 'update', id: 'T.3', status: 'done', note: 'x' }])
+  expect(first.state.items.map(i => `${i.id} ${i.title} ${i.status} ${i.note}`.trim())).toEqual(['T.1 FIRST open', 'T.2 old1 open', 'T.3 old2 open', 'T.4 NEW done x'])
+  // notes, and by the letter of another kind
+  const topic = apply(four_notes(), [{ op: 'note', parent: 'T.1', title: 'topic', text: '' }, { op: 'remove', id: 'N.1.1', uid: 2 }, { op: 'note', parent: 'N.1.5', title: 'below', text: '' }])
+  expect(topic.lines.at(-1)).toMatch(/^added N.1.4.1 \[note \d+\] under N.1.4 \(topic\)$/)
+  const asked = apply(old(1), [{ op: 'add', kind: 'decision', title: 'Q?', options: ['a'] }, { op: 'add', title: 'FIRST', position: 1 }, { op: 'update', id: 'T.2', note: 'answer' }])
+  expect(asked.state.items.find(i => i.note === 'answer')!.title).toBe('Q?')
+  // a move gives an id out too, and the later of two holds
+  const moved = apply(old(3), [{ op: 'update', id: 'T.3', parent: 'T.1' }, { op: 'add', parent: 'T.1', title: 'before it', position: 1 }, { op: 'update', id: 'T.1.1', status: 'done' }])
+  expect(moved.state.items.find(i => i.status === 'done')!.title).toBe('before it')
+  const kept = apply(old(3), [{ op: 'update', id: 'T.3', parent: 'T.1' }, { op: 'add', title: 'FIRST', position: 1 }, { op: 'update', id: 'T.1.1', status: 'done' }])
+  expect(kept.state.items.find(i => i.status === 'done')!.title).toBe('old3')
+  const twice = apply(old(2), [{ op: 'add', title: 'A' }, { op: 'add', title: 'B', position: 3 }, { op: 'update', id: 'T.3', status: 'done' }])
+  expect(twice.state.items.find(i => i.status === 'done')!.title).toBe('B')
+  // an item put first has an id that was taken, which the answer shows by the parent
+  expect(apply(old(2), [{ op: 'add', title: 'FIRST', position: 1 }, { op: 'add', parent: 'T.1', title: 'child' }]).lines.at(-1)).toBe('added T.2.1 under T.2 (old1)')
+  expect(TOOL_DESCRIPTION).toMatch(/All ops of a call name items by the ids from before it/)
+})
+
+test('a request to delete follows its notes over a window on 0.61.2', () => {
+  const staged = (id: string) => to_lists(apply(four_notes(), [{ op: 'delete', ids: [id] }]).state)
+  const removed = older_window(staged('N.1.1'), s => (s.notes = s.notes.filter((n: any) => n.id !== 'N.1.1')))
+  const request = (saved: any, pendingDelete: string[]) => to_tree({ ...saved, pendingDelete }).state
+  expect(request(removed, ['N.1.1']).pendingDelete).toBeUndefined()
+  // the last one removed, and a new one that got its id
+  const taken = older_window(staged('N.1.4'), s => {
+    s.notes = [...s.notes.filter((n: any) => n.id !== 'N.1.4'), { id: 'N.1.4', kind: 'note', text: 'new' }]
+  })
+  expect(request(taken, ['N.1.4']).pendingDelete).toBeUndefined()
+  // moved, and among others that shift
+  const moved = request(older_window(staged('N.1.3'), s => {
+    s.notes.find((n: any) => n.id === 'N.1.3').id = 'N.2'
+    s.notes = s.notes.filter((n: any) => n.id !== 'N.1.1')
+  }), ['N.1.3'])
+  expect(moved.items.filter(i => moved.pendingDelete?.includes(i.id)).map(i => i.title)).toEqual(['three'])
+  expect(to_tree(staged('N.1.3')).state.pendingDelete).toEqual(['N.1.3'])
+})
+
+test('a pane whose items lie under each other in a circle opens with all of them, and no function of the tree loops on it', () => {
+  const circle = old_tree([old_item('T.1', 'T.2', 'a', { status: 'done' }), old_item('T.2', 'T.1', 'b', { status: 'active' }), old_item('T.3', 'T.1', 'c', { status: 'done' }), old_item('T.4', 'T.4', 'd', { status: 'done' })])
+  const { state } = to_tree({ ...circle, pendingDelete: ['T.1', 'T.2'] })
+  expect(outline(tree_of(state.items)).map(line => line.replace(/^ *\S+ .*\] /, '')).sort()).toEqual(['a', 'b', 'c', 'd'])
+  expect(confirm_delete(state).state.items.map(i => i.title).sort()).toEqual(['c', 'd'])
+  // as it came
+  confirm_delete({ ...circle, pendingDelete: ['T.1', 'T.2'] })
+  confirm_delete({ ...circle, pendingDelete: ['T.1'] })
+  delete_request({ ...circle, pendingDelete: ['T.1', 'T.2'] })
+  subagent_brief({ ...circle, maxDepth: 0 })
+  with_tasks(saved_as(circle), s => apply(s, [{ op: 'update', id: 'T.1', status: 'done' }]).state, CLAUDE_CODE_HOST)
+  apply(circle, [{ op: 'update', id: 'T.3', parent: '' }])
+  pick_handoff(circle, ['T.1'])
+  issue_draft(circle, circle.items[0])
+})
+
+test('a confirmed delete keeps the folds of the items that take the ids over', async ($, on) => {
+  const pane = pane_with('Clutter')
+  pane.tasks.items.push(old_item('T.2', null, 'Current', { uid: 8 }), old_item('T.2.1', 'T.2', 'Step', { uid: 9 }))
+  Object.assign(pane, { expanded: ['T.1', 'T.2'], folded: ['T.2'] })
+  pane.tasks.pendingDelete = ['T.1']
+  const disk = new_disk({ [pane_file('X')]: JSON.stringify(pane) })
+  starts(on, 'X', disk)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'delete-tasks-yes' })
+  await ui.unmount()
+  await run($, [{ op: 'update', id: 'T.1', note: 'x' }])
+  expect(JSON.parse(disk.files[pane_file('X')]!)).toMatchObject({ expanded: ['T.1'], folded: ['T.1'] })
+})
+
+test('a handoff names items by the ids from before its call too', async ($, on) => {
+  quiet(on, 'src')
+  mock.store(on)
+  mock.clock(on, { now: 1000 })
+  on('session.cwd', () => ({ value: '/r' }))
+  on('session.surfaces', () => ({ value: ['vscode'] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never)
+  await run($, [{ op: 'add', title: 'Work' }, { op: 'note', parent: 'T.1', title: 'one', text: '' }, { op: 'note', parent: 'T.1', title: 'two', text: '' }, { op: 'note', parent: 'T.1', title: 'three', text: '' }])
+  const said = await run($, [{ op: 'remove', id: 'N.1.1', uid: 2 }, { op: 'handoff', text: 'Go', ids: ['N.1.3'] }])
+  expect(said).toMatch(/N.1.2 load into its pane then/)
+})
+
+test('Claude is told the ids that a click of the person moved', async ($, on) => {
+  const note = pane_act(saved_as(four_notes()), { type: 'removeNote', id: 'N.1.2', uid: 3 }, CLAUDE_CODE_HOST)
+  expect(note.effects).toEqual([{ type: 'tell', text: 'The person removed note N.1.2 from the conversation pane. This renumbered N.1.3 → N.1.2, N.1.4 → N.1.3 (with what is under them).' }])
+  expect(pane_act(saved_as(four_notes()), { type: 'removeNote', id: 'N.1.4', uid: 5 }, CLAUDE_CODE_HOST).effects).toEqual([{ type: 'tell', text: 'The person removed note N.1.4 from the conversation pane.' }])
+  // the clicks that move nothing
+  for (const action of [{ type: 'addTask', text: 'New' }, { type: 'addNote', text: 'New' }, { type: 'done', id: 'T.1' }, { type: 'drop', id: 'T.1' }, { type: 'run', id: 'T.1' }, { type: 'comment', id: 'T.1', text: 'x' }, { type: 'keepDelete' }] as const) {
+    const before = four_notes()
+    expect(ids_of(pane_act(saved_as(before), action, CLAUDE_CODE_HOST).saved.tasks).slice(0, 5)).toEqual(ids_of(before).slice(0, 5))
+  }
+
+  // the plugin's own pane; two presses before it is drawn again remove the two notes that were pressed
+  quiet(on)
+  const rows = mock.session(on)
+  await run($, [{ op: 'add', title: 'Work' }, ...['one', 'two', 'three'].map(title => ({ op: 'note', parent: 'T.1', title, text: '' })), { op: 'add', parent: '', title: 'Clutter' }, { op: 'add', title: 'Last' }, { op: 'delete', ids: ['T.2'] }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await Promise.all([ui.press({ key: 'unnote-N.1.1' }), ui.press({ key: 'unnote-N.1.2' })])
+  expect(await run($, [])).toMatch(/T.1 \[open\] Work\n  N.1.1 \[note 4\] three\nT.2/)
+  await ui.press({ key: 'delete-tasks-yes' })
+  await ui.unmount()
+  const told = JSON.stringify(rows.appended())
+  expect(told).toMatch(/removed note N.1.1 from the conversation pane. This renumbered N.1.2 → N.1.1, N.1.3 → N.1.2/)
+  expect(told).toMatch(/confirmed deleting T.2 from the conversation pane; they are gone. This renumbered T.3 → T.2/)
+})
+
+test('two quick clicks on the view remove the two notes that were drawn', () => {
+  const s = four_notes()
+  const once = pane_act(saved_as(s), { type: 'removeNote', id: 'N.1.1', uid: 2 }, CLAUDE_CODE_HOST).saved
+  const twice = pane_act(once, as_drawn({ type: 'removeNote', id: 'N.1.2' }, to_lists(s)), CLAUDE_CODE_HOST)
+  expect(ids_of(twice.saved.tasks)).toEqual(['T.1 Work', 'N.1.1 three', 'N.1.2 four', 'T.2 Other'])
+  expect(twice.effects[0]).toMatchObject({ text: expect.stringMatching(/removed note N.1.1 /) })
+})
+
+test('an id from before a renumbering changes and removes no other note', () => {
+  // N.1.3 was "three" (uid 4) until another agent removed "one"
+  const s = apply(four_notes(), [{ op: 'remove', id: 'N.1.1', uid: 2 }]).state
+  const refused = (op: any): string => {
+    const done = apply(s, [op])
+    expect(done.state).toEqual(s)
+    expect(done.lines).toHaveLength(1)
+    return done.lines[0]!
+  }
+  expect(refused({ op: 'update', id: 'N.1.3', uid: 4, note: 'three, more' })).toBe('skipped: N.1.3 is unchanged. It is now "four" (uid 5), and uid 4 is N.1.2 "three"')
+  expect(refused({ op: 'remove', id: 'N.1.3', uid: 4 })).toMatch(/uid 4 is N.1.2 "three"/)
+  expect(refused({ op: 'update', id: 'N.1.3', uid: 4, note: 'x', parent: 'T.2' })).toMatch(/unchanged/)
+  expect(refused({ op: 'update', id: 'N.1.4', uid: 5, title: 'x' })).toBe('skipped: no item N.1.4; uid 5 is N.1.3 "four"')
+  expect(refused({ op: 'remove', id: 'N.1.1', uid: 2 })).toMatch(/It is now "two" \(uid 3\), and no item has uid 2 any more/)
+  // without a uid the answer says which note it is, and how to go on
+  const ask = 'skipped: N.1.3 is unchanged. Ids move, so rewriting or removing a note takes its uid too: N.1.3 is now "four"; give uid 5 if that is the one you mean'
+  for (const op of [{ op: 'update', note: 'x' }, { op: 'update', description: 'x' }, { op: 'update', title: 'x' }, { op: 'remove' }]) expect(refused({ ...op, id: 'N.1.3' })).toBe(ask)
+
+  // with it, a note is rewritten, retitled and removed; a move, or a title sent along unchanged, needs none
+  const done = apply(s, [{ op: 'update', id: 'N.1.3', uid: 5, note: 'four, more' }, { op: 'update', id: 'N.1.2', uid: 4, title: 'Three' }, { op: 'remove', id: 'N.1.1', uid: 3 }, { op: 'update', id: 'N.1.2', title: 'Three', parent: 'T.2' }])
+  expect(done.state.items.map(i => `${i.id} ${i.title}: ${i.description}`)).toEqual(['T.1 Work: ', 'N.1.1 four: four, more', 'T.2 Other: ', 'N.2.1 Three: three body'])
+  // the uid holds through a window on 0.61.2 and a reload
+  expect(to_tree(older_window(to_lists(s), () => undefined)).state.items.find(i => i.title === 'three')!.uid).toBe(4)
+})
+
+test('the uid that a rewrite takes is shown with each note, in the tool, its guide and the brief', () => {
+  const made = apply(EMPTY, [{ op: 'add', title: 'Work' }, { op: 'note', title: 'Cause', text: 'x' }])
+  expect(made.lines[1]).toBe('added N.1.1 [note 2] under T.1 (Work)')
+  expect(pane_text(made.state)[1]).toBe('  N.1.1 [note 2] Cause')
+  expect(JSON.stringify(TOOL_SCHEMA)).toMatch(/"uid":\{"type":"number","description":"the number in \[note 17\]/)
+  expect(GUIDES.notes).toMatch(/A rewrite and op remove take the uid too \(uid: 17 for the line N.2.3 \[note 17\]\)/)
+  expect(subagent_brief(made.state)).toMatch(/giving its id and its uid/)
+})
+
+test('an agent is sent to a place that takes its note', () => {
+  const levels = (n: number): any[] => Array.from({ length: n }, (_, k) => ({ op: 'add', title: `L${k + 1}`, status: 'active', ...(k === 0 ? {} : { parent: `T${'.1'.repeat(k)}` }) }))
+  const { items } = apply(EMPTY, levels(5)).state
+  for (const [n, maxDepth] of [[1, 4], [4, 4], [5, 4], [5, 2], [5, 8], [3, 1]] as const) {
+    const state = { ...apply(EMPTY, levels(n)).state, maxDepth }
+    const place = /under item (\S+) \("/.exec(subagent_brief(state))?.[1]
+    expect(apply(state, [{ op: 'note', parent: place, title: 'x', text: 'y' }]).lines[0]).toMatch(new RegExp(`^added \\S+ \\[note \\d+\\] under ${place} `))
+  }
+  expect(subagent_brief({ items, roots: 1, counters: {} })).toMatch(/under item T.1.1.1.1 \("L4"\)/)
+  expect(subagent_brief(EMPTY)).toMatch(/under the item your brief names/)
+})
+
+test('a pane that lacks a field opens with its default, and keeps the old file', async ($, on) => {
+  const bare = { items: [{ id: 'T.1', title: 'First', status: 'open' }, null, { id: 'D.2', kind: 'decision', title: 'Which?', status: 'waiting' }], roots: 2, notes: [{ id: 'N.1', text: 'keep me' }, null, { id: 'N.2', title: 5 }] } as any
+  const { state } = to_tree(bare)
+  expect(plain_outline(state.items)).toEqual(['T.1 [open] First', '  N.1.1 [note] keep me', '  N.1.2 [note] 5', 'D.2 [decision, waiting] Which?'])
+  expect(to_tree({ ...bare, notes: null }).state.items).toHaveLength(2)
+
+  const text = JSON.stringify({ tasks: bare, expanded: [], showDone: true })
+  const disk = new_disk({ [pane_file('X')]: text })
+  starts(on, 'X', disk)
+  await $.session.start(START)
+  expect(await run($, [{ op: 'add', title: 'More' }])).toMatch(/N.1.1 \[note \d+\] keep me/)
+  expect(JSON.parse(disk.files[pane_file('X')]!).tasks.items).toHaveLength(3)
+  expect(disk.files[`${PANES}/panes/X.before-line-items.json`]).toBe(text)
+})
+
+test('a call counts as a whole for the one active task, and a handoff brings one active task at most', () => {
+  const s = apply(EMPTY, [{ op: 'add', title: 'One', status: 'active' }, { op: 'add', title: 'Two' }, { op: 'add', title: 'Three' }]).state
+  const swapped = apply(s, [{ op: 'update', id: 'T.2', status: 'active' }, { op: 'update', id: 'T.1', status: 'done' }])
+  expect(swapped.lines).toEqual(['updated T.2', 'updated T.1'])
+  expect(swapped.state.items.map(i => i.status)).toEqual(['done', 'active', 'open'])
+  // the first one asked for gets it
+  const both = apply(s, [{ op: 'update', id: 'T.2', status: 'active' }, { op: 'update', id: 'T.3', status: 'active' }, { op: 'update', id: 'T.1', status: 'done' }])
+  expect(both.state.items.map(i => i.status)).toEqual(['done', 'active', 'open'])
+  expect(both.lines[2]).toMatch(/^T.3 not set active: T.2 \(Two\) is active/)
+  // set to something else after it was refused
+  expect(apply(s, [{ op: 'update', id: 'T.2', status: 'active' }, { op: 'update', id: 'T.2', status: 'waiting' }, { op: 'update', id: 'T.1', status: 'done' }]).state.items.map(i => i.status)).toEqual(['done', 'waiting', 'open'])
+
+  const two = old_tree([old_item('T.1', null, 'One', { status: 'active' }), old_item('T.1.1', 'T.1', 'Step', { status: 'active' }), old_item('T.2', null, 'Two', { status: 'active' })])
+  expect(import_handoff(EMPTY, pick_handoff(two, ['T.1', 'T.2'])).state.items.map(i => i.status)).toEqual(['active', 'active', 'open'])
+})
+
+test('the answer shows the whole text of a decision it recorded, and follows ids that moved in the call', async ($, on) => {
+  quiet(on)
+  expect(await run($, [{ op: 'add', title: 'Work' }, { op: 'note', kind: 'decision', title: 'Format', text: 'CSV.\nJSON is too long.' }, { op: 'note', title: 'one', text: 'one body' }])).toMatch(/D.1.1 \[decision, done\] Format \(CSV\.\)\n    CSV\.\n    JSON is too long\.\n/)
+  await run($, [{ op: 'note', title: 'two', text: 'two body' }])
+  const said = String((await $.tool.call({ tool: TOOL, ops: [{ op: 'update', id: 'N.1.3', uid: 4, note: 'two more' }, { op: 'remove', id: 'N.1.2', uid: 3 }], read: ['N.1.3'] })).text)
+  expect(said).toMatch(/N.1.2 \[note 4\] two\n    two more/)
+})
+
+test('mentions of nested ids are found and rewritten, whatever their letter', () => {
+  expect(mentions('N.10.1, N-2 and n3; D.1.2 xN.4 N.1.2a T.3.6.5.')).toEqual(['N.10.1', 'N.2', 'N.3', 'D.1.2', 'T.3.6.5'])
+  expect(rewrite_refs('see N.10.1, not N.10', new Map([['N.10', 'N.9'], ['N.10.1', 'N.9.1']]))).toBe('see N.9.1, not N.9')
+  let s = apply(EMPTY, [{ op: 'note', text: 'gone' }, { op: 'note', text: 'topic' }, { op: 'note', parent: 'N.2', text: 'nested' }, { op: 'add', title: 'See N.2.1' }]).state
+  s = apply(s, [{ op: 'remove', id: 'N.1', uid: 1 }]).state
+  expect(s.items.map(i => `${i.id} ${i.title}`)).toEqual(['N.1 ', 'N.1.1 ', 'T.2 See N.1.1'])
+  expect(renumber(s).renames.size).toBe(0)
+})
+
 // ---------------------------------------------------------------- another conversation in the same process, and clicks
 
 const pane_with_note = (title: string) => {
@@ -1064,7 +1744,7 @@ test('a /resume that a plugin refused leaves the pane as it is', async ($, on) =
 test('a click on the drawn pane of the conversation that was left changes neither conversation', async ($, on) => {
   const clicks: ((ui: any) => Promise<unknown>)[] = [
     ui => ui.press({ key: 'acts-T.1', ...link_to('done/T.1') }),
-    ui => ui.press({ key: 'unnote-N.1' }),
+    ui => ui.press({ key: 'unnote-N.1.1' }),
     ui => ui.input({ key: 'note-input', text: 'Meant for A' }),
     ui => ui.select({ key: 'note-kind', value: 'decision' }),
   ]
@@ -1105,7 +1785,8 @@ test('a click in the drawn pane is saved at once', async ($, on) => {
   await ui.select({ key: 'note-kind', value: 'decision' })
   expect(saved().noteKind).toBe('decision')
   await ui.input({ key: 'note-input', text: 'Ship on Friday' })
-  expect(note_titles_in(disk.files[pane_file('A')])).toEqual(['Note of Of A', 'Ship on Friday'])
+  expect(note_titles_in(disk.files[pane_file('A')])).toEqual(['Note of Of A'])
+  expect(saved().tasks.items.at(-1)).toMatchObject({ id: 'D.1.2', kind: 'decision', status: 'done', title: 'Ship on Friday' })
   await ui.unmount()
 })
 
@@ -1404,14 +2085,14 @@ for (const is_heard of [true, false]) {
     work.push(call)
     await let_run()
     work.push(ui.press({ key: 'acts-T.1', ...link_to('done/T.1') }))
-    work.push(ui.press({ key: 'unnote-N.1' }))
+    work.push(ui.press({ key: 'unnote-N.1.1' }))
     await let_run()
     slow.open()
     await Promise.all(work)
     await let_run()
 
     expect(await call).toMatch(/added T.2/)
-    expect(await run($, [])).toMatch(/T.1 \[open\] Of B\nT.2 \[open\] For B/)
+    expect(await run($, [])).toMatch(/T.1 \[open\] Of B\n  N.1.1 .*\nT.2 \[open\] For B/)
     expect(titles_in(disk.files[pane_file('B')])).toEqual(['Of B', 'For B'])
     expect(titles_in(disk.files[pane_file('A')])).toEqual(['Of A'])
     for (const id of ['A', 'B']) {
@@ -1467,7 +2148,7 @@ test('a /clear or a /branch goes on with the pane, whose first click works; one 
 
 test('clicks from the VS Code view for the conversation that was left are refused together', async ($, on) => {
   const disk = pane_a_and_b()
-  disk.files['/run/u/vscode-llm-manager/77.json'] = JSON.stringify({ v: PROTOCOL, pid: 77, folders: ['/'], extensionVersion: '0.61.2' })
+  disk.files['/run/u/vscode-llm-manager/77.json'] = JSON.stringify({ v: PROTOCOL, pid: 77, folders: ['/'], extensionVersion: '0.62.0' })
   let session = 'A'
   const { toasts, clock } = starts(on, () => session, disk)
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'XDG_RUNTIME_DIR' ? '/run/u' : undefined }))
@@ -1481,7 +2162,7 @@ test('clicks from the VS Code view for the conversation that was left are refuse
   on('http.fetch', async (_: unknown, e: any) => {
     const path = String(e.url).replace('http://vscode-llm-manager', '')
     let body: unknown = {}
-    if (path === '/hello') body = { v: PROTOCOL, extensionVersion: '0.61.2' }
+    if (path === '/hello') body = { v: PROTOCOL, extensionVersion: '0.62.0' }
     if (path === '/state') posted.push(JSON.parse(e.body ?? e.init?.body).pane.tasks.items[0].title)
     if (path.startsWith('/actions')) {
       const actions = await new Promise<unknown[] | undefined>(resolve => polls.push(resolve))
@@ -1496,7 +2177,7 @@ test('clicks from the VS Code view for the conversation that was left are refuse
   expect(posted).toEqual(['Of A'])
 
   session = 'B'
-  send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1' }, { type: 'drop', id: 'T.1' }])
+  send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1.1' }, { type: 'drop', id: 'T.1' }])
   await let_run()
   expect(toasts).toEqual(['The pane showed another conversation, so this click changed nothing. It shows this conversation now.'])
   for (const id of ['A', 'B']) {
@@ -1510,7 +2191,7 @@ test('clicks from the VS Code view for the conversation that was left are refuse
     await let_run()
   }
   expect(posted.at(-1)).toBe('Of B')
-  send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1' }])
+  send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1.1' }])
   await let_run()
   expect(status_in(disk.files[pane_file('B')])).toBe('done')
   expect(note_titles_in(disk.files[pane_file('B')])).toEqual([])
@@ -1678,7 +2359,7 @@ test('deleting a pane takes its own drafts and no other', async () => {
   expect(Object.keys(disk.files)).toEqual([imported_file('a'), `${PANES}/panes/ab.json.ef.tmp`])
 })
 
-test('worktrees, commits and PRs are tracked under the active item and closed when they land', async ($, on) => {
+test('a pull request is tracked under the active item and closed when it lands; worktrees and commits add no rows', async ($, on) => {
   quiet(on)
   const outputs: Record<string, string> = {
     'git worktree add -b worktree-fix .claude/worktrees/fix main': "Preparing worktree (new branch 'worktree-fix')",
@@ -1702,16 +2383,15 @@ test('worktrees, commits and PRs are tracked under the active item and closed wh
   for (const command of Object.keys(outputs)) {
     await $.tool.call({ tool: 'Bash', command })
     if (command.startsWith('cd') && command.includes('pr create')) {
-      expect(await run($, [])).toMatch(/T.1\.1\.1\.2 \[waiting\] PR #42 Fix the thing \(CI and merge\)/)
+      expect(await run($, [])).toMatch(/T.1\.1\.1 \[waiting\] PR #42 Fix the thing \(CI and merge\)/)
     }
   }
 
   const tree = await run($, [])
-  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Worktree fix \(landed\)/)
-  expect(tree).toMatch(/      T.1\.1\.1\.1 \[done\] Commit fix: the thing \(1a2b3c4\)/)
-  expect(tree).toMatch(/      T.1\.1\.1\.2 \[done\] PR #42 Fix the thing \(merged\)/)
+  expect(tree).toMatch(/    T.1\.1\.1 \[done\] PR #42 Fix the thing \(merged\)/)
+  expect(tree).not.toMatch(/Worktree|Commit|T.1\.1\.2/)
   // the merge is said in the conversation, as a poll's is
-  expect(JSON.stringify(rows.appended())).toMatch(/T.1.1.1.2 \(PR #42 Fix the thing\) is now done: merged/)
+  expect(JSON.stringify(rows.appended())).toMatch(/T.1.1.1 \(PR #42 Fix the thing\) is now done: merged/)
 })
 
 test('gh pr merge --auto leaves the PR waiting for the poll to see the merge', async ($, on) => {
@@ -1728,55 +2408,41 @@ test('gh pr merge --auto leaves the PR waiting for the poll to see the merge', a
   expect(JSON.stringify(rows.appended())).not.toMatch(/is now done/)
 })
 
-test('a commit outside a worktree is done at once and a failed call tracks nothing', async ($, on) => {
-  quiet(on)
-  on('tool.call', (_: unknown, e: { command?: string }) =>
-    e.command?.includes('fail') === true
-      ? ({ result: { stdout: '', stderr: 'fatal' }, text: 'fatal', isError: true }) as never
-      : ({ result: { stdout: '[main 9f9f9f9] chore: x', stderr: '' }, text: '', isError: false }) as never,
-  )
-
-  await run($, [{ op: 'add', title: 'Tidy', status: 'active' }])
-  await $.tool.call({ tool: 'Bash', command: 'git commit -qm "chore: x"' })
-  await $.tool.call({ tool: 'Bash', command: 'git commit -m "fail"' })
-
-  const tree = await run($, [])
-  expect(tree).toMatch(/  T.1.1 \[done\] Commit .*\(9f9f9f9\)/)
-  expect(tree).not.toMatch(/T.1\.2/)
-})
-
-test('notes are added, rewritten and removed by the tool and listed after the outline', async ($, on) => {
+test('notes lie under the item they belong to, and are rewritten and removed by the tool', async ($, on) => {
   quiet(on)
 
   const added = await run($, [
     { op: 'add', title: 'Task' },
-    { op: 'note', text: 'The store is per plugin' },
+    { op: 'note', text: 'The store is per plugin', parent: 'T.1' },
     { op: 'note', text: 'Keep /delete', kind: 'decision' },
   ])
-  expect(added).toMatch(/added N.1\nadded N.2/)
-  expect(added).toMatch(/Notes \(by title; read: \[ids\] shows a body\):\nN.1 \[note\] The store is per plugin\nN.2 \[decision\] Keep \/delete/)
+  expect(added).toMatch(/added N.1.1 \[note 2\] under T.1 \(Task\)\nadded D.1.2 under T.1 \(Task\)/)
+  expect(added).toMatch(/T.1 \[open\] Task\n  N.1.1 \[note \d+\] The store is per plugin\n  D.1.2 \[decision, done\] Keep \/delete/)
 
   const changed = await run($, [
-    { op: 'update', id: 'N.1', note: 'The store is per plugin name' },
-    { op: 'remove', id: 'N.2' },
+    { op: 'update', id: 'N.1.1', uid: 2, note: 'The store is per plugin name', status: 'done', comment: 'x' },
     { op: 'remove', id: 'T.1' },
+    { op: 'remove', id: 'D.1.2' },
   ])
-  expect(changed).toMatch(/N.1 \[note\] The store is per plugin name/)
-  expect(changed).not.toMatch(/N.2 \[/)
-  expect(changed).toMatch(/skipped: no note T.1/)
+  expect(changed).toMatch(/N.1.1 \[note \d+\] The store is per plugin name/)
+  expect(changed).toMatch(/N.1.1 is a note, which has no status\nN.1.1 is a note, which takes no comments/)
+  expect(changed).toMatch(/skipped: no note T.1;.*\nskipped: no note D.1.2;/)
+  expect(await run($, [{ op: 'remove', id: 'N.1.1', uid: 2 }])).toMatch(/removed N.1.1\nrenumbered D.1.2 → D.1.1.*[^]*T.1 \[open\] Task\n  D.1.1 \[decision, done\] Keep \/delete$/)
 })
 
-test('an answer shows note bodies only for notes it wrote or was asked to read', async ($, on) => {
+test('an answer shows bodies only of the notes it wrote and of what it was asked to read', async ($, on) => {
   quiet(on)
   await run($, [{ op: 'note', title: 'Cache', text: 'Forecasts are cached for 10 minutes.' }])
-  const later = await run($, [{ op: 'note', title: 'Retry', text: 'Three tries, then fail.' }])
-  expect(later).toMatch(/N.1 \[note\] Cache\n/)
+  const later = await run($, [{ op: 'note', title: 'Retry', text: 'Three tries,\n\nthen fail.' }])
+  expect(later).toMatch(/N.1 \[note \d+\] Cache\nN.2 \[note \d+\] Retry\n  Three tries,\n\n  then fail\.\n\nNotes show by title; read: \[ids\] shows a body\./)
   expect(later).not.toMatch(/10 minutes/)
-  expect(later).toMatch(/N.2 \[note\] Retry: Three tries, then fail\./)
   const asked = String((await $.tool.call({ tool: TOOL, ops: [], read: ['N.1'] })).text)
-  expect(asked).toMatch(/N.1 \[note\] Cache: Forecasts are cached for 10 minutes\./)
-  expect(asked).toMatch(/N.2 \[note\] Retry\n?/)
+  expect(asked).toMatch(/N.1 \[note \d+\] Cache\n  Forecasts are cached for 10 minutes\.\nN.2 \[note \d+\] Retry\n/)
   expect(asked).not.toMatch(/Three tries/)
+
+  await run($, [{ op: 'note', kind: 'decision', title: 'Format', text: 'CSV.\nJSON is too long.' }])
+  expect(await run($, [])).toMatch(/D.3 \[decision, done\] Format \(CSV\.\)\n/)
+  expect(String((await $.tool.call({ tool: TOOL, ops: [], read: ['D.3'] })).text)).toMatch(/D.3 .*\n  CSV\.\n  JSON is too long\./)
 })
 
 test('guide leaves come with the first use of what they cover, again on request, and again after a compaction', async ($, on) => {
@@ -1810,16 +2476,22 @@ test('the person adds and removes notes from the pane and Claude is told', async
   const rows = mock.session(on)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.select({ key: 'note-kind', value: 'decision' })
   await ui.input({ key: 'note-input', text: 'Ship on Friday' })
+  await ui.input({ key: 'note-input', text: 'Second' })
   expect(await ui.find({ key: 'ref-N.1' })).toBeDefined()
-  await ui.press({ key: 'unnote-N.1' })
-  expect(await ui.find({ key: 'ref-N.1' })).toBeUndefined()
+  // the next note takes the place of the removed one, and a second press for that one leaves it
+  const twice = await Promise.allSettled([ui.press({ key: 'unnote-N.1' }), ui.press({ key: 'unnote-N.1' })])
+  expect(twice[0]!.status).toBe('fulfilled')
+  expect((await run($, [])).trim()).toBe('N.1 [note 2] Second\n\nNotes show by title; read: [ids] shows a body.')
+  await ui.select({ key: 'note-kind', value: 'decision' })
+  await ui.input({ key: 'note-input', text: 'Friday it is' })
+  expect(await ui.find({ key: 'ref-D.2' })).toBeDefined()
   await ui.unmount()
 
   const told = JSON.stringify(rows.appended())
-  expect(told).toMatch(/added decision N.1 in the conversation pane: Ship on Friday/)
-  expect(told).toMatch(/removed note N.1/)
+  expect(told).toMatch(/added note N.1 in the conversation pane: Ship on Friday/)
+  expect(told).toMatch(/added decision D.2 in the conversation pane: Friday it is/)
+  expect(told.match(/removed note N.1/g)).toHaveLength(1)
 })
 
 test('op delete stages several items with their subtrees and removes them only once the person confirms', async ($, on) => {
@@ -1847,7 +2519,7 @@ test('op delete stages several items with their subtrees and removes them only o
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ key: 'card-delete' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Claude asks to delete 4 items' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Claude asks to delete T.2 (Clutter), T.3 (Mistake), with 2 tasks under them.' })).toBeDefined()
   await ui.press({ key: 'delete-tasks-yes' })
   expect(await ui.find({ key: 'card-delete' })).toBeUndefined()
   expect(await ui.find({ key: 'ref-T.2' })).toBeUndefined()
@@ -1932,37 +2604,37 @@ test('the Sync tasks button asks Claude to update the task tree', async ($, on) 
   expect(sent[0]).toMatch(/^Update the task tree in the conversation pane/)
 })
 
-test('one chained command commits with a quoted ; and removes its worktree, closing both', async ($, on) => {
-  quiet(on)
+test('a removed worktree closes the item an earlier version added for it, in a chain with a commit too', () => {
+  const start = apply({ items: [], roots: 0, counters: {} }, [
+    { op: 'add', title: 'Notes', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'Worktree notes', status: 'active', ref: 'worktree:notes' },
+    { op: 'add', parent: 'T.1.1', title: 'Test it' },
+  ]).state
   const chain =
     'cd /r/.claude/worktrees/notes && git commit -q -m "feat: notes; and a button" && cd /r && git merge --ff-only -q worktree-notes && git worktree remove .claude/worktrees/notes'
-  on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
-    e.tool === 'Bash'
-      ? ({ result: { stdout: '', stderr: '' }, text: '', isError: false }) as never
-      : ({ result: 'ok', text: 'ok', isError: false }) as never,
-  )
+  const after = (hasFailed: boolean, exists: boolean) => {
+    const steps = steps_of(chain, '/r', '/h')
+    return pane_text(track(start, steps, '', steps.map(() => ({ exists })), hasFailed)).join('\n')
+  }
 
-  await run($, [{ op: 'add', title: 'Notes', status: 'active' }])
-  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b worktree-notes .claude/worktrees/notes main' })
-  await $.tool.call({ tool: 'Bash', command: chain })
-
-  const tree = await run($, [])
-  expect(tree).toMatch(/  T.1.1 \[done\] Worktree notes \(landed\)/)
-  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Commit feat: notes; and a button/)
+  expect(after(false, false)).toMatch(/T.1.1 \[done\] Worktree notes \(landed\)\n    T.1.1.1 \[done\] Test it$/)
+  // after a failed chain the worktree counts as removed only when it is gone
+  expect(after(true, true)).toMatch(/T.1.1 \[open\] Worktree notes\n    T.1.1.1 \[open\] Test it$/)
+  expect(after(true, false)).toMatch(/T.1.1 \[done\] Worktree notes/)
 })
 
 test('a command that only mentions git, in a heredoc or as an argument, tracks nothing', async ($, on) => {
   quiet(on)
-  on('tool.call', () => ({ result: { stdout: '[main 1111111] x', stderr: '' }, text: '', isError: false }) as never)
+  on('tool.call', () => ({ result: { stdout: 'https://github.com/o/r/pull/7', stderr: '' }, text: '', isError: false }) as never)
 
   await run($, [{ op: 'add', title: 'Docs', status: 'active' }])
-  const heredoc = ['cat >> notes.md <<\'EOF\' && echo done', 'run git commit -m "x" here', 'EOF'].join('\n')
+  const heredoc = ['cat >> notes.md <<\'EOF\' && echo done', 'run gh pr create --title "x" here', 'EOF'].join('\n')
   await $.tool.call({ tool: 'Bash', command: heredoc })
-  await $.tool.call({ tool: 'Bash', command: 'grep -n "git commit" register.tsx' })
-  await $.tool.call({ tool: 'Bash', command: 'GIT_AUTHOR_NAME=x /usr/bin/git commit -m "real one"' })
+  await $.tool.call({ tool: 'Bash', command: 'grep -n "gh pr create" register.tsx' })
+  await $.tool.call({ tool: 'Bash', command: 'GH_PAGER=x /usr/bin/gh pr create --title "real one"' })
 
   const tree = await run($, [])
-  expect(tree).toMatch(/  T.1.1 \[done\] Commit real one \(1111111\)/)
+  expect(tree).toMatch(/  T.1.1 \[waiting\] PR #7 real one/)
   expect(tree).not.toMatch(/T.1\.2/)
 })
 
@@ -2145,32 +2817,6 @@ test('the outline gives each comment its author and text, nested and oldest firs
       '    > agent: Noted',
     ].join('\n'),
   )
-})
-
-test('after a failed chain, steps with evidence are tracked and the rest are not', async ($, on) => {
-  quiet(on)
-  on('session.cwd', () => ({ value: '/r' }))
-  on('tool.call', () => ({ result: { stdout: '', stderr: 'grep: no match' }, text: 'grep: no match', isError: true }) as never)
-  on('fs.exists', (_: unknown, e: { path: string }) => ({ value: e.path === '/r/.claude/worktrees/x/.git' }))
-  on('process.run', (_: unknown, e: { argv: string[] }) => ({
-    value: {
-      exitCode: 0,
-      stdout: e.argv[0] === 'sh' ? '/home/u' : e.argv.includes('/r/.claude/worktrees/x') ? 'abc1234\tfeat: real\n0000000\told' : '',
-      stderr: '',
-    },
-  }))
-
-  await run($, [{ op: 'add', title: 'Work', status: 'active' }])
-  await $.tool.call({
-    tool: 'Bash',
-    command:
-      'git worktree add -q -b worktree-x .claude/worktrees/x main && cd .claude/worktrees/x && git commit -qm "feat: real" && git commit -qm "feat: never ran" && grep nothing file',
-  })
-
-  const tree = await run($, [])
-  expect(tree).toMatch(/  T.1.1 \[active\] Worktree x \(worktree-x\)/)
-  expect(tree).toMatch(/    T.1\.1\.1 \[done\] Commit feat: real \(abc1234\)/)
-  expect(tree).not.toMatch(/never ran/)
 })
 
 test('open titles are blue, ones waiting on a decision yellow, closed ones uncoloured', async ($, on) => {
@@ -2361,7 +3007,7 @@ test('usage bars show each window and crossing the threshold asks once, with hal
   expect(sent[1]).toMatch(/usage limit has reset/)
 })
 
-test('a stop that is not a usage limit arms no resume, nor one whose window already reset', async ($, on) => {
+test('a stop that is not a usage limit arms no resume, nor one whose window already reset', { timeoutMs: SLOW_RUNNER_MS }, async ($, on) => {
   quiet(on)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: undefined }))
@@ -2600,7 +3246,7 @@ test('Delete asks first, then runs the bundled delete script on this conversatio
   expect(ran.at(-1)?.slice(2)).toEqual(['--sweep', '--remove'])
 })
 
-test('a subagent starts briefed on the tree, under the deepest task being worked on, and a reader to read it and add notes', async ($, on) => {
+test('an agent starts briefed to leave one note under the task being worked on, and to add no tasks', async ($, on) => {
   quiet(on)
   const prompts: Record<string, string> = {}
   on('agent.spawn', (_: unknown, e: { prompt: string; subagentType: string }) => ((prompts[e.subagentType] = e.prompt), { model: 'test' }) as never)
@@ -2609,16 +3255,18 @@ test('a subagent starts briefed on the tree, under the deepest task being worked
     { op: 'add', parent: 'T.1', title: 'X-Budget', status: 'active' },
   ])
 
-  await $.agent.spawn({ prompt: 'Port X-Budget.', subagentType: 'general-purpose' })
-  expect(prompts['general-purpose']).toMatch(/mcp__vscode-llm-manager__tasks/)
-  expect(prompts['general-purpose']).toMatch(/under item T.1.1 \("X-Budget"\)/)
-  expect(prompts['general-purpose']).toMatch(/Port X-Budget\.$/)
-  expect(prompts['general-purpose']).toMatch(/as notes \(op note.*as you go and not at the end.*stands alone/)
+  for (const type of ['general-purpose', 'Explore']) {
+    await $.agent.spawn({ prompt: 'Port X-Budget.', subagentType: type })
+    expect(prompts[type]).toMatch(/mcp__vscode-llm-manager__tasks/)
+    expect(prompts[type]).toMatch(/in one note under item T.1.1 \("X-Budget"\).*as you go and not at the end.*stands alone/)
+    expect(prompts[type]).toMatch(/Add no tasks and change none/)
+    expect(prompts[type]).toMatch(/Port X-Budget\.$/)
+  }
 
-  await $.agent.spawn({ prompt: 'Find the charts.', subagentType: 'Explore' })
-  expect(prompts.Explore).toMatch(/Do not change the tasks/)
-  expect(prompts.Explore).toMatch(/add each key finding as a note \(op note.*stands alone/)
-  expect(prompts.Explore).not.toMatch(/Record each step/)
+  // from the first start on, a new task names its section and is marked as added later
+  const later = await run($, [{ op: 'add', title: 'Adrift' }, { op: 'add', parent: 'T.1', title: 'Step' }, { op: 'add', parent: '', title: 'New request' }])
+  expect(later).toMatch(/skipped "Adrift": an agent has started, so a new task names its section/)
+  expect(later).toMatch(/  T.1.2 \[open; added later\] Step\nT.2 \[open; added later\] New request/)
 })
 
 test('the session card shows the storage session ID and peer messaging IDs with copy buttons', async ($, on) => {
@@ -2812,8 +3460,8 @@ test('ids read T.3.6.5 and N.2; the earlier forms still find their items and con
   const done = apply(old, [{ op: 'update', id: 't1', note: 'found' }])
   expect(done.state.items[0]?.id).toBe('T.1')
   expect(done.state.items[0]?.note).toBe('found')
-  expect(done.state.items[0]?.description).toBe('see N.1')
-  expect(done.state.notes?.[0]).toEqual({ id: 'N.1', kind: 'note', text: 'about T.1' })
+  expect(done.state.items[0]?.description).toBe('see N.1.1')
+  expect(done.state.items[1]).toMatchObject({ id: 'N.1.1', parent: 'T.1', kind: 'note', description: 'about T.1' })
 
   // panes saved with the hyphen form (T-1, N-1) convert too, decisions to D
   const hyphen = {
@@ -2827,9 +3475,8 @@ test('ids read T.3.6.5 and N.2; the earlier forms still find their items and con
     noteCount: 1,
   }
   const moved = apply(hyphen, [])
-  expect(moved.state.items.map(i => i.id)).toEqual(['T.1', 'D.1.1'])
-  expect(moved.state.items[0]?.description).toBe('see N.1 and D.1.1')
-  expect(moved.state.notes?.[0]?.id).toBe('N.1')
+  expect(moved.state.items.map(i => i.id)).toEqual(['T.1', 'D.1.1', 'N.1.2'])
+  expect(moved.state.items[0]?.description).toBe('see N.1.2 and D.1.1')
 })
 
 test('a decision reads D.2.2 at its place; T.2.2 and d2.2 still find it', async ($, on) => {
@@ -2885,7 +3532,7 @@ test('after a compaction the pane is handed back whole, tasks and notes, and not
   const told = JSON.stringify(rows.appended())
   expect(told).toMatch(/Conversation pane, after a compaction/)
   expect(told).toMatch(/T.1 \[active\] Port the charts/)
-  expect(told).toMatch(/N.1 \[note\] Chart source: The charts are drawn in src\/charts\/draw.ts#L40 from \/api\/series\./)
+  expect(told).toMatch(/N.1.1 \[note \d+\] Chart source\\n    The charts are drawn in src\/charts\/draw.ts#L40 from \/api\/series\./)
 })
 
 test('the tool description and the compaction instructions put findings in notes and let the rest go', () => {
@@ -2893,7 +3540,7 @@ test('the tool description and the compaction instructions put findings in notes
   expect(TOOL_DESCRIPTION).toMatch(/file contents, command output and search results are not notes/)
   expect(TOOL_DESCRIPTION).toMatch(/Before setting a task done, note what it taught/)
   expect(COMPACT_AFTER_TASK).toMatch(/handed back in full after this compaction/)
-  expect(SYNC_PROMPT).toMatch(/save as notes every finding, constraint and decision/)
+  expect(SYNC_PROMPT).toMatch(/save every finding and constraint .* as a note under the item it belongs to, and every decision made as a settled decision/)
 })
 
 test('a comment on a settled decision keeps its answer; an answer settles an open one', () => {
@@ -2907,24 +3554,25 @@ test('a comment on a settled decision keeps its answer; an answer settles an ope
   expect(JSON.stringify(commented.tasks.items[0]?.comments)).toMatch(/why A\?/)
 })
 
-test('notes have titles and form a topic tree: filed, moved and removed with what is under them', () => {
-  const empty = { items: [], roots: 0, counters: {} }
-  let s = apply(empty, [
+test('notes have titles and nest by topic: filed, moved and removed with what is under them', () => {
+  let s = apply(EMPTY, [
     { op: 'note', title: 'Caching', text: 'How forecasts are cached.' },
     { op: 'note', title: 'TTL', text: '10 minutes.', parent: 'N.1' },
     { op: 'note', title: 'Rate limit', text: '60 a minute.' },
     { op: 'note', title: 'Eviction', text: 'Oldest past 500.', parent: 'N.1' },
-  ], 'claude').state
-  expect(s.notes?.map(n => n.id)).toEqual(['N.1', 'N.1.1', 'N.2', 'N.1.2'])
-  expect(pane_text(s).join('\n')).toMatch(/N\.1 \[note\] Caching: How forecasts are cached\.\n  N\.1\.1 \[note\] TTL: 10 minutes\.\n  N\.1\.2 \[note\] Eviction/)
+  ]).state
+  expect(without_uids(pane_text(s).join('\n'))).toBe(
+    'N.1 [note] Caching\n  How forecasts are cached.\n  N.1.1 [note] TTL\n    10 minutes.\n  N.1.2 [note] Eviction\n    Oldest past 500.\nN.2 [note] Rate limit\n  60 a minute.',
+  )
 
-  const moved = apply(s, [{ op: 'update', id: 'N.2', parent: 'N.1' }], 'claude')
-  expect(moved.lines.join('\n')).toMatch(/moved: it is now N\.1\.3/)
+  const moved = apply(s, [{ op: 'update', id: 'N.2', parent: 'N.1' }])
+  expect(moved.lines).toEqual(['updated N.2; moved: it is now N.1.3'])
   s = moved.state
-  expect(s.notes?.find(n => n.title === 'Rate limit')?.id).toBe('N.1.3')
+  expect(s.items.find(i => i.title === 'Rate limit')?.id).toBe('N.1.3')
+  expect(apply(s, [{ op: 'update', id: 'N.1', parent: 'N.1.3' }]).lines[0]).toMatch(/not moved: it cannot lie under itself/)
 
-  s = apply(s, [{ op: 'remove', id: 'N.1' }], 'claude').state
-  expect(s.notes).toEqual([])
+  s = apply(s, [{ op: 'remove', id: 'N.1', uid: 1 }]).state
+  expect(s.items).toEqual([])
 })
 
 test('a parent shows the highest-ranking status under it: pending decision, active, waiting, open, done, dropped', () => {
@@ -2972,14 +3620,6 @@ test('Smart expand off leaves a new decision closed; the same answer twice is ta
   const twice = pane_act(once.saved, { type: 'answer', id: 'D.1', text: 'A' }, host)
   expect(twice.effects).toEqual([])
   expect(twice.saved.tasks.items[0]?.comments).toHaveLength(1)
-})
-
-test('a commit goes in as done, titled by its first line; one with no message or hash adds nothing', () => {
-  const start = apply({ items: [], roots: 0, counters: {} }, [{ op: 'add', title: 'Work', status: 'active' }], 'claude').state
-  const run = (command: string, output = '', facts: { hash?: string }[] = [{}]) => track(start, steps_of(command, '/r', '/h'), output, facts, false)
-  expect(pane_text(run('git commit -m "fix: one\n\nbody"', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit fix: one \(abc1234\)/)
-  expect(pane_text(run('git commit -F msg.txt', '', [{ hash: 'abc1234' }])).join('\n')).toMatch(/\[done\] Commit abc1234 \(abc1234\)/)
-  expect(run('git commit -F msg.txt').items).toHaveLength(1)
 })
 
 test('watches: refs and URLs parse; runs, CI on a commit and background notifications settle', () => {
@@ -3159,42 +3799,80 @@ test('mcp: a usage question offers switching MCP servers off, which compacts', a
   expect(submitted.join('\n')).toMatch(/Switch off MCP servers and reduce token usage\. MCP servers docs are off/)
 })
 
-test('a handoff picks tasks with their subtrees and notes with theirs; the new pane renumbers them and the ids they mention', () => {
-  const source = apply({ items: [], roots: 0, counters: {} }, [
+test('a handoff takes tasks and notes with what is under them; the new pane renumbers them and the ids they mention', () => {
+  const source = apply(EMPTY, [
     { op: 'add', title: 'Keep here' },
     { op: 'add', title: 'Hand over', status: 'active' },
     { op: 'add', parent: 'T.2', title: 'Step, see T.2.2' },
     { op: 'add', parent: 'T.2', title: 'Done step', status: 'done' },
-    { op: 'note', text: 'stays' },
-    { op: 'note', title: 'Topic', text: 'about T.2' },
-    { op: 'note', parent: 'N.2', text: 'detail of N.2' },
+    { op: 'note', text: 'stays', parent: 'T.1' },
+    { op: 'note', title: 'Topic', text: 'about T.2', parent: 'T.1' },
+    { op: 'note', parent: 'N.1.2', text: 'detail of N.1.2' },
+    { op: 'note', kind: 'decision', parent: 'N.1.2', text: 'Decided' },
+    { op: 'note', parent: 'T.2.1', text: 'how the step goes' },
   ]).state
-  const picked = pick_handoff(source, ['T.2', 'n2', 'T.9'])
-  expect(picked.items.map(i => i.id)).toEqual(['T.2', 'T.2.1', 'T.2.2'])
+  const picked = pick_handoff(source, ['T.2', 'n1.2', 'T.9'])
+  expect(picked.items.map(i => i.id)).toEqual(['T.2', 'T.2.1', 'T.2.2', 'D.1.2.2'])
   expect(picked.items[0]!.parent).toBeNull()
-  expect(picked.notes.map(n => n.id)).toEqual(['N.2', 'N.2.1'])
+  expect(picked.notes).toEqual([
+    { id: 'N.1.2', kind: 'note', title: 'Topic', text: 'about T.2' },
+    { id: 'N.1.2.1', kind: 'note', text: 'detail of N.1.2' },
+    { id: 'N.2.1.1', kind: 'note', text: 'how the step goes' },
+  ])
+  expect(picked.tops).toEqual(['T.2', 'N.1.2'])
   expect(picked.missing).toEqual(['T.9'])
 
   const here = mark_handed(source, picked.items, 'h-0123456789')
-  expect(here.items.map(i => `${i.id} ${i.status} ${i.note}`)).toEqual([
+  expect(here.items.filter(i => i.kind === 'task').map(i => `${i.id} ${i.status} ${i.note}`)).toEqual([
     'T.1 open ',
     'T.2 dropped handed to a sibling session (h-0123456789)',
     'T.2.1 dropped handed to a sibling session (h-0123456789)',
     'T.2.2 done ',
   ])
 
-  const sibling = apply({ items: [], roots: 0, counters: {} }, [{ op: 'add', title: 'Its own' }, { op: 'note', text: 'own note' }]).state
+  const sibling = apply(EMPTY, [{ op: 'add', title: 'Its own' }, { op: 'note', text: 'own note' }]).state
   const got = import_handoff(sibling, picked)
-  expect(got.ids).toEqual(['T.2', 'N.2'])
-  const text = pane_text(got.state).join('\n')
+  expect(got.ids).toEqual(['T.2', 'N.2.3'])
   expect(got.state.items.find(i => i.id === 'T.2')!.status).toBe('active')
-  expect(text).toMatch(/T.1 \[open\] Its own\nT.2 \[open\] Hand over\n  T.2.1 \[open\] Step, see T.2.2\n  T.2.2 \[done\] Done step/)
-  expect(text).toMatch(/N.1 \[note\] own note\nN.2 \[note\] Topic: about T.2\n  N.2.1 \[note\] detail of N.2/)
-  // a second handoff lands after the first, its mentions following it
+  expect(without_uids(pane_text(got.state).join('\n'))).toBe(
+    [
+      'T.1 [open] Its own',
+      '  N.1.1 [note] own note',
+      'T.2 [open] Hand over',
+      '  T.2.1 [open] Step, see T.2.2',
+      '    N.2.1.1 [note] how the step goes',
+      '  T.2.2 [done] Done step',
+      '  N.2.3 [note] Topic',
+      '    about T.2',
+      '    D.2.3.1 [decision, done] Decided',
+      '    N.2.3.2 [note] detail of N.2.3',
+    ].join('\n'),
+  )
+  // a second handoff lands after the first, its mentions following it, and does not make a second task active
   const again = import_handoff(got.state, picked)
-  expect(pane_text(again.state).join('\n')).toMatch(/T.3 \[open\] Hand over\n  T.3.1 \[open\] Step, see T.3.2/)
-  expect(pane_text(again.state).join('\n')).toMatch(/N.3 \[note\] Topic: about T.3\n  N.3.1 \[note\] detail of N.3/)
+  const text = pane_text(again.state).join('\n')
+  expect(text).toMatch(/T.3 \[open\] Hand over\n  T.3.1 \[open\] Step, see T.3.2/)
+  expect(text).toMatch(/N.3.3 \[note \d+\] Topic\n    about T.3\n.*\n    N.3.3.2 \[note \d+\] detail of N.3.3/)
+  expect(again.state.items.filter(i => i.status === 'active').map(i => i.id)).toEqual(['T.2'])
   expect(new Set(again.state.items.map(i => i.uid)).size).toBe(again.state.items.length)
+
+  // notes handed alone go under the new session's first task, or stand at the top without one
+  const alone = pick_handoff(source, ['N.1.2'])
+  expect(import_handoff(sibling, alone).ids).toEqual(['N.1.2'])
+  expect(import_handoff(EMPTY, alone).ids).toEqual(['N.1'])
+})
+
+test('a handoff between this version and 0.61 loses no note, either way', () => {
+  // what 0.61 hands over from a pane this version saved: the places are another pane's, and must not be followed
+  const items = [{ id: 'T.2', parent: null, kind: 'task' as const, title: 'Theirs', description: 'see N.2.1', status: 'open' as const, note: '', options: [], under: 9 }]
+  const notes = [
+    { id: 'N.2.1', kind: 'note' as const, title: 'About T.2', text: 'x', uid: 9, under: 1, after: 0, at: 'N.2.1' },
+    { id: 'N.7', kind: 'note' as const, title: 'Whole', text: 'y' },
+    { id: 'N.7.1', kind: 'decision' as const, title: 'Under it', text: 'z' },
+  ]
+  const { state } = import_handoff(apply(EMPTY, [{ op: 'add', title: 'Own' }]).state, { items, notes })
+  expect(plain_outline(state.items)).toEqual(['T.1 [open] Own', 'T.2 [open] Theirs', '  N.2.1 [note] About T.2', '  N.2.2 [note] Whole', '    D.2.2.1 [decision, done] Under it (z)'])
+  expect(state.items.find(i => i.id === 'T.2')!.description).toBe('see N.2.1')
 })
 
 test('a handoff token, the prefilled prompt, the links and the sweep', () => {
@@ -3229,15 +3907,15 @@ test('op handoff opens a sibling tab with the prompt and token, drops the handed
     { op: 'add', title: 'Mine' },
     { op: 'add', title: 'Theirs', status: 'active' },
     { op: 'add', parent: 'T.2', title: 'Their step' },
-    { op: 'note', title: 'Context', text: 'what T.2 needs' },
+    { op: 'note', title: 'Context', text: 'what T.2 needs', parent: 'T.1' },
   ])
-  const said = await run($, [{ op: 'handoff', text: 'Finish T.2 in /r/x.ts', ids: ['T.2', 'N.1'] }])
+  const said = await run($, [{ op: 'handoff', text: 'Finish T.2 in /r/x.ts', ids: ['T.2', 'N.1.1'] }])
   expect(said).toMatch(/opened a sibling session in a new VS Code tab \(h-[0-9a-z]{10}\)/)
-  expect(said).toMatch(/T.2, N.1 load into its pane then\. T.2 is handed over: the open tasks are dropped here\. N.1 stays here too/)
+  expect(said).toMatch(/T.2, N.1.1 load into its pane then\. T.2 is handed over: the open tasks are dropped here\. N.1.1 stays here too/)
   expect(said).toMatch(/Guide: handoff\./)
   expect(said).toMatch(/T.2 \[dropped\] Theirs \(handed to a sibling session \(h-/)
   expect(said).toMatch(/T.2.1 \[dropped\] Their step/)
-  expect(said).toMatch(/N.1 \[note\] Context/)
+  expect(said).toMatch(/N.1.1 \[note \d+\] Context/)
 
   expect(opened.length).toBe(1)
   const url = decodeURIComponent(opened[0]![1]!.replace('vscode://anthropic.claude-code/open?prompt=', ''))
@@ -3248,10 +3926,10 @@ test('op handoff opens a sibling tab with the prompt and token, drops the handed
   await $.prompt.submit({ text: url } as never)
   const ctx = contexts[0]!.join('\n')
   expect(ctx).toMatch(/# Handoff from a sibling session/)
-  expect(ctx).toMatch(/Session src1 opened this session and handed it work: T.3, N.2/)
+  expect(ctx).toMatch(/Session src1 opened this session and handed it work: T.3, N.3.2, now/)
   expect(ctx).toMatch(/T.3 \[\w+\] Theirs/)
   expect(ctx).toMatch(/  T.3.1 \[open\] Their step/)
-  expect(ctx).toMatch(/N.2 \[note\] Context: what T.3 needs/)
+  expect(ctx).toMatch(/N.3.2 \[note \d+\] Context\n    what T.3 needs/)
 
   // a second send of the same prompt finds it claimed
   await $.prompt.submit({ text: url } as never)
@@ -3300,7 +3978,6 @@ test('the Hand off button asks Claude to pick the work that can go on apart and 
 
 // ---------------------------------------------------------------- GitHub issues
 
-const EMPTY = { items: [], roots: 0, counters: {} }
 const RAN = (stdout: string, exitCode = 0, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
 test('an issue is named by its URL, owner/repo#12 or #12, and nothing else', () => {
@@ -3339,18 +4016,20 @@ test('offering picks the top unfinished items that follow nothing else, and keep
 test('an issue body holds the steps and the related notes, with no pane ids, no pings and no other task', () => {
   const s = apply(EMPTY, [
     { op: 'add', title: 'Secret plan' },
-    { op: 'add', title: 'Work', description: 'After T.1, see N.2. Ask @someone about `@types/node`.', note: 'blocked' },
+    { op: 'add', title: 'Work', description: 'After T.1, see N.1.1. Ask @someone about `@types/node`.', note: 'blocked' },
     { op: 'add', parent: 'T.2', title: 'Step', status: 'done', note: 'abc123' },
     { op: 'add', parent: 'T.2.1', title: 'Deep' },
-    { op: 'note', title: 'Cause', text: 'T.2.1 fails' },
-    { op: 'note', title: 'Limits', text: 'none' },
-    { op: 'note', title: 'Unrelated', text: 'about T.1' },
+    { op: 'note', title: 'Cause', text: 'It fails', parent: 'T.2.1' },
+    { op: 'note', title: 'Limits', text: 'none', parent: 'T.1' },
+    { op: 'note', title: 'Named', text: 'T.2.1 fails', parent: 'T.1' },
+    { op: 'note', title: 'Way', text: 'Retry.\nThree times.', kind: 'decision', parent: 'T.2' },
+    { op: 'note', title: 'Unrelated', text: 'about T.1', parent: 'T.1' },
   ]).state
   const d = issue_draft(s, s.items.find(i => i.id === 'T.2')!)
   expect(d.title).toBe('Work')
   expect(d.body).toBe(
     'After another task, see the note “Limits”. Ask @\u200bsomeone about `@types/node`.\n\n**Where it stands:** blocked\n\n' +
-      '## Steps\n\n- [x] Step: abc123\n  - [ ] Deep\n\n## Notes\n\n### Cause\n\n“Step” fails\n\n### Limits\n\nnone',
+      '## Steps\n\n- [x] Step: abc123\n  - [ ] Deep\n- [x] Way: Retry.\n\n## Notes\n\n### Cause\n\nIt fails\n\n### Limits\n\nnone\n\n### Named\n\n“Step” fails\n\n### Way\n\nRetry.\nThree times.',
   )
   expect(no_pings('a@b.c (@x) o/@y')).toBe('a@b.c (@\u200bx) o/@y')
 })
@@ -3460,29 +4139,30 @@ test('an issue link in the New task box imports it; a click for a replaced offer
   expect(kept.effects[0]).toMatchObject({ type: 'submit' })
 })
 
-test('a worktree made in Bash gets its cleanup tasks in the pane, and its removal closes only its own', async ($, on) => {
-  quiet(on)
-  on('session.cwd', () => ({ value: '/r' }))
+test('a worktree made in Bash adds no rows, and a cleanup task of an earlier version closes as git shows it done', async ($, on) => {
+  const work = { root: '/r', base: 'main', path: '/r/wt/x', branch: 'x' }
+  const pane = pane_with('Work')
+  pane.tasks.items.push(
+    { ...pane.tasks.items[0], id: 'T.1.1', parent: 'T.1', title: 'Worktree x', status: 'active', note: 'x', ref: 'worktree:x', uid: 2, work },
+    { ...pane.tasks.items[0], id: 'T.1.1.1', parent: 'T.1.1', title: 'Remove worktree x', status: 'open', ref: 'rmtree:x', uid: 3 },
+    { ...pane.tasks.items[0], id: 'T.1.1.2', parent: 'T.1.1', title: 'Delete branch x', status: 'open', ref: 'rmbranch:x', uid: 4 },
+  )
+  pane.tasks.counters = { uid: 4 }
+  const disk = new_disk({ [pane_file('old')]: JSON.stringify(pane) })
+  disk.git = command =>
+    command.startsWith('worktree list')
+      ? { stdout: 'worktree /r\nbranch refs/heads/main\n' }
+      : command.startsWith('rev-list')
+        ? { stdout: '0' }
+        : { stdout: 'abc1234', exitCode: command.includes('refs/remotes/') ? 1 : 0 }
+  starts(on, 'old', disk)
   on('tool.call', () => ({ result: { stdout: '', stderr: '' }, text: '', isError: false }) as never)
-  let isThere = true
-  on('process.run', (_: unknown, e: { argv: string[] }) => {
-    const c = e.argv.slice(3).join(' ')
-    if (e.argv[0] === 'sh') return RAN('/home/u')
-    if (c === 'rev-parse --show-toplevel') return RAN('/r/wt/x\n')
-    if (c.startsWith('worktree list')) return RAN(`worktree /r\nbranch refs/heads/main\n${isThere ? '\nworktree /r/wt/x\nbranch refs/heads/x\n' : ''}`)
-    if (c.startsWith('symbolic-ref')) return RAN('origin/main')
-    if (c.startsWith('rev-list')) return RAN('0')
-    if (c.includes('refs/remotes/')) return RAN('', 1)
-    return RAN('abc1234')
-  })
-  await run($, [{ op: 'add', title: 'Work', status: 'active' }])
-  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b x wt/x main' })
-  const made = await run($, [])
-  expect(made).toMatch(/  T.1.1 \[active\] Worktree x \(x\)\n    T.1.1.1 \[open\] Land x on main\n    T.1.1.2 \[open\] Fast-forward local main\n    T.1.1.3 \[open\] Remove worktree x\n    T.1.1.4 \[open\] Delete branch x, here and on origin/)
-  isThere = false
+  await $.session.start(START)
+
+  await $.tool.call({ tool: 'Bash', command: 'git worktree add -b y wt/y main && git switch -c z' })
   await $.tool.call({ tool: 'Bash', command: 'git worktree remove wt/x' })
+
   const after = await run($, [])
-  expect(after).toMatch(/T.1.1 \[active\]/)
-  expect(after).toMatch(/T.1.1.3 \[done\] Remove worktree x \(removed\)/)
-  expect(after).toMatch(/T.1.1.4 \[open\]/)
+  expect(after).toMatch(/T.1.1 \[active\] Worktree x \(x\)\n    T.1.1.1 \[done\] Remove worktree x \(removed\)\n    T.1.1.2 \[open\] Delete branch x/)
+  expect(after).not.toMatch(/T.1.2|T.2|wt|Branch z/)
 })

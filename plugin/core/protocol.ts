@@ -40,6 +40,8 @@ export const COMPACT_DEPTHS = [
   { value: '2', label: 'level 2' },
   { value: '3', label: 'level 3' },
 ]
+// how many levels items may nest below a top task
+export const MAX_DEPTHS = [2, 3, 4, 5, 6, 8].map(n => ({ value: String(n), label: `${n} levels` }))
 export const ASK_AT = [50, 70, 80, 90, 95]
 
 // The settings the view can change, and the value each takes.
@@ -47,7 +49,7 @@ export type Setting =
   | { key: 'autoCompact' | 'autoClose' | 'showDone' | 'autoResume'; value: boolean }
   // the item statuses the view's task tree leaves out
   | { key: 'hidden'; value: string[] }
-  | { key: 'compactDepth' | 'threshold' | 'weeklyThreshold'; value: number }
+  | { key: 'compactDepth' | 'maxDepth' | 'threshold' | 'weeklyThreshold'; value: number }
   | { key: 'noteKind'; value: NoteKind }
 
 export type Hello = { v: number; session: string; pluginVersion: string; cwd: string }
@@ -85,13 +87,16 @@ export type Action =
   | { type: 'shut'; section: string; on: boolean }
   | { type: 'addTask'; text: string }
   | { type: 'addNote'; text: string; kind?: NoteKind }
-  | { type: 'removeNote'; id: string }
+  // uid: the note the view drew, since another one can have its id by now; absent from extensions before 0.62
+  | { type: 'removeNote'; id: string; uid?: number }
   // puts "<id> (<title>) " into the prompt box, as pressing an id does in the plugin's pane
   | { type: 'ref'; id: string }
   | { type: 'bar'; name: BarButton }
   | { type: 'compact' }
   | ({ type: 'setting' } & Setting)
-  | { type: 'confirmDelete' | 'keepDelete' }
+  // uids: the items of the request as the view drew it, since more can be staged by now; absent from extensions before 0.62
+  | { type: 'confirmDelete'; uids?: number[] }
+  | { type: 'keepDelete' }
   // items offered as GitHub issues (Tasks.pendingIssues): one ticked or not, the ticked ones filed on
   // the repository the pane showed, or none
   | { type: 'tickIssue'; uid: number; on: boolean }

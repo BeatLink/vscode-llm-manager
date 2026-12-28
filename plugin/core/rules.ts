@@ -1,8 +1,8 @@
 import type { HostProfile } from './capabilities.ts'
 import { CLAUDE_CODE_HOST } from './capabilities.ts'
 import { GUIDE_TOPICS, NOTE_FORM } from './guide.ts'
-import { pane_text, working_item } from './tree.ts'
-import type { Item, Tasks } from './types.ts'
+import { note_home, pane_text } from './tree.ts'
+import type { Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 
 export function finalize_rules(host: HostProfile = CLAUDE_CODE_HOST): string {
@@ -19,13 +19,13 @@ export function finalize_rules(host: HostProfile = CLAUDE_CODE_HOST): string {
     '  gets real choices phrased as the action ("commit them", "leave them in the tree"), including one to',
     '  skip it; a pick is the go-ahead, so carry out every pick without asking again.',
     '- Batch the actions: one commit per finished piece, land them together (merge PRs together so a',
-    '  host switches once), do the cleanup tasks under each worktree and branch (land, fast-forward, remove,',
-    '  delete), and leave nothing uncommitted.',
+    '  host switches once), remove the worktrees and branches of yours that have landed, and leave nothing',
+    '  uncommitted.',
     '- No new ideas, refactors, cleanups or scope growth; fix only what blocks landing, and note anything',
     '  else as a deliberately left-open item instead of starting it.',
     '- Keep replies to results and the one thing the person must act on.',
     '- Close every item in the pane as its action lands, mark skipped ones dropped with the reason in their',
-    '  note, and record each decision as a note; every item left open says in its note why.',
+    '  note, and give each decision its answer; every item left open says in its note why.',
     '- If items stay open on purpose, offer them as GitHub issues once everything else is closed: op file with',
     '  their ids (guide: issues), then end the turn; the person ticks which in the pane and the answer arrives as',
     '  a message. Go straight on when it is skipped (no repository, issues turned off, nothing to file).',
@@ -73,7 +73,7 @@ export const HANDOFF_PROMPT = [
 export const SYNC_PROMPT =
   'Update the task tree in the conversation pane to match the current state of this conversation: add missing tasks and steps, ' +
   'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions. ' +
-  'Then save as notes every finding, constraint and decision this conversation holds that the pane lacks, each written to stand alone, ' +
+  'Then save every finding and constraint this conversation holds and the pane lacks as a note under the item it belongs to, and every decision made as a settled decision, each written to stand alone, ' +
   'so that nothing the work depends on lives only in the conversation. Change no code.'
 
 export function restored_pane_message(state: Tasks): string {
@@ -83,6 +83,13 @@ export function restored_pane_message(state: Tasks): string {
     '',
     ...pane_text(state),
   ].join('\n')
+}
+
+// Said once, when a pane opens whose notes got a place in the tree
+export function moved_notes_message(renames: ReadonlyMap<string, string>): string | undefined {
+  const moved = [...renames].filter(([from]) => /^n/i.test(from))
+  if (moved.length === 0) return undefined
+  return `Notes now lie in the task tree, under the item they belong to, so their ids changed: ${moved.map(([from, to]) => `${from} → ${to}`).join(', ')}. The texts in the pane follow the new ids.`
 }
 
 // What every compaction the plugin starts is told: the pane comes back whole, so the summary need not carry it
@@ -104,37 +111,18 @@ export function compacted_pane_message(state: Tasks): string {
   ].join('\n')
 }
 
-// Agents that only read and search: they read the tree and add notes, and leave the tasks alone
-export const READ_ONLY_AGENTS = new Set([
-  'Explore',
-  'Plan',
-  'claude-code-guide',
-  'statusline-setup',
-  'research',
-])
-
-// What a subagent is told about the task tree as it starts
-export function subagent_brief(
-  items: Item[],
-  agent_type: string,
-  host: HostProfile = CLAUDE_CODE_HOST,
-): string {
+// What a subagent is told about the task tree as it starts: its run leaves one note, and no rows
+export function subagent_brief(state: Tasks, host: HostProfile = CLAUDE_CODE_HOST): string {
   const tool = host.tasksToolName
-  if (READ_ONLY_AGENTS.has(agent_type)) {
-    return [
-      `[Conversation pane] The person's task tree and the notes are read with the ${tool} tool (a call with no ops). Read it before you search: a note may already hold the answer. Do not change the tasks.`,
-      `Do save what you find, as you find it and not at the end: add each key finding as a note (op note, with a short title). Your context is thrown away when you finish and only your report goes back, so a finding that is not a note can be lost. ${NOTE_FORM}`,
-    ].join('\n')
-  }
-  const item = working_item(items)
+  const item = note_home(state.items, state.maxDepth)
   const under = item
-    ? `under item ${item.id} ("${item.title}")`
-    : 'under the item your brief names, or at top level if it names none'
+    ? `under item ${item.id} ("${item.title}"), or under the item your brief names`
+    : 'under the item your brief names'
   return [
-    `[Conversation pane] The person follows this work in a task tree, held by the ${tool} tool; a call with no ops reads it.`,
-    `Record each step you take as a child ${under}: add it as active when you start it, and set it done, with its commit, PR or blocker in note, when it ends.`,
-    `Save what you find and decide as notes (op note, with a short title), as you go and not at the end: your context is thrown away when you finish and only your report goes back, so a finding that is not a note can be lost. ${NOTE_FORM}`,
-    'Leave the item you work under for the main session to close, and ask the person nothing there: report back instead.',
+    `[Conversation pane] The person follows this work in a task tree, held by the ${tool} tool; a call with no ops reads it, and read: [ids] shows a note's body. Read it before you search: a note may already hold the answer.`,
+    'Add no tasks and change none: the tree belongs to the main session, which records the work from your report.',
+    `Save what you find and decide in one note ${under} (op note, with parent and a short title), as you go and not at the end: rewrite it with update as you learn more, giving its id and its uid (17 for a line N.2.3 [note 17]). The uid stays when others move or remove notes and the id does not: when an answer says the id is another note's by now, use the id it names for yours. Your context is thrown away when you finish and only your report goes back, so a finding that is not in the note can be lost. ${NOTE_FORM}`,
+    'Ask the person nothing there: report back instead.',
   ].join('\n')
 }
 
@@ -145,22 +133,24 @@ export function tool_description(host: HostProfile = CLAUDE_CODE_HOST): string {
 const HANDOFF_LINE = 'To hand work to a new session in its own tab, op handoff (guide: handoff).'
 
 const TOOL_DESCRIPTION_LINES = [
-  "Keeps the conversation's task tree and notes, shown to the person in the always-open conversation pane. The pane",
+  "Keeps the conversation's task tree, with its decisions and notes, shown to the person in the always-open conversation pane. The pane",
   'outlives every compaction and the conversation does not. Rules for every turn:',
   '(1) Every request from the person is a top-level task, unless it continues an earlier one, when it goes under that',
-  'item; each step goes under the task it serves, nested as deep as the causes go. Keep it current as work happens:',
-  'status active while working on one, waiting when it waits on the person or on CI, done or dropped when finished,',
-  'with the commit, PR or blocker in note.',
+  'item; each step goes under the task it serves. Keep it current as work happens:',
+  'status active while working on one, and only one at a time, waiting when it waits on the person or on CI, done or',
+  'dropped when finished, with the commit, PR or blocker in note.',
   '(2) Every question or choice for the person is a decision item (kind decision) with options and an explanation,',
   'since text written in the chat may not be on their screen; the answer arrives as a message naming the id.',
   '(3) Notes are the memory of this work: save as you go, not at the end. The moment you learn something later work',
-  'depends on, write the note in that same step; the conclusion and where to find it again, since file contents,',
+  'depends on, write the note in that same step, under the item it belongs to (parent); the conclusion and where to find it again, since file contents,',
   'command output and search results are not notes. Before setting a task done, note what it taught: closing a task',
   'can compact the conversation.',
   '(4) A call with no ops reads the pane: at the start, at the end of each task, and after a compaction if it was not',
-  'handed to you. Refer to items by id (T.1, D.2.1, N.3).',
-  'Each call takes a list of ops and answers what changed, the outline, and the notes by title; a note shows its body',
-  'when the call writes it, or with read: [note ids].',
+  'handed to you. Refer to items by id (task T.1, decision D.2.1, note N.2.3); ids move with the tree, so rewriting or',
+  'removing a note takes its uid as well, 17 for the line N.2.3 [note 17].',
+  'Each call takes a list of ops and answers what changed and the outline, with each note by title; a note shows its',
+  'body when the call writes it, or with read: [ids]. All ops of a call name items by the ids from before it; an id free',
+  'then is the item the call gave it to. So give an item put at an earlier position its children in the next call.',
   'Details come with the first use of what they cover, or with guide: [topics]: tasks (nesting, moving, statuses),',
   'ids (numbering, renames), delete, watch (pull requests, CI runs), comments, decisions (explanation, options,',
   'visuals), notes (what to save, how to write and file them), format (markdown, file links, images, diagrams),',
@@ -180,6 +170,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', 'file', 'import', ...(handoff ? ['handoff'] : [])] },
           text: { type: 'string', description: handoff ? "note: its body (markdown); handoff: the new session's first prompt" : 'note: its body (markdown)' },
           id: { type: 'string', description: 'update: item or note to change; remove: note to delete' },
+          uid: { type: 'number', description: 'the number in [note 17]: needed to rewrite a note (title or body) or remove it' },
           ids: {
             type: 'array',
             items: { type: 'string' },
@@ -189,7 +180,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues)' },
           parent: {
             type: 'string',
-            description: "add: the item that triggered it; note: topic note; update: move under it, '' for top level",
+            description: "add: the item that triggered it; note: the item it belongs to, '' for the whole session; update: move under it, '' for top level",
           },
           position: {
             type: 'number',
@@ -198,7 +189,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           kind: {
             type: 'string',
             enum: ['task', 'decision', 'note'],
-            description: 'add: task or decision; note: note or decision',
+            description: 'add: task or decision; note: note, or decision for one once made',
           },
           title: { type: 'string', description: 'a short line' },
           description: {
@@ -206,7 +197,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
             description: 'what it is and why (markdown)',
           },
           status: { type: 'string', enum: [...STATUSES] },
-          note: { type: 'string', description: 'commit, PR, blocker or answer' },
+          note: { type: 'string', description: 'commit, PR, blocker or answer; on a note, its new body' },
           watch: {
             type: 'string',
             description: "pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<ref>, issue:owner/repo#12 or a URL; '' stops (guide: watch)",
@@ -235,7 +226,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
     items: { type: 'string', enum: [...GUIDE_TOPICS] },
     description: 'topics whose details to return',
   }
-  properties.read = { type: 'array', items: { type: 'string' }, description: 'note ids whose bodies to return' }
+  properties.read = { type: 'array', items: { type: 'string' }, description: 'ids of notes and decisions whose bodies to return' }
   if (includeSessionId) {
     properties.sessionId = {
       type: 'string',

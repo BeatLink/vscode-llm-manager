@@ -4,6 +4,30 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.62.0
+
+- **A note belongs to an item of the task tree**, and its id says which: `N.2.1` lies under task `T.2`. Claude
+  reads notes in the tree, where they belong; the Notes section still lists them all.
+- **A decision once made is a decision.** It stands with the settled ones, and no longer as a note.
+- **Your notes move when a pane is opened.** A note goes under the task it names if it names exactly one, and
+  else under the first task. A recorded decision becomes the answer of the open question it names, or a settled
+  decision. Nothing is dropped, and the file as it was is kept beside the new one, as
+  `<session id>.before-line-items.json`.
+- **One task is active at a time**, apart from the tasks above it.
+- **Items nest at most 4 levels below a top task.** *Nest* in the tree's header changes that. What lies deeper
+  already stays.
+- **Once Claude has started an agent, a new task names its section**, and is marked as added later.
+- **No more rows for commits, worktrees, branches and their cleanup.** Those in your panes stay, and still close
+  when git shows them done.
+- **A request to delete says what goes along**, notes counted, and Delete removes just that. What came under it since
+  stays, and moves up.
+- **No note is lost to an id that moved.** Claude names a note by a number of its own when it rewrites or removes
+  one, and nothing changes when that is not the note at that id. The ops of one call go by the ids from before it,
+  and Claude is told the ids that your clicks move.
+- **Agents add no rows.** Each is asked to leave one note under the task it works on.
+- **Mentions of nested notes** (`N.10.1`) follow when the notes are renumbered.
+- A window that still runs 0.61 shows and keeps the notes of a pane that 0.62 saved.
+
 ## 0.61.2
 
 - **`/resume` inside a running session changes the pane at once**, not at the next prompt. A click on a

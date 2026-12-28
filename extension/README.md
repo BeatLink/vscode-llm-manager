@@ -30,7 +30,7 @@ Then run `/reload-plugins`. If the plugin is missing, the view says so and offer
   reasoning, often a diagram or a before/after screenshot, a button per option and a box for your
   own words. Your answer goes straight to Claude, even while it is busy: the click shows at once and
   reaches Claude when its current step ends.
-- **Notes.** Findings and decisions once made, with titles, filed by topic as a tree.
+- **Notes.** Findings, with titles. Each note's id is its place in the task tree: N.2.1 lies under task T.2.
 - **Work that waits.** Pull requests, CI on pushes and releases, and commands left running in the
   background appear as tasks that close on their own, from what GitHub or the exit code says.
 - **Usage.** Your context and your session and weekly limits, coloured as they near the point where
