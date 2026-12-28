@@ -10,9 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  # Typechecks and tests the extension, the check pull requests need before they merge.
+  # Tests the extension, the plugin and the Antigravity plugin; the ruleset on main requires this job by its name.
   check:
     runs-on: ubuntu-latest
+    env:
+      # The one place that names the Claude Code version the plugin is checked with.
+      CLAUDE_CODE_VERSION: 2.1.358
+      # Keeps Claude Code from updating itself past that version and from sending telemetry.
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: 1
     defaults:
       run:
         working-directory: extension
@@ -22,10 +27,27 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: extension/package-lock.json
+          cache-dependency-path: |
+            extension/package-lock.json
+            antigravity/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - name: The delete script's tests
         working-directory: .
         run: python3 -m unittest discover -s plugin/scripts -p 'test_*.py'
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+      - name: The plugin's manifest and hooks module
+        working-directory: .
+        run: claude plugin validate plugin
+      - name: The plugin's test suite
+        working-directory: .
+        run: claude plugin test plugin
+      # Its typecheck reads the extension's view, so it needs the extension's packages from the steps above.
+      - name: The Antigravity plugin's typecheck and tests
+        working-directory: antigravity
+        run: |
+          npm ci
+          npm run typecheck
+          npm test

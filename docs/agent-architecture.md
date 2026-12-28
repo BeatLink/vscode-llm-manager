@@ -1032,8 +1032,9 @@ Today the only return path is a sentence that asks the receiver to send a messag
   repository. Section 6 covers it. Proposed: close #9 as superseded when build issue 11 lands.
 - The installed plugin is 0.59.0 while `main` is 0.61.0. The `file` and `import` ops are not in
   running sessions.
-- CI does not run the plugin's test suite (read: `.github/workflows/check.yml`), so a green check says
-  nothing about plugin changes. Build issue 2 adds it.
+- The required check, the job `check` in `.github/workflows/check.yml`, runs the plugin's test suite and
+  validation, so a failing plugin test blocks the merge
+  ([Development](development.md#checks)).
 
 ### Prerequisites from outside this repository
 
@@ -1058,7 +1059,6 @@ The build checks these first. All are **unverified**.
 
 | Check | Build issue |
 | --- | --- |
-| Whether CI can run `claude plugin test` | 2 |
 | Refusing the main session's edit and shell calls in the editor and a terminal | 6 |
 | Guards behave in the editor and a terminal as they do under `claude -p` | 7 |
 | A guard that overruns its time budget; a plugin seated above passing over a guard (seen once, cause unknown) | 7 |
