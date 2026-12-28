@@ -85,6 +85,19 @@ import {
   with_ids_after,
   with_ids_now,
   pane_act,
+  COMMAND_USE,
+  EDIT_TOOLS,
+  ENFORCEMENT_KEY,
+  MAIN_SESSION_GUARD,
+  MCP_WORK,
+  NOT_THE_PERSON,
+  SHELL_TOOLS,
+  is_typed_by_person,
+  can_unlock,
+  names_enforcement,
+  enforcement_lines,
+  POWERSHELL,
+  unlocks_text,
   removed_text,
   renames_between,
   newly_asked,
@@ -148,8 +161,9 @@ import {
   stale_handoffs,
 } from '../core/index.ts'
 import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
-import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
+import type { McpServer, McpSettings, McpStatus, TypedFrom, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
+import { ENFORCEMENT_UNSAVED, config_command_failed, config_set_failed, end_enforcement, enforcement_pane, guard_failed, load_enforcement, in_time, load_unlocks, refresh_enforcement, run_guard, set_enforcement, setting_changed, unlock, unlocks_made } from './enforcement.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
@@ -200,10 +214,13 @@ const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as
 // whose pane is in memory and what of it is in its file; it outlives a reload of the plugin, as the pane does
 const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false })
 // the atoms the saved pane leaves out: a write to one saves nothing
-const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter'])
+const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', ...ENFORCEMENT_UNSAVED])
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
+
+// what the keys of the enforcement buttons start with
+const ENFORCEMENT_KEYS = 'enforcement-'
 
 const NOTE_ICON = '•'
 const SETTLED_ICON = '◆'
@@ -250,6 +267,7 @@ function reason_of(e: unknown): string {
 }
 
 async function saved_now($: EngineInterface): Promise<Saved> {
+  const unlocks = await unlocks_made($)
   return {
     tasks: await read($, tasks),
     expanded: await read($, expanded),
@@ -267,6 +285,7 @@ async function saved_now($: EngineInterface): Promise<Saved> {
     leanMode: await read($, leanMode),
     autoResume: await read($, autoResume),
     noteKind: await read($, noteKind),
+    ...(unlocks.length === 0 ? {} : { unlocks }),
   }
 }
 
@@ -384,6 +403,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
+    enforcement: await enforcement_pane($, GUARDS),
     ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }
 }
@@ -404,6 +424,50 @@ async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promi
   push_state($)
   await save_soon($)
   return done
+}
+
+// The guards that can refuse a call in this session
+const GUARDS = [MAIN_SESSION_GUARD]
+
+// The owner's presses that turn enforcement on or off or unlock the session. They need no pane, so they work while its
+// file cannot be read
+async function switch_enforcement($: EngineInterface, is_on: boolean): Promise<void> {
+  const problem = await set_enforcement($, is_on)
+  $.ui.toast(problem ?? `Enforcement is ${is_on ? 'on' : 'off'}, in every session on this machine.`, { timeoutMs: problem === undefined ? 8_000 : 30_000 })
+}
+
+async function unlock_session($: EngineInterface, for_session: string): Promise<void> {
+  const problem = await unlock($, for_session).catch(reason_of)
+  if (problem !== undefined) $.ui.toast(problem, { timeoutMs: 30_000 })
+}
+
+// Whether a click in the VS Code view was one of those
+async function act_on_enforcement($: EngineInterface, action: Action): Promise<boolean> {
+  if (action.type === 'enforcement') await switch_enforcement($, action.on)
+  else if (action.type === 'unlock') await unlock_session($, action.session)
+  else return false
+  void save_soon($)
+  return true
+}
+
+async function is_typed($: EngineInterface, from: TypedFrom | undefined): Promise<boolean> {
+  if (is_typed_by_person(from, [])) return true
+  return is_typed_by_person(from, (await in_time($, $.session.surfaces()).catch(() => undefined)) ?? [])
+}
+
+// What /enforcement does and answers
+async function enforcement_command($: EngineInterface, args: string, from: TypedFrom | undefined): Promise<string> {
+  const word = args.trim().toLowerCase()
+  if (!['on', 'off', 'unlock'].includes(word)) {
+    await refresh_enforcement($)
+    const now = await $.clock.now().catch(() => Date.now())
+    return [...enforcement_lines(await enforcement_pane($, GUARDS), now).map(line => line.text), COMMAND_USE].join('\n')
+  }
+  if (!(await is_typed($, from))) return NOT_THE_PERSON
+  const problem = word === 'unlock' ? await unlock($, await $.session.id()).catch(reason_of) : await set_enforcement($, word === 'on')
+  void save_soon($)
+  push_state($)
+  return problem ?? (word === 'unlock' ? 'This session is unlocked until it ends.' : `Enforcement is ${word}, in every session on this machine.`)
 }
 
 // A click in the companion view (docs/companion.md): core's pane_act decides it, the same way the
@@ -572,6 +636,7 @@ async function link_up($: EngineInterface): Promise<void> {
     // the view sends the clicks for the pane it was posted last, and they are refused together when another one took its place
     const shown = viewSwap
     for (const action of actions) {
+      if (await act_on_enforcement($, action)) continue
       if (await refuses_click($, shown)) break
       await act($, as_drawn(action, viewTasks)).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
     }
@@ -886,6 +951,7 @@ async function show_saved($: EngineInterface, file: Saved): Promise<void> {
   await update($, resumeAt, () => saved.resumeAt ?? 0)
   await update($, leanMode, () => saved.leanMode ?? false)
   await update($, autoResume, () => saved.autoResume ?? true)
+  await load_unlocks($, saved.unlocks ?? [])
 }
 
 async function restore($: EngineInterface, id: string): Promise<void> {
@@ -930,9 +996,14 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     if (isOther) swaps += 1
     await show_saved($, shown)
     push_state($)
+  } else if (isOther) {
+    // the pane goes on in the new conversation, and the unlocks of the one that was left do not
+    await load_unlocks($, [])
   }
   const digest = opened?.text === undefined ? '' : await digest_of(opened.text)
-  const isUnsaved = loaded === undefined ? await has_content($) : loaded.text === undefined
+  // an unlock made before the pane was loaded is not in its file yet
+  const hasNewUnlock = (await unlocks_made($)).length > (loaded?.saved.unlocks?.length ?? 0)
+  const isUnsaved = hasNewUnlock || (loaded === undefined ? await has_content($) : loaded.text === undefined)
   await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory: '', unread: false }))
   if (isUnsaved) {
     changedInTurn = true
@@ -1927,7 +1998,42 @@ async function keep_tool($: EngineInterface): Promise<void> {
   await register_tool($).catch(e => dbg($, 'tool', `not registered: ${reason_of(e)}`))
 }
 
-export const register: Register = on => {
+function missing_text(what: string, reason: string): string {
+  const managed = /managed|policy/i.test(reason) ? ' If that does not help, the managed settings (allowedMcpServers) have to allow the plugin.' : ''
+  return `${what} is not available in this session: ${reason}. Run /reload-plugins once.${managed}`
+}
+
+// A start goes on without what the session refuses to register, so the pane, the view and the commands are there
+async function register_or_tell($: EngineInterface, what: string, registered: Promise<unknown>): Promise<void> {
+  try {
+    await registered
+  } catch (e) {
+    dbg($, 'start', `${what} not registered: ${reason_of(e)}`)
+    $.ui.toast(missing_text(what, reason_of(e)), { timeoutMs: 60_000 })
+  }
+}
+
+export const register: Register = (on, options) => {
+  load_enforcement(options)
+
+  // first here, so a refused call reaches none of the hooks below
+  on('tool.call', { tool: [...EDIT_TOOLS, ...SHELL_TOOLS, POWERSHELL, MCP_WORK] }, ($, e, next) => run_guard(MAIN_SESSION_GUARD, $, e, next)).catch(($, e, next) =>
+    guard_failed(MAIN_SESSION_GUARD, $, e, next),
+  )
+
+  // the setting is the person's to change: another plugin or a prompt that nobody typed does not. This plugin changes it
+  // only for the person's press
+  on('config.set', { key: ENFORCEMENT_KEY }, async ($, e, next) => {
+    if (next.origin.plugin !== OWN && !(await is_typed($, e.origin))) return { deny: NOT_THE_PERSON }
+    const done = await next(e)
+    if (done.deny === undefined) await setting_changed($, done.value).catch(error => dbg($, 'guard', `the change was not drawn: ${reason_of(error)}`))
+    return done
+  }).catch(($, e, next) => config_set_failed(e, next))
+  on('command.run', { command: 'config' }, async ($, e, next) => (!names_enforcement(e.args) || (await is_typed($, e.origin)) ? next(e) : { text: NOT_THE_PERSON })).catch(($, e, next) =>
+    config_command_failed(e, next),
+  )
+  on('command.run', { command: 'enforcement' }, async ($, e) => ({ text: await enforcement_command($, e.args, e.origin) }))
+
   // a stop at a usage limit resumes on its own when the limit resets
   on('classic.StopFailure', async ($, e, next) => {
     if (CAPS.usageBars && e.error === 'rate_limit') await resume_after_limit($)
@@ -1975,7 +2081,7 @@ export const register: Register = on => {
   }
 
   on('session.start', async ($, e, next) => {
-    await register_tool($)
+    await register_or_tell($, 'The tasks tool', register_tool($))
     if (CAPS.deleteConversation) {
       await $.command.register({
         name: 'delete',
@@ -1992,6 +2098,12 @@ export const register: Register = on => {
       name: 'pane',
       description: 'Show or hide the Conversation pane in VS Code while the LLM Manager view shows this conversation',
     })
+    await $.command.register({
+      name: 'enforcement',
+      description: "Refuse the main session's own edit and shell calls on this machine, or unlock this session",
+      argumentHint: '[on | off | unlock]',
+    })
+    await refresh_enforcement($)
     await in_turn($, async () => {
       await bring_in_or_tell($)
       await migrate_ids($)
@@ -2106,6 +2218,7 @@ export const register: Register = on => {
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
+    await refresh_enforcement($).catch(error => dbg($, 'guard', `the setting was not read: ${reason_of(error)}`))
     await keep_tool($)
     const refusal = await restore_or_refuse($)
     void ensure_polling($, 'prompt')
@@ -2135,6 +2248,11 @@ export const register: Register = on => {
   on('ui.press', { requestId: PANE }, async ($, e, next) => {
     bridge_activity($, 'press')
     void ensure_polling($, 'pane click')
+    if (e.element.startsWith(ENFORCEMENT_KEYS)) {
+      // a press the engine raised is the person's; one that a plugin raised is not
+      if (next.origin.plugin !== 'engine') return { element: e.element }
+      return save_after($, () => next(e))
+    }
     if (await refuses_drawn_click($)) return { element: e.element }
     return save_after($, () => next(e))
   })
@@ -2154,6 +2272,8 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     await save_at_end($, e.sessionId)
     dbg($, 'end', `session ${e.sessionId}`)
+    // switching the plugin off ends no session
+    if (e.reason !== 'unload') await end_enforcement($).catch(error => dbg($, 'guard', `not ended: ${reason_of(error)}`))
     await bridge_bye($, e.sessionId)
     return next(e)
   })
@@ -2675,11 +2795,31 @@ export const register: Register = on => {
           {`The LLM Manager extension is ${link.extensionVersion} and this plugin ${mine}: update the ${compare_versions(mine, link.extensionVersion) < 0 ? 'plugin' : 'extension'} so the two match.`}
         </Text>
       ) : undefined
+    const enforcement = await enforcement_pane($, GUARDS)
+    const standing = enforcement_lines(enforcement, now)
+    const enforcement_switch = (label: string) => (
+      <Button key="enforcement-switch" variant="secondary" label={label} onPress={() => switch_enforcement($, !enforcement.is_on)} />
+    )
+    // above everything else while enforcement is on, in every form of this pane
+    const enforcement_strip = enforcement.is_on ? (
+      <Box key="enforcement" flexDirection="column" borderStyle="round" borderColor={standing.some(line => line.kind !== 'refusing') ? 'warning' : HALON.border} backgroundColor={HALON.card} paddingX={2}>
+        {standing.map((line, i) => (
+          <Text key={`enforcement-line-${i}`} bold={line.kind === 'unlocked'} color={line.kind === 'unlocked' ? 'warning' : line.kind === 'guard_off' ? 'error' : undefined}>{line.text}</Text>
+        ))}
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+          {can_unlock(enforcement) && <Button key="enforcement-unlock" variant="secondary" label="Unlock this session" onPress={() => unlock_session($, sessionId)} />}
+          {enforcement_switch('Turn off')}
+        </Box>
+      </Box>
+    ) : undefined
+    const unlock_times = unlocks_text(await unlocks_made($), now)
+
     if (e.surface === 'vscode' && link.linked && !here) {
       return (
         <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
           <Text>This conversation's pane is in the LLM Manager view, in the right-hand sidebar.</Text>
           {mismatch}
+          {enforcement_strip}
           <Box flexDirection="row" gap={1}>
             <Button key="show-here" variant="secondary" label="Show it here too" onPress={async () => (await update($, showHere, () => true), await place_pane($))} />
           </Box>
@@ -2725,6 +2865,7 @@ export const register: Register = on => {
               <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
             ))}
         </Box>
+        {enforcement_strip}
         {open_decisions.length > 0 && (
           <Box key="waiting-on-you" flexDirection="column" borderStyle="round" borderColor="warning" backgroundColor={HALON.card} paddingX={2}>
             <Text bold color="warning">{`${DECISION_ICON} ${open_decisions.length === 1 ? '1 decision waits on you' : `${open_decisions.length} decisions wait on you`}`}</Text>
@@ -2965,6 +3106,18 @@ export const register: Register = on => {
             {heading('session', 'Session')}
             {!shut_sections.includes('session') && (
               <Box flexDirection="column" gap={1}>
+                {!enforcement.is_on && (
+                  <Box key="enforcement-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
+                    <Text dimColor>Enforcement is off</Text>
+                    <Box flexShrink={0}>{enforcement_switch('Turn on')}</Box>
+                  </Box>
+                )}
+                {unlock_times !== '' && (
+                  <Box key="unlocks-row" flexDirection="row" gap={1}>
+                    <Text dimColor>Unlocked at</Text>
+                    <Text>{unlock_times}</Text>
+                  </Box>
+                )}
                 <Box key="session-id-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
                   <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
                     <Text dimColor>Session ID</Text>

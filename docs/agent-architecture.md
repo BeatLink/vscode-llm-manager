@@ -177,7 +177,8 @@ runner is the `lander` agent, on Haiku.
 
 ### Turning enforcement on
 
-- Enforcement is opt-in in the plugin's settings and **off by default**.
+- Enforcement is opt-in in the plugin's settings and **off by default**. It is one setting for the machine, and an open session
+  follows it from its next call. How it is built is in [How it works](architecture.md#enforcement).
 - **The setting switches** the hook's refusals of tool calls and agent starts: the main session's
   edit and shell calls; the write rules per role; push, pull-request and merge commands; starts of
   other agent types, and of a role switched off; a start on Fable; a start without a task id; a
@@ -194,8 +195,10 @@ runner is the `lander` agent, on Haiku.
   session, with a one-line reason that names the role that does such work.
 - A switch in the pane unlocks one session. Only the owner can press it. It lifts only the main
   session's edit and shell refusal, from the next call; every other refusal stays. The session shows
-  "unlocked" until it ends. Every unlock is recorded with its time
-  in the plugin's saved state and shown in the pane.
+  "unlocked" until it ends. A reload of the plugin and a compaction do not end it; closing the
+  conversation, `/clear` and `/resume` do, so a resumed conversation is locked again. Every unlock is
+  recorded with its time in the plugin's saved state and shown in the pane. The record unlocks
+  nothing.
 - A guard that fails on its own error refuses that call and shows a notice naming the guard. After
   three such failures in a row the guard is switched off for that session, with a notification that
   names the guard and what it no longer stops.
@@ -237,7 +240,7 @@ so the model may try them and be refused.
 
 | Role | Model | Tools | What the hook refuses | Test status of the mechanism |
 | --- | --- | --- | --- | --- |
-| coordinator | Opus; Fable only when the owner selects it | Every tool stays listed; edit and shell calls are refused | Every edit and shell call; starting any agent but the three roles and `lander` | Refusing a call on the main session, and refusing an agent start: tested live. In the editor: **unverified** |
+| coordinator | Opus; Fable only when the owner selects it | Every tool stays listed; edit and shell calls are refused | Every edit and shell call; starting any agent but the three roles and `lander` | Refusing a call on the main session: tested in the plugin suite, and live under `claude -p`. Refusing an agent start: tested live. In the editor: **unverified** |
 | researcher | Sonnet | `Read`, `Grep`, `Glob`, `Bash`, `WebFetch`, `WebSearch`, the pane tool | Writes outside a scratch folder; push, pull-request and merge commands | Refusing a call by agent: tested live. Spotting a write inside a shell command: a guard only |
 | builder | Opus; Sonnet for docs-only work | `Read`, `Edit`, `Write`, `Grep`, `Glob`, `Bash`, the pane tool | Tracked-file writes and branch moves in a shared checkout; writes in another worktree; push, pull-request and merge commands | Refusing a call by agent: tested live. Path check against the worktree: **unverified** |
 | checker | Opus | `Read`, `Grep`, `Glob`, `Bash`, the pane tool | Writes inside a repository other than the scratch folder, and outside the scratch and screenshot folders; push, pull-request and merge commands | As for the researcher |
@@ -1059,7 +1062,7 @@ The build checks these first. All are **unverified**.
 
 | Check | Build issue |
 | --- | --- |
-| Refusing the main session's edit and shell calls in the editor and a terminal | 6 |
+| The main session's refusal, the setting and the unlock in the editor and a terminal: built and tested with the plugin test kit; the steps for the live check are in [Development](development.md#checking-enforcement-in-a-session). They also show whether the owner's `!` commands pass the guard, which origin typing carries in the editor, and that a change of the setting reaches other open sessions | 6 |
 | Guards behave in the editor and a terminal as they do under `claude -p` | 7 |
 | A guard that overruns its time budget; a plugin seated above passing over a guard (seen once, cause unknown) | 7 |
 | The path check: finding a target's git top level, the worktree and the scratch folder | 7 |

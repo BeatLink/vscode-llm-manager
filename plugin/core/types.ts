@@ -123,6 +123,9 @@ export type ImportOp = { op: 'import'; issue: string; parent?: string }
 
 export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp | FileOp | ImportOp
 
+// When the owner unlocked the main session (core/guards.ts), in milliseconds
+export type Unlock = { at: number }
+
 export type Saved = {
   tasks: Tasks
   expanded: string[]
@@ -145,6 +148,8 @@ export type Saved = {
   resumeAt?: number
   // resume on its own when a turn stops at a usage limit (Claude Code); absent: on
   autoResume?: boolean
+  // each unlock made in this conversation, a record that unlocks nothing; absent without any
+  unlocks?: Unlock[]
   // optional metadata for session browsing (Antigravity global view)
   updatedAt?: number
   workspace?: string
