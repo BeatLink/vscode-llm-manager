@@ -61,6 +61,10 @@ class MemoryStore implements PaneStore {
   async pushPending(sessionId: string, text: string): Promise<void> {
     await this.set(`pending:${sessionId}`, [...((await this.get<string[]>(`pending:${sessionId}`)) ?? []), text])
   }
+  async pushNotice(sessionId: string, text: string): Promise<void> {
+    await this.pushPending(sessionId, text)
+  }
+  async keepNoticesOf(): Promise<void> {}
   async drainPending(sessionId: string): Promise<string[]> {
     const all = (await this.get<string[]>(`pending:${sessionId}`)) ?? []
     await this.delete(`pending:${sessionId}`)
@@ -83,7 +87,12 @@ async function main(): Promise<void> {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
 
   const store = new MemoryStore()
-  const service = new PaneService(store, async () => true, '/home/you')
+  const service = new PaneService(store, {
+    home: '/home/you',
+    run: async () => ({ exitCode: 1, stdout: '', stderr: 'the preview runs no programs' }),
+    delete_conversation: async () => true,
+    transcript_of: () => '',
+  })
   await store.setActiveSession('skycast', '/home/you/skycast')
   const ops = ((sample as { ops?: Op[] }).ops ?? (sample as unknown as Op[])) as Op[]
   await service.tasks(ops, 'skycast')

@@ -26,8 +26,21 @@ import {
   drawn_item,
   auto_fold_ids,
   auto_unfold_ids,
+  FILTER_HINT,
+  NOTHING_FOUND,
+  RowPresses,
+  answer_words,
+  filter_options,
+  filtered_rows,
+  folded_by,
+  gone_text,
+  is_kind_filter,
+  is_open_decision,
+  lineage,
+  by_id_of,
+  matches,
+  status_rows,
   awaits_decision,
-  branches,
   by_ref,
   cancel_delete,
   closed_at,
@@ -55,7 +68,6 @@ import {
   parts,
   finalize_rules,
   is_closed,
-  is_finished,
   import_sessions,
   is_earlier_pane,
   emptySaved,
@@ -77,8 +89,7 @@ import {
   renames_between,
   newly_asked,
   rolled,
-  note_title,
-  note_tree,
+  item_title,
   pr_status,
   restored_pane_message,
   compacted_pane_message,
@@ -145,7 +156,7 @@ import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_ext
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import { MAX_DEPTH } from '../core/types.ts'
-import type { Applied, ContextFill, Effect, Note, NoteNode, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UpdateOp, UsageWindow } from '../core/index.ts'
+import type { Applied, ContextFill, Effect, FilteredRow, KindFilter, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UpdateOp, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
 const CAPS = HOST.capabilities
@@ -176,6 +187,8 @@ const resumeAt = atom({ plugin: 'vscode-llm-manager', key: 'resumeAt' } as const
 const leanMode = atom({ plugin: 'vscode-llm-manager', key: 'leanMode' } as const, false)
 const autoResume = atom({ plugin: 'vscode-llm-manager', key: 'autoResume' } as const, true)
 const noteKind = atom({ plugin: 'vscode-llm-manager', key: 'noteKind' } as const, 'note' as NoteKind)
+// which kinds of item the tree here shows, for the conversation it was set in
+const kindFilter = atom({ plugin: 'vscode-llm-manager', key: 'kindFilter' } as const, 'everything' as KindFilter)
 const companion = atom({ plugin: 'vscode-llm-manager', key: 'companion' } as const, { linked: false, extensionVersion: '' })
 const showHere = atom({ plugin: 'vscode-llm-manager', key: 'showHere' } as const, false)
 const offerExtension = atom({ plugin: 'vscode-llm-manager', key: 'offerExtension' } as const, false)
@@ -187,10 +200,13 @@ const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as
 // whose pane is in memory and what of it is in its file; it outlives a reload of the plugin, as the pane does
 const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false })
 // the atoms the saved pane leaves out: a write to one saves nothing
-const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held'])
+const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter'])
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
+
+const NOTE_ICON = '•'
+const SETTLED_ICON = '◆'
 
 const COLOR: Record<ItemStatus, string> = {
   active: 'suggestion',
@@ -445,6 +461,9 @@ async function run_effects($: EngineInterface, effects: Effect[]): Promise<void>
       case 'fill':
         await $.prompt.fill({ text: effect.text, mode: 'insert' })
         break
+      case 'undelivered':
+        await give_back($, effect.text, effect.said)
+        break
       case 'compact':
         await compact_now($)
         break
@@ -465,6 +484,13 @@ async function run_effects($: EngineInterface, effects: Effect[]): Promise<void>
       }
     }
   }
+}
+
+// Puts words that were not sent into the prompt box, or into the message itself where there is no box to fill
+async function give_back($: EngineInterface, text: string, said: string): Promise<void> {
+  const { text: draft } = await $.prompt.read().catch(() => ({ text: '' }))
+  const { isFilled } = await $.prompt.fill({ text: draft.trim() === '' ? text : `\n${text}`, mode: 'append' }).catch(() => ({ isFilled: false }))
+  $.ui.toast(isFilled ? `${said} It is in the prompt box.` : `${said} You wrote: ${text}`, { timeoutMs: isFilled ? 10_000 : 60_000 })
 }
 
 // gh, for core/issues.ts
@@ -845,6 +871,7 @@ function empty_pane(): Saved {
 async function show_saved($: EngineInterface, file: Saved): Promise<void> {
   const { saved } = migrate(file)
   await update($, tasks, () => saved.tasks)
+  await update($, kindFilter, () => 'everything')
   await update($, expanded, () => saved.expanded)
   await update($, folded, () => saved.folded ?? [])
   await update($, showDone, () => saved.showDone)
@@ -1470,13 +1497,32 @@ async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): 
 
 // ---------------------------------------------------------------- person's actions
 
-// Changes the item that was drawn, wherever it is by now, and answers it as it was before; undefined once it is gone
-async function change_drawn($: EngineInterface, drawn: Item, change: Omit<UpdateOp, 'op' | 'id'>): Promise<{ item: Item; items: Item[] } | undefined> {
+// A press that takes a row away brings the next one to its place, where the second half of a double press would hit it
+const row_presses = new RowPresses()
+// A press here tells no pointer, so a row's place in the tree stands for it; the answers of all questions count as one place
+const ANSWER_PLACE = -1
+
+async function is_meant($: EngineInterface, drawn: Item, place: number, away: boolean): Promise<boolean> {
+  const press = { item: String(drawn.uid), at: await $.clock.now().catch(() => Date.now()), x: 0, y: place * 100 }
+  if (!row_presses.accepts(press)) return false
+  if (away) row_presses.takes_away(press)
+  return true
+}
+
+// Changes the item that was drawn, wherever it is by now, and answers it as it was before; undefined once it is gone. An
+// item for which is_done holds stays as it is.
+async function change_drawn(
+  $: EngineInterface,
+  drawn: Item,
+  change: Omit<UpdateOp, 'op' | 'id'>,
+  is_done: (item: Item) => boolean = () => false,
+): Promise<{ item: Item; items: Item[] } | undefined> {
   let found: { item: Item; items: Item[] } | undefined
   await write_tasks($, s => {
     const item = drawn_item(s.items, drawn)
     if (item === undefined) return s
     found = { item, items: s.items }
+    if (is_done(item)) return s
     return apply(s, [{ op: 'update', id: item.id, ...change }], HOST.defaultAuthor).state
   })
   return found
@@ -1499,10 +1545,16 @@ async function answer($: EngineInterface, drawn: Item, text: string): Promise<vo
     return
   }
 
-  if (drawn.kind === 'decision') await change_drawn($, drawn, { status: 'done', note: reply })
-  const found = await change_drawn($, drawn, { comment: reply, by: 'person' })
-  if (found === undefined) return
+  // the same answer pressed twice counts once
+  const is_answered = (item: Item) => item.kind === 'decision' && is_closed(item.status) && item.note === reply
+  const words = { comment: reply, by: 'person' } as const
+  const found = await change_drawn($, drawn, drawn.kind === 'decision' ? { status: 'done', note: reply, ...words } : words, is_answered)
+  if (found === undefined) {
+    await give_back($, reply, gone_text(drawn.id))
+    return
+  }
   const { item } = found
+  if (is_answered(item)) return
 
   if (CAPS.usageBars && (item.ref?.startsWith('usage:') === true || item.ref?.startsWith('reset:') === true)) {
     await store_answer($, item.ref, reply)
@@ -1549,23 +1601,31 @@ async function add_task($: EngineInterface, text: string): Promise<void> {
   await $.prompt.submit({ text: `${id} (${title}): new task added in the conversation pane.` })
 }
 
-// the notes in their tree's order, each with how deep it is filed
-function notes_in_order(notes: Note[]): { note: Note; depth: number }[] {
-  const walk = (nodes: NoteNode[], depth: number): { note: Note; depth: number }[] => nodes.flatMap(n => [{ note: n.note, depth }, ...walk(n.children, depth + 1)])
-  return walk(note_tree(notes), 0)
-}
-
-async function remove_note($: EngineInterface, id: string, uid: number | undefined): Promise<void> {
-  // the note that was drawn, wherever it is by now; pressed twice, it is gone the second time
+// Removes the note that was drawn, wherever it is by now; pressed twice, it is gone the second time
+async function remove_note($: EngineInterface, drawn: Item): Promise<void> {
   let told = ''
   await write_tasks($, s => {
-    const note = drawn_item(s.items, { id, ...(uid === undefined ? {} : { uid }) })
+    const note = drawn_item(s.items, drawn)
     if (note?.kind !== 'note') return s
     const after = apply(s, [{ op: 'remove', id: note.id, uid: note.uid }], HOST.defaultAuthor).state
     told = removed_text(note.id, s.items, after.items)
     return after
   })
   if (told !== '') await tell($, told)
+}
+
+// Shows an open decision in the tree whatever hides it, opens its question, and brings it into view
+async function go_to($: EngineInterface, drawn: Item): Promise<void> {
+  const { items } = await read($, tasks)
+  const target = drawn_item(items, drawn)
+  if (target === undefined) return
+  const above = new Set(lineage(by_id_of(items), target.parent).map(i => i.id))
+  await update($, kindFilter, filter => (matches(target, filter) ? filter : 'everything'))
+  await update($, folded, list => list.filter(id => !above.has(id)))
+  await update($, expanded, list => set_in(list, target.id, true))
+  // a surface that cannot scroll or focus still shows the question
+  await $.ui.scroll({ in: PANE, to: { key: `row-${target.id}` }, block: 'start' }).catch(() => undefined)
+  await $.ui.focus({ requestId: PANE, key: `details-${target.id}` }).catch(() => undefined)
 }
 
 async function delete_tasks($: EngineInterface, uids: number[]): Promise<void> {
@@ -1842,6 +1902,31 @@ async function claim_handoff($: EngineInterface, token: string): Promise<string>
 
 // ---------------------------------------------------------------- hooks
 
+// ---------------------------------------------------------------- the tasks tool
+
+const FULL_TOOL = `mcp__${OWN}__${TOOL}`
+const MOST_RETURNS = 3
+let toolReturns = 0
+
+async function register_tool($: EngineInterface): Promise<void> {
+  await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA, isDeferred: false })
+}
+
+// The session can be without the tool after /reload-plugins, so each prompt puts it back. One that a rule keeps out stays
+// out, so this ends after a few tries.
+async function keep_tool($: EngineInterface): Promise<void> {
+  const tools = await $.tool.list().catch(() => undefined)
+  if (tools === undefined) return
+  if (tools.some(tool => tool.name === FULL_TOOL)) {
+    toolReturns = 0
+    return
+  }
+  if (toolReturns >= MOST_RETURNS) return
+  toolReturns += 1
+  dbg($, 'tool', 'the tasks tool was missing and is registered again')
+  await register_tool($).catch(e => dbg($, 'tool', `not registered: ${reason_of(e)}`))
+}
+
 export const register: Register = on => {
   // a stop at a usage limit resumes on its own when the limit resets
   on('classic.StopFailure', async ($, e, next) => {
@@ -1890,7 +1975,7 @@ export const register: Register = on => {
   }
 
   on('session.start', async ($, e, next) => {
-    await $.tool.register({ name: TOOL, description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA, isDeferred: false })
+    await register_tool($)
     if (CAPS.deleteConversation) {
       await $.command.register({
         name: 'delete',
@@ -2021,6 +2106,7 @@ export const register: Register = on => {
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
+    await keep_tool($)
     const refusal = await restore_or_refuse($)
     void ensure_polling($, 'prompt')
     // a background command ended: the task that watches it takes its outcome
@@ -2141,6 +2227,7 @@ export const register: Register = on => {
 
     // A pane text as markdown, its pictures and diagrams drawn apart (see core/media.ts); a path to a
     // picture is drawn as the picture, any other file gets a button that opens it
+    const refer_to = (n: Item) => $.prompt.fill({ text: `${n.id} (${item_title(n)}) `, mode: 'insert' })
     const rich = (key: string, text: string, dim = false) =>
       parts(text).map((p, k) => {
         const at = `${key}-${k}`
@@ -2215,12 +2302,15 @@ export const register: Register = on => {
       </Box>
     )
     const now = await $.clock.now().catch(() => Date.now())
-    // this pane draws the notes in a card of their own, so it reads the tree as the view does
-    const state = to_lists(await read($, tasks))
+    const state = await read($, tasks)
     const open = new Set(await read($, expanded))
     const shut = new Set(await read($, folded))
     const all = await read($, showDone)
     const tree = tree_of(state.items)
+    const filter = await read($, kindFilter)
+    const open_decisions = state.items.filter(is_open_decision)
+    // the hidden statuses the view was given can be more than the finished ones that Hide done hides here
+    const hidden_here = new Set(all ? [] : ['done', 'dropped'])
 
     const flip = (list: string[], id: string) => (list.includes(id) ? list.filter(x => x !== id) : [...list, id])
     const toggle = (id: string) => update($, expanded, list => flip(list, id))
@@ -2228,8 +2318,10 @@ export const register: Register = on => {
 
     const parents = tree.filter(n => n.children.length > 0).map(n => n.id)
     const isAllFolded = parents.length > 0 && parents.every(id => shut.has(id))
-    const fold_all = () => update($, folded, () => (isAllFolded ? [] : parents))
-    const expand_open = () => update($, folded, () => branches(tree).filter(is_finished).map(n => n.id))
+    const fold_all = () => update($, folded, () => (isAllFolded ? [] : folded_by(tree, 'collapse').map(n => n.id)))
+    const expand_open = () => update($, folded, () => folded_by(tree, 'open').map(n => n.id))
+    // while a filter shows decisions, the same buttons show and hide their details
+    const show_decisions = (mode: 'expand' | 'collapse' | 'open') => () => act($, { type: 'foldAll', section: 'decisions', mode })
 
     const staged = state.pendingDelete ?? []
     const issues = state.pendingIssues
@@ -2237,31 +2329,90 @@ export const register: Register = on => {
     const title_color = (n: Node): string | undefined =>
       staged.includes(n.id) ? 'error' : is_closed(n.status) ? undefined : awaits_decision(n) ? 'warning' : 'suggestion'
 
-    const prose = (item: Item, where: 'tree' | 'list' | 'settled') =>
-      item.explanation === undefined || item.explanation.trim() === '' ? [] : rich(`explain-${where}-${item.id}`, item.explanation)
-
-    const reply_box = (item: Item, where: 'tree' | 'list') => (
-      <Box key={`reply-${where}-${item.id}`} flexDirection="column" gap={1}>
+    const uid_of = (item: Item) => String(item.uid ?? item.id)
+    const reply_box = (item: Item) => (
+      <Box key={`reply-${uid_of(item)}`} flexDirection="column" gap={1}>
         {item.options.length > 0 && (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             {item.options.map((o, i) => (
               <Button
-                key={`pick-${where}-${item.id}-${i}`}
+                key={`pick-${uid_of(item)}-${i}`}
                 variant={i === 0 ? 'primary' : 'secondary'}
                 label={o}
-                onPress={() => answer($, item, o)}
+                onPress={async () => ((await is_meant($, item, ANSWER_PLACE, true)) ? answer($, item, o) : undefined)}
               />
             ))}
           </Box>
         )}
         <Input
-          key={`input-${where}-${item.id}`}
+          key={`input-${uid_of(item)}`}
           placeholder={item.kind === 'decision' ? 'Or answer in your own words' : `Comment on ${item.id}`}
           submitLabel="send"
           onSubmit={text => answer($, item, text)}
         />
       </Box>
     )
+
+    const thread = (item: Item) =>
+      (item.comments ?? [])
+        // an answer is said once, not again as the comment it came as
+        .filter(c => !(item.kind === 'decision' && is_closed(item.status) && c.text.trim() === item.note.trim()))
+        .map((c, k) => (
+          <Box key={`comment-${item.id}-${k}`} flexDirection="row">
+            <Text bold color={c.by === 'person' ? 'suggestion' : 'claude'}>{c.by === 'person' ? 'You' : HOST.agentName}: </Text>
+            <Box flexShrink={1} flexDirection="column">
+              {rich(`comment-text-${item.id}-${k}`, c.text)}
+            </Box>
+          </Box>
+        ))
+
+    // A settled decision's answer, and its options as they were offered: the one picked marked, the rest greyed out
+    const settled = (item: Item) => (
+      <Box key={`settled-${uid_of(item)}`} flexDirection="column" gap={1}>
+        <Text bold>{item.note !== '' ? `→ ${item.note}` : item.status === 'dropped' ? '→ dropped' : '→ settled, no answer recorded'}</Text>
+        {item.options.length > 0 && (
+          <Box key={`settled-options-${uid_of(item)}`} flexDirection="row" gap={1} flexWrap="wrap">
+            {item.options.map((o, i) => {
+              const picked = item.note.trim() === o.trim()
+              return (
+                <Box key={`settled-option-${uid_of(item)}-${i}`} borderStyle="round" borderColor={picked ? 'success' : HALON.border} paddingX={1}>
+                  <Text bold={picked} color={picked ? 'success' : undefined} dimColor={!picked}>
+                    {picked ? `✓ ${o}` : o}
+                  </Text>
+                </Box>
+              )
+            })}
+          </Box>
+        )}
+        {item.options.length > 0 && item.note !== '' && !item.options.some(o => o.trim() === item.note.trim()) && <Text dimColor>Answered in other words.</Text>}
+      </Box>
+    )
+
+    // What a row opens to
+    const details = (n: Node): RenderChildren => {
+      const title = item_title(n)
+      if (n.kind === 'note') {
+        return [
+          // a note without a title of its own shows the start of its text as one, and its text says it here
+          n.title !== '' && <Text key={`detail-title-${n.id}`} bold>{title}</Text>,
+          n.description.trim() !== '' ? <Box key={`desc-${n.id}`} flexDirection="column" gap={1}>{rich(`desc-text-${n.id}`, n.description)}</Box> : <Text key={`desc-${n.id}`} dimColor>No text beyond its title.</Text>,
+          ...thread(n),
+        ]
+      }
+      const is_settled = n.kind === 'decision' && is_closed(n.status)
+      const checked = check_of(n)
+      return [
+        <Text key={`detail-title-${n.id}`} bold>{title}</Text>,
+        n.late === true && <Text key={`late-${n.id}`} dimColor>Added after the first agent started.</Text>,
+        n.description !== '' ? <Box key={`desc-${n.id}`} flexDirection="column" gap={1}>{rich(`desc-text-${n.id}`, n.description)}</Box> : n.kind !== 'decision' && <Text key={`desc-${n.id}`} dimColor>No description yet.</Text>,
+        is_settled ? settled(n) : n.note !== '' && <Text key={`note-${n.id}`} color={n.status === 'waiting' ? 'warning' : 'subtle'}>{n.note}</Text>,
+        checked !== undefined && <Text key={`check-${n.id}`} {...(checks[n.ref ?? '']?.error === undefined ? { dimColor: true } : { color: 'error' })}>{`${n.ref} · ${checked}`}</Text>,
+        ...(ref_url(n.ref) === undefined ? [] : rich(`ref-${n.id}`, `[${n.ref}](${ref_url(n.ref)})`, true)),
+        ...(n.explanation === undefined || n.explanation.trim() === '' ? [] : rich(`explain-${n.id}`, n.explanation)),
+        ...thread(n),
+        !is_closed(n.status) && reply_box(n),
+      ]
+    }
 
     // The tree's guides: one column per level, as wide as the chevron's slot, so a branch's line
     // starts under its parent's chevron. Fixed boxes, never shrunk, so a narrow pane cannot wrap them
@@ -2325,110 +2476,151 @@ export const register: Register = on => {
       />
     )
 
-    const rows = (nodes: Node[], lasts: boolean[]): RenderChildren[] => {
-      const shown = all ? nodes : nodes.filter(n => !is_finished(n))
-      const hidden = nodes.length - shown.length
+    // A row's glyph: a note, an open or a settled decision, or the status, rolled up from the work under it
+    const glyph = (n: Node): { mark: string; color: string } => {
+      if (n.kind === 'note') return { mark: NOTE_ICON, color: 'subtle' }
+      const shown = rolled(n)
+      if (shown === 'decision') return { mark: DECISION_ICON, color: COLOR.waiting }
+      return { mark: n.kind === 'decision' && n.status === 'done' && shown === 'done' ? SETTLED_ICON : ICON[shown], color: COLOR[shown] }
+    }
+
+    // What a row can do besides showing its details: remove a note; start, finish or drop an open task
+    type RowAct = { key: string; label: string; away: boolean; run: () => unknown }
+    const row_acts = (n: Node): RowAct[] => {
+      if (n.kind === 'note') return [{ key: 'unnote', label: '✕', away: true, run: () => remove_note($, n) }]
+      if (n.kind === 'decision' || is_closed(n.status)) return []
+      return [
+        { key: 'run', label: '▶', away: false, run: () => run_task($, n) },
+        { key: 'done', label: '✓', away: true, run: () => mark($, n, 'done') },
+        { key: 'drop', label: '✕', away: true, run: () => mark($, n, 'dropped') },
+      ]
+    }
+
+    // One level of the tree as it is drawn. fold: whether a row's children show; none when it has no arrow. more: how many
+    // rows a fold hides. is_context: only there to say where a match of the filter belongs.
+    type Line = { node: Node; is_context: boolean; fold: 'shown' | 'folded' | 'none'; more: number; below: Level }
+    type Level = { lines: Line[]; hidden: string }
+
+    const whole_level = (nodes: Node[]): Level => {
+      const { rows: shown, hidden } = status_rows(nodes, hidden_here)
+      return {
+        lines: shown.map(n => ({
+          node: n,
+          is_context: false,
+          fold: n.children.length === 0 ? 'none' : shut.has(n.id) ? 'folded' : 'shown',
+          more: descendants(n),
+          below: whole_level(n.children),
+        })),
+        hidden: hidden.map(({ status, count: k }) => `${ICON[status]} ${k} ${status}`).join(' · '),
+      }
+    }
+    const rows_in = (found: FilteredRow[]): number => found.reduce((sum, f) => sum + 1 + rows_in(f.children), 0)
+    // what a filter found is never hidden by the folds of the items above it; a note's own fold counts
+    const filtered_level = (found: FilteredRow[]): Level => ({
+      lines: found.map(({ node: n, is_match, children }) => ({
+        node: n,
+        is_context: !is_match,
+        fold: filter !== 'notes' || !is_match || children.length === 0 ? 'none' : shut.has(n.id) ? 'folded' : 'shown',
+        more: rows_in(children),
+        below: filtered_level(children),
+      })),
+      hidden: '',
+    })
+    const level = filter === 'everything' ? whole_level(tree) : filtered_level(filtered_rows(tree, filter))
+
+    // the uids drawn, in their order
+    const drawn_rows: string[] = []
+    // the width of the tree in the card: the pane less its padding, and the card's frame and padding
+    const tree_width = cols - 8
+    const LEAST_TITLE = 4
+    const rows = ({ lines: shown, hidden }: Level, lasts: boolean[]): RenderChildren[] => {
       // top-level items are not joined by a line, so a child's ├ or └ sits right under its top-level chevron
       const lead = lasts.slice(1).map(l => (l ? ' ' : ' │'))
 
-      return shown.flatMap((n, i) => {
-        const isLast = i === shown.length - 1 && hidden === 0
+      const drawn_lines = shown.flatMap(({ node: n, is_context, fold: folding, more, below }, i): RenderChildren[] => {
+        const isLast = i === shown.length - 1 && hidden === ''
         const guide = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' └─' : ' ├─'])]
-        const isOpen = open.has(n.id)
-        const isDecision = n.kind === 'decision' && n.status === 'waiting'
-        // the status rolled up from the work under it (pending decision > active > waiting > open > done > dropped)
-        const rolledTo = rolled(n)
         const body = [...lead, ...(lasts.length === 0 ? [] : [isLast ? ' ' : ' │'])]
-        const controls = n.kind === 'task' && !is_closed(n.status)
-        // the title gets what the row leaves it, so it never runs under the controls
-        const room = linky
-          ? Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 2 - (controls ? 7 : 0) - 2)
-          : Math.max(10, cols - STEP * (guide.length + 1) - 3 - n.id.length - 3 - (controls ? 12 : 0) - 4)
-        const label = short(n.title, Math.min(TITLE_MAX, room))
+        const isOpen = open.has(n.id)
+        const isDim = is_context || is_closed(n.status)
+        const place = drawn_rows.push(uid_of(n)) - 1
+        const { mark: icon, color } = glyph(n)
+        const controls = row_acts(n)
+        const folded_more = folding === 'folded' ? `  +${more}` : ''
+        // the title and the answer get what the row leaves them, so they never run under the controls
+        const controls_width = controls.length === 0 ? 0 : 2 * controls.length + 1
+        const room = Math.max(LEAST_TITLE, tree_width - STEP * (guide.length + 1) - 3 - n.id.length - 1 - folded_more.length - controls_width)
+        const late = n.late === true && room >= 40 ? '  added later' : ''
+        const answered = isOpen ? '' : answer_words(n)
+        const title = item_title(n)
+        const answer_room = answered === '' ? 0 : Math.min(answered.length, Math.floor(room / 2)) + 1
+        const label = short(title, Math.min(TITLE_MAX, Math.max(LEAST_TITLE, room - late.length - answer_room)))
+        const beside = room - late.length - label.length - 1
+        const words = answered === '' || beside < 6 ? '' : short(answered, beside)
+        const press = async ({ away, run }: RowAct) => ((await is_meant($, n, place, away)) ? run() : undefined)
+        const leaf = folding === 'none'
 
         return [
           <Box key={`row-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
-            {(() => {
-              const leaf = n.children.length === 0
-              const drawn = linky
-                ? lines(`lines-${n.id}`, lasts.slice(1), lasts.length === 0 ? undefined : isLast ? 'elbow' : 'tee', leaf)
-                : undefined
-              if (drawn === undefined) return rail(`guide-${n.id}`, guide)
-              // a leaf's line runs on through its slot, so the slot box below is left out
-              return leaf && lasts.length > 0 ? drawn : drawn
-            })()}
-            <Box key={`slot-${n.id}`} width={linky && Svg !== undefined && n.children.length === 0 && lasts.length > 0 ? 0 : STEP} flexShrink={0}>
-              {n.children.length > 0 && (
-                linky ? (
-                  acts(`fold-${n.id}`, [{ label: shut.has(n.id) ? '▸' : '▾', act: `fold/${n.id}`, run: () => fold(n.id) }])
+            {(linky ? lines(`lines-${n.id}`, lasts.slice(1), lasts.length === 0 ? undefined : isLast ? 'elbow' : 'tee', leaf) : undefined) ?? rail(`guide-${n.id}`, guide)}
+            <Box key={`slot-${n.id}`} width={linky && Svg !== undefined && leaf && lasts.length > 0 ? 0 : STEP} flexShrink={0}>
+              {!leaf &&
+                (linky ? (
+                  acts(`fold-${n.id}`, [{ label: folding === 'folded' ? '▸' : '▾', act: `fold/${n.id}`, run: () => fold(n.id) }])
                 ) : (
-                  <Button key={`fold-${n.id}`} plain dimColor label={shut.has(n.id) ? '▸' : '▾'} onPress={() => fold(n.id)} />
-                )
-              )}
+                  <Button key={`fold-${n.id}`} plain dimColor label={folding === 'folded' ? '▸' : '▾'} onPress={() => fold(n.id)} />
+                ))}
             </Box>
             <Box width={3} flexShrink={0} justifyContent="center">
-              <Text color={COLOR[rolledTo === 'decision' ? 'waiting' : rolledTo]}>{rolledTo === 'decision' ? DECISION_ICON : ICON[rolledTo]}</Text>
+              <Text color={color} dimColor={is_context}>{icon}</Text>
             </Box>
             {linky ? (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={1} minWidth={0} columnGap={1}>
                 <Box flexShrink={0}>
                   {acts(`ref-${n.id}`, [
-                    { label: n.id, act: `ref/${n.id}`, run: () => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' }) },
+                    { label: n.id, act: `ref/${n.id}`, run: () => refer_to(n) },
                   ])}
                 </Box>
                 <Box flexShrink={1} minWidth={0} overflow="hidden">
-                <Markdown
-                  key={`details-${n.id}`}
-                  text={(() => {
-                    const link = `[${md_escape(label)}](${ACT}/details/${n.id})`
-                    const styled = n.status === 'dropped' ? `~~${link}~~` : lasts.length === 0 ? `**${link}**` : link
-                    return styled
-                  })()}
-                  dimColor={is_closed(n.status)}
-                  pressableLinks={[`${ACT}/details/${n.id}`]}
-                  onLinkPress={() => toggle(n.id)}
-                />
+                  <Markdown
+                    key={`details-${n.id}`}
+                    text={(() => {
+                      const link = `[${md_escape(label)}](${ACT}/details/${n.id})`
+                      return n.status === 'dropped' ? `~~${link}~~` : lasts.length === 0 ? `**${link}**` : link
+                    })()}
+                    dimColor={isDim}
+                    pressableLinks={[`${ACT}/details/${n.id}`]}
+                    onLinkPress={() => toggle(n.id)}
+                  />
                 </Box>
               </Box>
             ) : (
-              <>
-            <Button
-                key={`ref-${n.id}`}
-                plain
-                dimColor
-                label={n.id}
-                onPress={() => $.prompt.fill({ text: `${n.id} (${n.title}) `, mode: 'insert' })}
-              />
-              <Text> </Text>
-              <Box flexShrink={1} minWidth={0} overflow="hidden">
-                <Button key={`details-${n.id}`} plain dimColor={is_closed(n.status)} label={label} onPress={() => toggle(n.id)}>
-                  <Text
-                    bold={lasts.length === 0}
-                    color={title_color(n)}
-                    dimColor={is_closed(n.status)}
-                    strikethrough={n.status === 'dropped'}
-                    wrap="truncate-end"
-                  >
-                    {label}
-                  </Text>
-                </Button>
+              // the drawing makes a column of a fragment, so the row's parts stand in a Box of their own
+              <Box flexDirection="row" flexWrap="nowrap" flexShrink={1} minWidth={0}>
+                <Box flexShrink={0} marginRight={1}>
+                  <Button key={`ref-${n.id}`} plain dimColor label={n.id} onPress={() => refer_to(n)} />
+                </Box>
+                <Box flexShrink={1} minWidth={0} overflow="hidden">
+                  <Button key={`details-${n.id}`} plain dimColor={isDim} label={label} onPress={() => toggle(n.id)}>
+                    <Text bold={lasts.length === 0} color={is_context ? undefined : title_color(n)} dimColor={isDim} strikethrough={n.status === 'dropped'} wrap="truncate-end">
+                      {label}
+                    </Text>
+                  </Button>
+                </Box>
               </Box>
-                </>
             )}
-            {shut.has(n.id) && n.children.length > 0 && <Text dimColor>{`  +${descendants(n)}`}</Text>}
-            {controls && (
+            {words !== '' && (
+              <Box key={`answer-${n.id}`} flexShrink={1} minWidth={0} marginLeft={1} overflow="hidden">
+                <Text dimColor wrap="truncate-end">{words}</Text>
+              </Box>
+            )}
+            {late !== '' && <Text dimColor>{late}</Text>}
+            {folded_more !== '' && <Text dimColor>{folded_more}</Text>}
+            {controls.length > 0 && (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1} marginLeft={2}>
                 {linky
-                  ? acts(`acts-${n.id}`, [
-                      { label: '▶', act: `run/${n.id}`, run: () => run_task($, n) },
-                      { label: '✓', act: `done/${n.id}`, run: () => mark($, n, 'done') },
-                      { label: '✕', act: `drop/${n.id}`, run: () => mark($, n, 'dropped') },
-                    ])
-                  : [
-                      <Button key={`run-${n.id}`} plain dimColor label="▶" onPress={() => run_task($, n)} />,
-                      <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n, 'done')} />,
-                      <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n, 'dropped')} />,
-                    ]}
+                  ? acts(`acts-${uid_of(n)}`, controls.map(c => ({ label: c.label, act: `${c.key}/${uid_of(n)}`, run: () => press(c) })))
+                  : controls.map(c => <Button key={`${c.key}-${uid_of(n)}`} plain dimColor label={c.label} onPress={() => press(c)} />)}
               </Box>
             )}
           </Box>,
@@ -2446,59 +2638,29 @@ export const register: Register = on => {
                     flexGrow={1}
                     minWidth={0}
                     borderStyle="round"
-                    borderColor={n.kind === 'decision' && !is_closed(n.status) ? 'warning' : HALON.border}
+                    borderColor={is_open_decision(n) ? 'warning' : HALON.border}
                   >
-                    <Text bold>{n.title}</Text>
-                    {(n.description !== '' || n.explanation === undefined) && (
-                      n.description === '' ? <Text dimColor>No description yet.</Text> : <Box flexDirection="column" gap={1}>{rich(`desc-tree-${n.id}`, n.description)}</Box>
-                    )}
-                    {n.note !== '' && <Text color={n.status === 'waiting' ? 'warning' : 'subtle'}>{n.note}</Text>}
-                    {check_of(n) !== undefined && (checks[n.ref ?? '']?.error === undefined ? <Text dimColor>{`${n.ref} · ${check_of(n)}`}</Text> : <Text color="error">{`${n.ref} · ${check_of(n)}`}</Text>)}
-                    {ref_url(n.ref) !== undefined && rich(`ref-${n.id}`, `[${n.ref}](${ref_url(n.ref)})`, true)}
-                    {prose(n, 'tree')}
-                    {(n.comments ?? []).map((c, k) => (
-                      <Box key={`comment-${n.id}-${k}`} flexDirection="row">
-                        <Text bold color={c.by === 'person' ? 'suggestion' : 'claude'}>{c.by === 'person' ? 'You' : HOST.agentName}: </Text>
-                        <Box flexShrink={1} flexDirection="column">
-                          {rich(`comment-text-${n.id}-${k}`, c.text)}
-                        </Box>
-                      </Box>
-                    ))}
-                    {!is_closed(n.status) && reply_box(n, 'tree')}
+                    {details(n)}
                   </Box>
                 </Box>,
               ]
             : []),
-          ...(shut.has(n.id) ? [] : rows(n.children, [...lasts, isLast])),
-          ...(hidden > 0 && i === shown.length - 1
-            ? [
-                <Box key={`hidden-${n.id}`} flexDirection="row">
-                  <Text dimColor mono>{lead + (lasts.length === 0 ? '' : '└─ ')}</Text>
-                  <Text dimColor>✓ {hidden} done</Text>
-                </Box>,
-              ]
-            : []),
+          ...(folding === 'folded' ? [] : rows(below, [...lasts, isLast])),
         ]
       })
+      if (hidden === '') return drawn_lines
+      return [
+        ...drawn_lines,
+        <Box key={`hidden-${lasts.length}-${drawn_rows.length}`} flexDirection="row">
+          {rail(`hidden-guide-${lasts.length}-${drawn_rows.length}`, [...lead, ...(lasts.length === 0 ? [] : [' └─'])])}
+          <Text dimColor>{lasts.length === 0 ? hidden : ` ${hidden}`}</Text>
+        </Box>,
+      ]
     }
+    const tree_rows = rows(level, [])
+    row_presses.drawn(new Set(drawn_rows), drawnAt)
 
-    // every decision, in tree order: the open ones to answer, the settled ones with their answer
-    const in_order = (nodes: Node[]): Node[] => nodes.flatMap(n => [n, ...in_order(n.children)])
-    const all_decisions = in_order(tree).filter(i => i.kind === 'decision')
-    const decisions = all_decisions.filter(i => !is_closed(i.status))
-    const settled = all_decisions.filter(i => is_closed(i.status))
-    const thread = (d: Item, where: string, skip = '') =>
-      (d.comments ?? [])
-        .filter(c => c.text.trim() !== skip.trim())
-        .map((c, k) => (
-          <Box key={`dcomment-${where}-${d.id}-${k}`} flexDirection="row">
-            <Text bold color={c.by === 'person' ? 'suggestion' : 'claude'}>{c.by === 'person' ? 'You' : HOST.agentName}: </Text>
-            <Box flexShrink={1} flexDirection="column">
-              {rich(`dcomment-text-${where}-${d.id}-${k}`, c.text)}
-            </Box>
-          </Box>
-        ))
-    const notes = state.notes ?? []
+    const new_note_kind = await read($, noteKind)
     const sessionId = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
     const peer = CAPS.sessionIds && sessionId !== '' ? await peer_of($, sessionId, now) : { name: '', address: '' }
 
@@ -2563,16 +2725,24 @@ export const register: Register = on => {
               <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
             ))}
         </Box>
+        {open_decisions.length > 0 && (
+          <Box key="waiting-on-you" flexDirection="column" borderStyle="round" borderColor="warning" backgroundColor={HALON.card} paddingX={2}>
+            <Text bold color="warning">{`${DECISION_ICON} ${open_decisions.length === 1 ? '1 decision waits on you' : `${open_decisions.length} decisions wait on you`}`}</Text>
+            {open_decisions.map(d => (
+              <Button key={`go-to-${uid_of(d)}`} plain label={short(`${d.id} ${d.title}`, Math.max(10, tree_width))} onPress={() => go_to($, d)} />
+            ))}
+          </Box>
+        )}
         {staged.length > 0 && (
           <Box key="card-delete" flexDirection="column" gap={1} borderStyle="round" borderColor="error" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
             <Text bold color="error">
               {`${HOST.agentName} asks to delete ${delete_request(state)}`}
             </Text>
-            {[...state.items.map(i => ({ id: i.id, title: i.title })), ...notes.map(n => ({ id: n.id, title: note_title(n) }))]
+            {state.items
               .filter(i => staged.includes(i.id))
               .map(i => (
                 <Text key={`staged-${i.id}`} wrap="truncate-end">
-                  <Text dimColor>{i.id}</Text> {short(i.title)}
+                  <Text dimColor>{i.id}</Text> {short(item_title(i))}
                 </Text>
               ))}
             <Box flexDirection="row" gap={1}>
@@ -2644,167 +2814,54 @@ export const register: Register = on => {
                 label={(await read($, autoClose)) ? 'Auto-close: on' : 'Auto-close: off'}
                 onPress={() => update($, autoClose, v => !v)}
               />
-              <Button
-                key="fold-all"
-                plain
-                dimColor
-                label={isAllFolded ? 'Expand all' : 'Collapse all'}
-                onPress={() => fold_all()}
-              />
-              <Button key="expand-open" plain dimColor label="Expand open" onPress={() => expand_open()} />
-              <Button
-                key="toggle-done"
-                plain
-                dimColor
-                label={all ? 'Hide done' : 'Show done'}
-                onPress={async () => {
-                  const show = !(await read($, showDone))
-                  await update($, showDone, () => show)
-                  await update($, hiddenStatuses, () => (show ? [] : ['done', 'dropped']))
-                }}
-              />
+              <Select key="kind-filter" label="show " value={filter} options={filter_options(state.items)} onSelect={value => update($, kindFilter, was => (is_kind_filter(value) ? value : was))} />
+              {filter === 'everything' && [
+                <Button key="fold-all" plain dimColor label={isAllFolded ? 'Expand all' : 'Collapse all'} onPress={() => fold_all()} />,
+                <Button key="expand-open" plain dimColor label="Expand open" onPress={() => expand_open()} />,
+                <Button
+                  key="toggle-done"
+                  plain
+                  dimColor
+                  label={all ? 'Hide done' : 'Show done'}
+                  onPress={async () => {
+                    const show = !(await read($, showDone))
+                    await update($, showDone, () => show)
+                    await update($, hiddenStatuses, () => (show ? [] : ['done', 'dropped']))
+                  }}
+                />,
+              ]}
+              {(filter === 'decisions' || filter === 'open_decisions') && [
+                <Button key="show-decisions" plain dimColor label="Expand all" onPress={show_decisions(filter === 'decisions' ? 'expand' : 'open')} />,
+                <Button key="hide-decisions" plain dimColor label="Collapse all" onPress={show_decisions('collapse')} />,
+              ]}
+              {filter === 'decisions' && <Button key="show-open-decisions" plain dimColor label="Expand open" onPress={show_decisions('open')} />}
             </Box>
           </Box>
-          {tree.length === 0 ? (
-            <Text dimColor>No tasks yet; {HOST.agentName} adds them as the conversation goes.</Text>
-          ) : (
-            <Box flexDirection="column">{rows(tree, [])}</Box>
-          )}
-          <Input key="new-task" placeholder="New task, or a GitHub issue link" submitLabel="add" onSubmit={text => add_task($, text)} />
-        </Box>
-        <Box
-          key="card-decisions"
-          flexDirection="column"
-          gap={1}
-          borderStyle="round"
-          borderColor={decisions.length > 0 ? 'warning' : HALON.border}
-          backgroundColor={HALON.card}
-          paddingX={2}
-          paddingY={1}
-        >
-          {heading(
-            'decisions',
-            `Decisions${all_decisions.length === 0 ? '' : ` (${decisions.length} open · ${settled.length} settled)`}`,
-          )}
-          {!shut_sections.includes('decisions') && all_decisions.length === 0 && <Text dimColor>No decisions yet.</Text>}
-          {!shut_sections.includes('decisions') &&
-            decisions.map(d => (
-              <Box key={`decision-${d.id}`} flexDirection="column" marginTop={1} gap={1}>
-                <Text>
-                  <Text color="warning">? </Text>
-                  <Text dimColor>{d.id}</Text> <Text color="warning">{d.title}</Text>
-                </Text>
-                {d.description !== '' && <Box flexDirection="column" gap={1}>{rich(`desc-list-${d.id}`, d.description, true)}</Box>}
-                {prose(d, 'list')}
-                {thread(d, 'list')}
-                {reply_box(d, 'list')}
-              </Box>
-            ))}
-          {!shut_sections.includes('decisions') &&
-            settled.map(d => (
-              <Box key={`settled-${d.id}`} flexDirection="column" gap={1}>
-                <Box flexDirection="row" gap={1} flexWrap="nowrap" alignItems="flex-start">
-                  <Text color={d.status === 'done' ? 'success' : undefined} dimColor={d.status === 'dropped'}>
-                    {d.status === 'done' ? '✓' : '✕'}
-                  </Text>
-                  <Button
-                    key={`settled-ref-${d.id}`}
-                    plain
-                    dimColor
-                    label={d.id}
-                    onPress={() => $.prompt.fill({ text: `${d.id} (${d.title}) `, mode: 'insert' })}
-                  />
-                  <Box flexDirection="column" flexShrink={1}>
-                    <Button key={`settled-details-${d.id}`} plain dimColor label={d.title} onPress={() => toggle(d.id)} />
-                    <Text bold>{d.note !== '' ? `→ ${d.note}` : d.status === 'dropped' ? '→ dropped' : '→ settled, no answer recorded'}</Text>
-                  </Box>
-                </Box>
-                {thread(d, 'settled', d.note)}
-                {open.has(d.id) && (
-                  <Box
-                    key={`settled-detail-${d.id}`}
-                    flexDirection="column"
-                    gap={1}
-                    marginLeft={4}
-                    paddingX={1}
-                    paddingY={1}
-                    borderStyle="round"
-                    borderColor={HALON.border}
-                  >
-                    {d.options.length > 0 && (
-                      // the options as they were offered, no longer pressable: the one picked marked, the rest
-                      // greyed out; an answer in other words marks none
-                      <Box key={`settled-options-${d.id}`} flexDirection="row" gap={1} flexWrap="wrap">
-                        {d.options.map((o, i) => {
-                          const picked = d.note.trim() === o.trim()
-                          return (
-                            <Box
-                              key={`settled-option-${d.id}-${i}`}
-                              borderStyle="round"
-                              borderColor={picked ? 'success' : HALON.border}
-                              paddingX={1}
-                            >
-                              <Text bold={picked} color={picked ? 'success' : undefined} dimColor={!picked}>
-                                {picked ? `✓ ${o}` : o}
-                              </Text>
-                            </Box>
-                          )
-                        })}
-                      </Box>
-                    )}
-                    {d.options.length > 0 && d.note !== '' && !d.options.some(o => o.trim() === d.note.trim()) && (
-                      <Text dimColor>{`Answered in other words: ${d.note}`}</Text>
-                    )}
-                    {d.description !== '' && rich(`desc-settled-${d.id}`, d.description, true)}
-                    {prose(d, 'settled')}
-                  </Box>
-                )}
-              </Box>
-            ))}
-        </Box>
-        <Box key="card-notes" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>
-          {heading('notes', `Notes${notes.length > 0 ? ` (${notes.length})` : ''}`)}
-          {!shut_sections.includes('notes') && notes.length === 0 && <Text dimColor>No notes yet.</Text>}
-          {!shut_sections.includes('notes') &&
-            notes_in_order(notes).map(({ note: n, depth }) => (
-              <Box key={`note-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="flex-start" gap={1} paddingLeft={depth * 2}>
-                <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1}>
-                  <Text color={n.kind === 'decision' ? 'claude' : 'subtle'}>{n.kind === 'decision' ? '◆' : '•'}</Text>
-                  <Button
-                    key={`ref-${n.id}`}
-                    plain
-                    dimColor
-                    label={n.id}
-                    onPress={() => $.prompt.fill({ text: `${n.id} (${note_title(n)}) `, mode: 'insert' })}
-                  />
-                </Box>
-                <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap={1}>
-                  {n.title !== undefined && <Text bold>{n.title}</Text>}
-                  {n.text.trim() !== '' && rich(`note-text-${n.id}`, n.text)}
-                </Box>
-                <Box flexShrink={0}>
-                  <Button key={`unnote-${n.id}`} plain dimColor label="✕" onPress={() => remove_note($, n.id, n.uid)} />
-                </Box>
-              </Box>
-            ))}
-          {!shut_sections.includes('notes') && (
-            <Box flexDirection="row" gap={1} alignItems="center">
-              <Box width={14} flexShrink={0}>
-                <Select
-                  key="note-kind"
-                  value={await read($, noteKind)}
-                  options={[
-                    { value: 'note', label: 'Note' },
-                    { value: 'decision', label: 'Decision' },
-                  ]}
-                  onSelect={value => update($, noteKind, () => value as NoteKind)}
-                />
-              </Box>
-              <Box flexGrow={1} minWidth={0}>
-                <Input key="note-input" placeholder="Add a note" submitLabel="add" onSubmit={text => add_note($, text)} />
-              </Box>
+          {filter !== 'everything' && (
+            <Box key="filtered" flexDirection="row" columnGap={2} flexWrap="wrap">
+              <Text dimColor>{level.lines.length === 0 ? NOTHING_FOUND[filter] : FILTER_HINT}</Text>
+              <Button key="show-everything" plain label="Show everything" onPress={() => update($, kindFilter, () => 'everything')} />
             </Box>
           )}
+          {tree.length === 0 && filter === 'everything' && <Text dimColor>Nothing here yet; {HOST.agentName} adds tasks, decisions and notes as the conversation goes.</Text>}
+          {tree_rows.length > 0 && <Box flexDirection="column">{tree_rows}</Box>}
+          <Input key="new-task" placeholder="New task, or a GitHub issue link" submitLabel="add" onSubmit={text => add_task($, text)} />
+          <Box key="note-add" flexDirection="row" gap={1} alignItems="center">
+            <Box width={14} flexShrink={0}>
+              <Select
+                key="note-kind"
+                value={new_note_kind}
+                options={[
+                  { value: 'note', label: 'Note' },
+                  { value: 'decision', label: 'Decision' },
+                ]}
+                onSelect={value => update($, noteKind, () => value as NoteKind)}
+              />
+            </Box>
+            <Box flexGrow={1} minWidth={0}>
+              <Input key="note-input" placeholder={new_note_kind === 'decision' ? 'Record a decision' : 'Add a note'} submitLabel="add" onSubmit={text => add_note($, text)} />
+            </Box>
+          </Box>
         </Box>
         {CAPS.mcpControl === true && (
           <Box key="card-mcp" flexDirection="column" gap={1} borderStyle="round" borderColor={HALON.border} backgroundColor={HALON.card} paddingX={2} paddingY={1}>

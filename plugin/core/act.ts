@@ -23,6 +23,8 @@ export type Effect =
   | { type: 'tell'; text: string }
   // put into the prompt box (or attached to the next message) for the person to finish
   | { type: 'fill'; text: string }
+  // the person's words for an item that is gone: said says so, and the text is put where they can copy it
+  | { type: 'undelivered'; text: string; said: string }
   | { type: 'compact' }
   | { type: 'deleteConversation' }
   // gh, run by the host: the confirmed issues created, or one read into a task (issues.ts)
@@ -135,6 +137,11 @@ export function as_drawn(action: Action, drawn: Tasks | undefined): Action {
   return uid === undefined ? action : { ...action, uid }
 }
 
+// What the person is told when the item they wrote to is gone
+export function gone_text(id: string): string {
+  return `The item you wrote to (${id}) is gone from the pane, so your text was not sent.`
+}
+
 export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted {
   const items = saved.tasks.items
   const item = (drawn: { id: string; uid?: number }) => drawn_item(items, drawn)
@@ -147,6 +154,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     case 'comment': {
       const it = item(action)
       const reply = action.text.trim()
+      if (it === undefined && reply !== '') return { saved, effects: [{ type: 'undelivered', text: reply, said: gone_text(action.id) }] }
       if (it === undefined || it.kind === 'note' || reply === '') return none(saved)
       // the same answer again (a click sent twice) changes nothing and tells the agent nothing
       if (action.type === 'answer' && it.kind === 'decision' && is_closed(it.status) && it.note === reply) return none(saved)

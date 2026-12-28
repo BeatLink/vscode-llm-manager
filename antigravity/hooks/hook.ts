@@ -21,7 +21,7 @@ import {
   removed_worktree,
 } from '../../plugin/core/index.ts'
 import type { Change, Fact, Step } from '../../plugin/core/index.ts'
-import { run_command } from '../server/pane.ts'
+import { run_command } from '../server/host.ts'
 import { FileStore } from '../server/file-store.ts'
 import { open_pane } from '../server/open-pane.ts'
 
@@ -74,9 +74,9 @@ async function handle(input: HookInput): Promise<Record<string, unknown>> {
   const workspace = input.workspacePaths?.[0] ?? input.cwd
   const event = input.hookEventName
   const open = (id: string) =>
-    open_pane(store, id, async text => {
+    open_pane(store, id, async (text, problem) => {
       console.error(`vscode-llm-manager: ${text}`)
-      await store.pushPending(id, text)
+      await store.pushNotice(id, text, problem)
     })
 
   if (sessionId) {

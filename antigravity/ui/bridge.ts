@@ -47,6 +47,35 @@ function toast(text: string): void {
   }, 2600)
 }
 
+// Words that were not sent, kept over the pane until they are put away
+function keep(text: string, said: string): void {
+  const notice = document.createElement('section')
+  notice.className = 'undelivered'
+  const why = document.createElement('p')
+  why.textContent = said
+  const words = document.createElement('textarea')
+  words.readOnly = true
+  words.value = text
+  words.setAttribute('aria-label', 'Your text')
+  const button = (label: string, press: () => void): HTMLButtonElement => {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = 'btn secondary'
+    el.textContent = label
+    el.addEventListener('click', press)
+    return el
+  }
+  const copy = () => navigator.clipboard.writeText(text).then(
+    () => toast('Copied your text'),
+    () => {
+      words.select()
+      toast('Your text is selected: copy it with the keyboard.')
+    },
+  )
+  notice.append(why, words, button('Copy', () => void copy()), button('Put away', () => notice.remove()))
+  document.body.append(notice)
+}
+
 function snapshot_of(x: unknown): Snapshot | undefined {
   const s = x as Snapshot | undefined
   return s !== undefined && s !== null && typeof s.sessionId === 'string' && s.pane !== undefined ? s : undefined
@@ -89,6 +118,9 @@ async function carry_out(effect: PageEffect): Promise<void> {
       return
     case 'toast':
       toast(effect.text)
+      return
+    case 'undelivered':
+      keep(effect.text, effect.said)
       return
   }
 }

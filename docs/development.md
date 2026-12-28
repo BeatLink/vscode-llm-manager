@@ -50,8 +50,8 @@ To try it, start VS Code or VSCodium with `--extensionDevelopmentPath=<clone>/ex
 **LLM Manager** output channel logs each session that connects and what it sends; the command
 *LLM Manager: Show connected Claude Code sessions* lists them.
 The view is the **LLM Manager** tab in the right-hand sidebar. Its page is `src/view/main.ts` and
-`src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; `src/view/lines.ts` holds the tree and its
-filters without the page, so `npm test` covers them. After `npm run build`,
+`src/view/view.css`, bundled to `dist/view.js` and `dist/view.css`; `src/view/lines.ts` holds the tree and
+`plugin/core/filters.ts` its filters, without the page, so `npm test` covers them. After `npm run build`,
 *Developer: Reload Webviews* loads a change without restarting.
 
 ### Checking the view off-screen
@@ -126,7 +126,8 @@ npm run install:local         # copies it into ~/.gemini/config/plugins/vscode-l
 
 `dist/preview.html` holds the page in a stand-in host (`scripts/preview/host.ts`) that runs the real
 `PaneService` over a store in memory, seeded from `scripts/preview/sample.json`; `?theme=dark` and
-`?expand=D.2.2` set it up for a screenshot. Chromium's headless `--virtual-time-budget` waits for the
+`?expand=D.2.2` set it up for a screenshot. Serve `dist/` over HTTP on the local machine: the page is in a frame.
+The service takes what it needs of the machine as a `PaneHost` (`server/host.ts` gives the real one), so it runs in a page too. Chromium's headless `--virtual-time-budget` waits for the
 page to draw; Firefox's `--screenshot` fires before it does.
 
 ## Trying a change

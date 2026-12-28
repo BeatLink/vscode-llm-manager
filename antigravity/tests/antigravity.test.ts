@@ -13,6 +13,7 @@ import type { Saved } from '../../plugin/core/index.ts'
 import { FileStore } from '../server/file-store.ts'
 import { open_pane } from '../server/open-pane.ts'
 import { PaneService } from '../server/pane.ts'
+import type { PaneHost } from '../server/pane.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const dirs: string[] = []
@@ -23,11 +24,19 @@ function temp(): string {
 }
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })))
 
+// a host that runs nothing and deletes nothing
+function service_on(store: FileStore, host: Partial<PaneHost> = {}): PaneService {
+  const nothing: PaneHost = { home: '', run: async () => ({ exitCode: 1, stdout: '', stderr: '' }), delete_conversation: async () => true, transcript_of: () => '' }
+  return new PaneService(store, { ...nothing, ...host })
+}
+
 async function seeded(deleted: string[] = []) {
   const store = new FileStore(temp())
-  const service = new PaneService(store, async id => {
-    deleted.push(id)
-    return true
+  const service = service_on(store, {
+    delete_conversation: async id => {
+      deleted.push(id)
+      return true
+    },
   })
   await service.tasks(
     [
@@ -44,7 +53,7 @@ async function seeded(deleted: string[] = []) {
 describe('PaneService', () => {
   it('keeps the tree with path ids and tells the page it is Antigravity', async () => {
     const store = new FileStore(temp())
-    const service = new PaneService(store)
+    const service = service_on(store)
     const res = await service.tasks([{ op: 'add', title: 'One' }, { op: 'add', parent: 'T.1', kind: 'decision', title: 'Two?', options: ['a'] }, { op: 'note', text: 'n' }], 'c1')
     assert.match(res.text, /added T\.1\nadded D\.1\.1 under T\.1 \(One\)\nadded N\.1/)
     assert.equal(res.snapshot.sessionId, 'c1')
@@ -128,18 +137,29 @@ describe('PaneService', () => {
     assert.deepEqual(done.snapshot.pane.expanded, ['T.1.1'])
   })
 
+  it('gives the words for an item that is gone back to the page', async () => {
+    const { service } = await seeded()
+    const uid = (await service.snapshot('c1')).pane.tasks.items.find(i => i.id === 'D.1.1')?.uid
+    await service.tasks([{ op: 'delete', id: 'D.1.1' }], 'c1')
+    await service.act({ type: 'confirmDelete' }, 'c1')
+    const out = await service.act({ type: 'answer', id: 'D.1.1', uid, text: 'Its own file' }, 'c1')
+    assert.deepEqual(out.effects, [{ type: 'undelivered', text: 'Its own file', said: 'The item you wrote to (D.1.1) is gone from the pane, so your text was not sent.' }])
+  })
+
   it('files the ticked items as issues, and imports one from the New task box', async () => {
     const store = new FileStore(temp())
-    const service = new PaneService(store, async () => true, '', async argv => ({
-      exitCode: 0,
-      stderr: '',
-      stdout:
-        argv[1] === 'repo'
-          ? '{"nameWithOwner":"o/r","visibility":"PRIVATE","hasIssuesEnabled":true}'
-          : argv[2] === 'create'
-            ? 'https://github.com/o/r/issues/9'
-            : '{"title":"Broken","body":"b","state":"OPEN","author":{"login":"amy"}}',
-    }))
+    const service = service_on(store, {
+      run: async argv => ({
+        exitCode: 0,
+        stderr: '',
+        stdout:
+          argv[1] === 'repo'
+            ? '{"nameWithOwner":"o/r","visibility":"PRIVATE","hasIssuesEnabled":true}'
+            : argv[2] === 'create'
+              ? 'https://github.com/o/r/issues/9'
+              : '{"title":"Broken","body":"b","state":"OPEN","author":{"login":"amy"}}',
+      }),
+    })
     const offer = await service.tasks([{ op: 'add', title: 'A' }, { op: 'file' }], 'i1')
     const uid = offer.snapshot.pane.tasks.pendingIssues?.uids[0] as number
     await service.act({ type: 'tickIssue', uid, on: true }, 'i1')
@@ -178,7 +198,7 @@ describe('PaneService', () => {
       showDone: true,
     })
     await store.set('saved', ['old'])
-    const snap = await new PaneService(store).snapshot('old')
+    const snap = await service_on(store).snapshot('old')
     assert.deepEqual(snap.pane.tasks.items.map(i => i.id), ['T.1', 'D.1.1'])
     // the view gets the notes as a list, each with the id of its place in the tree
     assert.deepEqual(snap.pane.tasks.notes?.map(n => `${n.id} ${n.text}`), ['N.1.2 kept'])
@@ -219,7 +239,7 @@ describe('saved panes on the disk', () => {
     const text = JSON.stringify({ saved: ['a'], 'session:a': pane_with('A'), 'session:b': pane_with('Not in the index') })
     writeFileSync(join(dir, 'store.json'), text)
     const store = new FileStore(dir)
-    const service = new PaneService(store, async () => true)
+    const service = service_on(store)
     await service.import_earlier()
     assert.equal(readFileSync(join(dir, 'store.json'), 'utf8'), text)
     assert.deepEqual((await service.sessions()).map(s => s.label).sort(), ['A', 'Not in the index'])
@@ -233,15 +253,15 @@ describe('saved panes on the disk', () => {
     const dir = temp()
     const store = new FileStore(dir)
     await store.set('session:c1', pane_with('First'))
-    await new PaneService(store).tasks([], 'c1')
+    await service_on(store).tasks([], 'c1')
     assert.equal(readFileSync(join(dir, 'panes', 'c1.json'), 'utf8'), JSON.stringify(pane_with('First')))
 
     await store.set('session:c1', pane_with('Went on in the store'))
-    assert.match((await new PaneService(store).tasks([], 'c1')).text, /Went on in the store/)
+    assert.match((await service_on(store).tasks([], 'c1')).text, /Went on in the store/)
 
     await save_session(store.panes, 'c1', pane_with('In the file'))
     await store.set('session:c1', pane_with('In the store'))
-    const service = new PaneService(store)
+    const service = service_on(store)
     const { text } = await service.tasks([], 'c1')
     assert.match(text, /In the file/)
     assert.match(text, /\[decision, waiting\] There is another copy of this pane/)
@@ -270,7 +290,7 @@ describe('saved panes on the disk', () => {
     const dir = temp()
     mkdirSync(join(dir, 'panes'))
     writeFileSync(join(dir, 'panes', 'c1.json'), '{"tasks":')
-    const service = new PaneService(new FileStore(dir))
+    const service = service_on(new FileStore(dir))
     const out = await service.act({ type: 'addTask', text: 'After' }, 'c1')
     const kept = readdirSync(join(dir, 'panes')).find(name => name.startsWith('c1.damaged-')) ?? ''
     assert.equal(readFileSync(join(dir, 'panes', kept), 'utf8'), '{"tasks":')
@@ -283,7 +303,7 @@ describe('saved panes on the disk', () => {
     await save_session(panes, 'c1', pane_with('Out of reach'))
     const path = join(dir, 'panes', 'c1.json')
     chmodSync(path, 0)
-    await assert.rejects(new PaneService(new FileStore(dir)).tasks([{ op: 'add', title: 'New' }], 'c1'), /EACCES/)
+    await assert.rejects(service_on(new FileStore(dir)).tasks([{ op: 'add', title: 'New' }], 'c1'), /EACCES/)
     chmodSync(path, 0o600)
     assert.equal((await load_session(panes, 'c1', no_report))?.tasks.items[0]?.title, 'Out of reach')
   })
@@ -298,7 +318,11 @@ describe('saved panes on the disk', () => {
 })
 
 describe('the built plugin', () => {
-  execFileSync('node', [join(ROOT, 'scripts/build.mjs')], { stdio: 'ignore' })
+  execFileSync('node', [join(ROOT, 'scripts/build.mjs'), '--preview'], { stdio: 'ignore' })
+
+  it('has the preview page too', () => {
+    assert.match(readFileSync(join(ROOT, 'dist/preview.html'), 'utf8'), /<iframe id="app"/)
+  })
 
   it('serves the tasks tool, the page and its two app tools, and carries the old panes over', async () => {
     const plugins = temp()
@@ -322,7 +346,7 @@ describe('the built plugin', () => {
 
   it('hooks: an agent start makes a new task name its section', async () => {
     const data = temp()
-    const service = new PaneService(new FileStore(data))
+    const service = service_on(new FileStore(data))
     await service.tasks([{ op: 'add', title: 'Section' }, { op: 'note', text: 'A finding' }], 'c8')
     execFileSync('node', [join(ROOT, 'dist/hook.mjs')], {
       input: JSON.stringify({ hookEventName: 'PreToolUse', conversationId: 'c8', toolCall: { name: 'invoke_subagent', args: { Prompt: 'Do it' } } }),
@@ -331,6 +355,33 @@ describe('the built plugin', () => {
     const { text } = await service.tasks([{ op: 'add', title: 'Adrift' }, { op: 'add', parent: 'T.1', title: 'Step' }], 'c8')
     assert.match(text, /skipped "Adrift": an agent has started/)
     assert.match(text, /T\.1 \[open\] Section\n  N\.1\.1 \[note 2\] A finding\n  T\.1\.2 \[open; added later\] Step/)
+  })
+
+  it('hooks: a copy that cannot be written is told once, and again after it could be', { skip: process.getuid?.() === 0 }, async () => {
+    const data = temp()
+    const store = new FileStore(data)
+    await save_session(store.panes, 'c7', pane_with('In the file'))
+    await store.set('session:c7', pane_with('In the store'))
+    const imported = join(data, 'imported')
+    mkdirSync(imported)
+    const hook = () => execFileSync('node', [join(ROOT, 'dist/hook.mjs')], { input: JSON.stringify({ hookEventName: 'PreInvocation', conversationId: 'c7' }), env: { ...process.env, PLUGIN_DATA: data }, stdio: ['pipe', 'pipe', 'ignore'] }).toString()
+    const told = () => hook().split('could not be written').length - 1
+    try {
+      chmodSync(imported, 0o500)
+      assert.deepEqual([told(), told(), told()], [1, 0, 0])
+      // the pane's server finds the same problem, and tells the person but not the agent again
+      const service = service_on(store)
+      assert.doesNotMatch((await service.tasks([], 'c7')).text, /could not be written/)
+      assert.equal((await service.act({ type: 'shut', section: 'usage', on: true }, 'c7')).effects.filter(e => e.text.includes('could not be written')).length, 1)
+      assert.equal((await service.act({ type: 'shut', section: 'usage', on: false }, 'c7')).effects.length, 0)
+      chmodSync(imported, 0o700)
+      assert.equal(told(), 0)
+      await store.set('session:c7', pane_with('Changed in the store'))
+      chmodSync(imported, 0o500)
+      assert.deepEqual([told(), told()], [1, 0])
+    } finally {
+      chmodSync(imported, 0o700)
+    }
   })
 
   it('hooks: names the session at its start and briefs subagents', () => {

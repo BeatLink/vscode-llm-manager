@@ -20,6 +20,7 @@ import type { Action } from '../../plugin/core/protocol.ts'
 import { FileStore } from './file-store.ts'
 import type { PaneStore } from './file-store.ts'
 import { open_pane } from './open-pane.ts'
+import { this_machine } from './host.ts'
 import { HOST, PaneService } from './pane.ts'
 import { zod_shape } from './schema.ts'
 
@@ -57,7 +58,7 @@ const firstPolled = new Map<string, number>()
 async function poll_prs(store: PaneStore, service: PaneService): Promise<void> {
   const active = await store.getActiveSession()
   if (!active?.sessionId) return
-  const saved = await open_pane(store, active.sessionId, text => store.pushPending(active.sessionId, text))
+  const saved = await open_pane(store, active.sessionId, (text, problem) => store.pushNotice(active.sessionId, text, problem))
   if (saved === undefined) return
   const now = Date.now()
   for (const item of saved.tasks.items.filter(i => is_polled(i.ref) && !is_closed(i.status))) {
@@ -84,7 +85,7 @@ async function main(): Promise<void> {
   const { dataDir, appHtml } = args(process.argv.slice(2))
   carry_over(dataDir)
   const store = new FileStore(dataDir)
-  const service = new PaneService(store, undefined, homedir())
+  const service = new PaneService(store, this_machine())
   await service.import_earlier().catch((error: unknown) => console.error(`vscode-llm-manager: ${String(error)}`))
   const server = new McpServer({ name: 'vscode-llm-manager', version: VERSION })
 

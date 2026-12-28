@@ -149,8 +149,8 @@ tree, so when an item is moved or deleted the ids after it shift, and Claude is 
 | ○ | open |
 | ◐ | waiting, on you or on CI |
 | ? (in the VS Code view, a filled diamond with a ?) | an open decision |
-| scales (VS Code view) | a settled decision |
-| a page (VS Code view) | a note |
+| ◆ (in the VS Code view, scales) | a settled decision |
+| • (in the VS Code view, a page) | a note |
 | ✓ | done |
 | ✕ | dropped |
 
@@ -230,14 +230,15 @@ Antigravity follows git, pull requests and CI the same way; it has no background
 
 ### Decisions and notes
 
-Tasks, decisions and notes are one tree in the VS Code view (and in Antigravity, which draws the same view):
-a decision or a note stands under the task it belongs to.
+Tasks, decisions and notes are one tree, in the VS Code view, in Antigravity and in the plugin's own pane: a decision
+or a note stands under the task it belongs to.
 
 **An open decision** opens by itself when it is asked (with *Smart expand* on), in a yellow frame. It shows
 Claude's full explanation (what it found, what each option means, what it recommends), a button per option,
 and a box to answer in your own words. Your answer goes straight to Claude. A yellow strip above the tree
-names every open decision and stays in view while you scroll; press one there to go to it, whatever is folded
-or filtered.
+names every open decision and, in the VS Code view and Antigravity, stays in view while you scroll; press one there
+to go to it, whatever is folded or filtered. Should the item you answer or comment on be gone by then, you are told, and
+your text is put in the prompt box (in Antigravity it stays on the page).
 
 **A settled decision** keeps its place, with your answer beside its title (or crossed out if dropped). Click the
 title to see its options again, with your pick marked, and the reasoning behind it.
@@ -246,7 +247,7 @@ title to see its options again, with your pick marked, and the reasoning behind 
 
 **A note** holds what isn't a task, such as a finding. It shows its title; a click opens its text. Add your own
 from the box under the tree (its first line is the title): it goes under the task it names, or else the
-active one. The bin on its row removes it, with the notes under it. A decision that was made without a question in
+active one. The bin on its row (✕ in the plugin's own pane) removes it, with the notes under it. A decision that was made without a question in
 the pane is a decision too, not a note. Claude records it, or you do by choosing *Decision* in the box.
 
 **The filter** in the tree's header shows everything, only notes, only open decisions, or only decisions, settled
@@ -255,8 +256,8 @@ work to show; a note shows where its task does, and an open decision always.
 
 <img src="docs/images/notes.png" alt="The filter on notes: each under its task, one opened to its text" width="440">
 
-The plugin's own pane, in the terminal and in editors without the extension, lists decisions and notes in
-sections of their own under the task tree, with the same buttons.
+The plugin's own pane, in the terminal and in editors without the extension, has the same tree, strip and filter. In
+place of *Show* it has **Hide done**.
 
 **Panes from before 0.62** get their notes filed in the tree when they are opened. A note goes under the
 task it names if it names exactly one, and else under the first task; notes under notes stay there. A
@@ -279,7 +280,7 @@ options.
 
 ### Usage
 
-<img src="docs/images/usage.png" alt="The context bar with Compact beside it" width="440">
+<img src="docs/images/usage.png" alt="The Usage card: the context with Compact beside it, the limits, and pacing" width="440">
 
 The Usage section shows:
 

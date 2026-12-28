@@ -12,6 +12,7 @@ export type ActiveSessionMeta = {
 
 export const ACTIVE_SESSION_KEY = 'active:session'
 export const PENDING_PREFIX = 'pending:'
+export const NOTICES_PREFIX = 'notices:'
 
 // What the pane needs kept: the folder of the saved panes, which conversation is in front, and the
 // updates the person made in the pane that the agent hasn't read yet. An earlier version kept the
@@ -23,6 +24,10 @@ export interface PaneStore extends Store {
   getActiveSession(): Promise<ActiveSessionMeta | undefined>
   clearActiveSessionIf(sessionId: string): Promise<void>
   pushPending(sessionId: string, text: string): Promise<void>
+  // an update about a problem with the saved pane, given once for as long as the problem is found
+  pushNotice(sessionId: string, text: string, problem: string): Promise<void>
+  // the problems found at an opening; one that is not among them is over, and is told again when it comes back
+  keepNoticesOf(sessionId: string, problems: readonly string[]): Promise<void>
   drainPending(sessionId: string): Promise<string[]>
   clearPending(sessionId: string): Promise<void>
 }
@@ -111,6 +116,23 @@ export class FileStore implements PaneStore {
     await this.set(key, [...existing, text])
   }
 
+  async pushNotice(sessionId: string, text: string, problem: string): Promise<void> {
+    const key = `${NOTICES_PREFIX}${sessionId}`
+    const given = (await this.get<string[]>(key)) ?? []
+    if (given.includes(problem)) return
+    await this.pushPending(sessionId, text)
+    await this.set(key, [...given, problem])
+  }
+
+  async keepNoticesOf(sessionId: string, problems: readonly string[]): Promise<void> {
+    const key = `${NOTICES_PREFIX}${sessionId}`
+    const given = (await this.get<string[]>(key)) ?? []
+    const left = given.filter(problem => problems.includes(problem))
+    if (left.length === given.length) return
+    if (left.length === 0) await this.delete(key)
+    else await this.set(key, left)
+  }
+
   async drainPending(sessionId: string): Promise<string[]> {
     const key = `${PENDING_PREFIX}${sessionId}`
     const existing = (await this.get<string[]>(key)) ?? []
@@ -121,6 +143,9 @@ export class FileStore implements PaneStore {
   }
 
   async clearPending(sessionId: string): Promise<void> {
-    await this.delete(`${PENDING_PREFIX}${sessionId}`)
+    const data = this.readAll()
+    delete data[`${PENDING_PREFIX}${sessionId}`]
+    delete data[`${NOTICES_PREFIX}${sessionId}`]
+    this.writeAll(data)
   }
 }

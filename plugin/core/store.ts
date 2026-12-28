@@ -39,8 +39,8 @@ export interface Files {
 // Where a host keeps its panes: <root>/panes, and what it took over from earlier versions in <root>/imported.
 export type PaneFolder = { files: Files; root: string }
 
-// Tells the person something about their saved pane.
-export type Report = (text: string) => void | Promise<void>
+// Tells the person something about their saved pane. problem: what is wrong, the same words each time it is found.
+export type Report = (text: string, problem: string) => void | Promise<void>
 
 // A pane as it was opened, empty when its file is damaged: the file's text, absent when the file could not be written, and where a copy that is not shown is kept.
 export type Opened = { saved: Saved; text?: string; other_copy?: string; is_damaged?: true }
@@ -157,7 +157,8 @@ async function read_pane(panes: PaneFolder, id: string, report: Report): Promise
   if (text === undefined) return undefined
   const saved = parse_pane(text)
   if (saved !== undefined) return { text, saved }
-  await report(`The saved pane of this conversation is damaged. The file is kept as ${await set_aside(panes, id, 'damaged')}.`)
+  const kept = await set_aside(panes, id, 'damaged')
+  await report(`The saved pane of this conversation is damaged. The file is kept as ${kept}.`, `damaged ${kept}`)
   return 'damaged'
 }
 
@@ -214,7 +215,7 @@ async function keep_import(panes: PaneFolder, id: string, copy: string, report: 
     await replace_file(panes.files, path, copy)
     return path
   } catch (error) {
-    await report(`The copy of this pane in the plugin store could not be written to ${path}: ${error instanceof Error ? error.message : String(error)}.`)
+    await report(`The copy of this pane in the plugin store could not be written to ${path}: ${error instanceof Error ? error.message : String(error)}.`, `not written ${path}`)
     return `the plugin store, entry ${EARLIER_PANE}${id}`
   }
 }
@@ -278,7 +279,7 @@ export async function open_session(panes: PaneFolder, id: string, earlier: Earli
     // another window opened or saved this pane meanwhile, so it is read again
     if (!is_placed) return open_session(panes, id, earlier, report)
   } catch (error) {
-    await report(`The pane could not be written to ${path}: ${error instanceof Error ? error.message : String(error)}. It is shown from the plugin store.`)
+    await report(`The pane could not be written to ${path}: ${error instanceof Error ? error.message : String(error)}. It is shown from the plugin store.`, `not written ${path}`)
     return { saved, ...(current === undefined ? {} : { text: current.text }) }
   }
   await keep_import(panes, id, copy, report)

@@ -128,6 +128,7 @@ Claude reads on its next turn.
 |---|---|
 | pick an option or answer a decision | prompt: `D.1.2 (Keep the old URL format?): only for a release` |
 | comment on a task | prompt: `T.1 (Fix the login redirect): <your comment>` |
+| answer or comment on an item that is gone | nothing: you are told, and your text comes back to you |
 | press ▶ on a task | prompt: `T.1 (title): start working on this task now.`, and which other task is still active |
 | press ✓ or ✕ on a task | note: `The person marked T.1 (title) done in the conversation pane.` |
 | add a task | prompt: `T.3 (title): new task added in the conversation pane.` |

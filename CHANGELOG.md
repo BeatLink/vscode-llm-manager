@@ -4,6 +4,24 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.64.0
+
+- **The plugin's own pane is one tree too**, in the terminal and wherever else it is drawn. Notes and decisions stand
+  under their tasks, and the separate Decisions and Notes cards are gone. A note shows its title, a click opens its
+  text; a settled decision has its answer beside its title. The boxes for a new task and a new note are under the tree.
+- **Decisions that wait on you are named above that tree**, whatever is folded or filtered. A press there opens the
+  question and goes to it.
+- **The same filter as in the VS Code view**: everything, only notes, only open decisions, or only decisions.
+- **Rows in the terminal are one line each.** The id stood on a line above the title.
+- **A second quick press on an answer no longer answers the next question**, in every view.
+- **In the plugin's own pane, a second press on a note's ✕ leaves the next note.** 0.63.0 did this in the VS Code view
+  only. A press never counts for an item that took the place of the one that was drawn.
+- **What you write for an item that is gone comes back to you.** You are told, and your text is put in the prompt box; in
+  Antigravity it stays on the page until you put it away.
+- **Antigravity: a problem with writing the copy of an older pane is told once**, not at each step of the agent.
+- **A note without a title shows its text with formatting and links** when it is opened in the VS Code view.
+- **Claude gets its task tool back** at your next prompt if `/reload-plugins` left the session without it.
+
 ## 0.63.0
 
 - **Tasks, notes and decisions are one tree in the VS Code view.** A note or a decision stands under its task, and

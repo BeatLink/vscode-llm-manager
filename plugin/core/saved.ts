@@ -279,16 +279,3 @@ export function to_lists(state: Tasks): Tasks {
     ...rest,
   }
 }
-
-// ---------------------------------------------------------------- the notes as the views draw them
-
-export type NoteNode = { note: Note; children: NoteNode[] }
-
-// The saved notes as their tree, in the order of their places; a note whose parent is no note is a root
-export function note_tree(notes: Note[]): NoteNode[] {
-  const nodes = new Map(notes.map(n => [n.id, { note: n, children: [] as NoteNode[] }]))
-  const roots: NoteNode[] = []
-  for (const node of nodes.values()) (nodes.get(parent_path(node.note.id))?.children ?? roots).push(node)
-  const order = (list: NoteNode[]): NoteNode[] => list.sort((a, b) => by_place(a.note, b.note)).map(n => ({ ...n, children: order(n.children) }))
-  return order(roots)
-}

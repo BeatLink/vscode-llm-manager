@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { filtered_rows, notes_under, status_rows } from '../../plugin/core/filters.ts'
+import type { FilteredRow, KindFilter } from '../../plugin/core/filters.ts'
 import { to_lists } from '../../plugin/core/saved.ts'
 import { apply, rolled, tree_of } from '../../plugin/core/tree.ts'
 import { EMPTY_TASKS } from '../../plugin/core/types.ts'
 import type { Item, Note, Op, Tasks } from '../../plugin/core/types.ts'
-import { filtered_rows, line_items, notes_under, status_rows } from '../src/view/lines.ts'
-import type { FilteredRow, KindFilter } from '../src/view/lines.ts'
+import { line_items } from '../src/view/lines.ts'
 
 // ---------------------------------------------------------------- setup
 

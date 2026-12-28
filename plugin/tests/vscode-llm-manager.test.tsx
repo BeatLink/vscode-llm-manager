@@ -348,15 +348,15 @@ test('a decision is answered from the pane, by option or in free text', async ($
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'pick-list-D.1.1-0' })
-  await ui.input({ key: 'input-list-D.1.2', text: 'call it hub' })
+  await ui.press({ key: 'pick-2-0' })
+  await ui.input({ key: 'input-3', text: 'call it hub' })
   await ui.unmount()
 
   expect(sent).toEqual(['D.1.1 (Ship it?): Yes', 'D.1.2 (Name it?): call it hub'])
   expect(await run($, [])).toMatch(/D.1.1 \[decision, done\] Ship it\? \(Yes\)/)
 })
 
-test('the Decisions card keeps every decision: open ones to answer, settled ones with the answer given', async ($, on) => {
+test('a decision stays in its place in the tree: open ones to answer, settled ones with the answer given', async ($, on) => {
   quiet(on)
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
   await run($, [
@@ -367,21 +367,21 @@ test('the Decisions card keeps every decision: open ones to answer, settled ones
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (3 open · 0 settled)')
-  await ui.press({ key: 'pick-list-D.1.1-0' })
-  await ui.input({ key: 'input-list-D.1.2', text: 'call it hub' })
+  expect((await ui.find({ key: 'waiting-on-you' }))?.text).toMatch(/3 decisions wait on you/)
+  await ui.press({ key: 'pick-2-0' })
+  await ui.input({ key: 'input-3', text: 'call it hub' })
   await run($, [{ op: 'update', id: 'T.1.3', status: 'dropped' }])
 
-  expect((await ui.find({ key: 'section-decisions' }))?.props.label).toBe('▾ Decisions (0 open · 3 settled)')
-  expect(await ui.find({ key: 'settled-D.1.1' })).toBeDefined()
+  expect(await ui.find({ key: 'waiting-on-you' })).toBeUndefined()
+  expect(await ui.find({ key: 'settled-2' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ Yes' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ call it hub' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '→ dropped' })).toBeDefined()
   // a decision opens when it is asked, and stays open once answered
-  expect(await ui.find({ key: 'settled-options-D.1.1' })).toBeDefined()
-  expect((await ui.find({ key: 'settled-option-D.1.1-0' }))?.text).toBe('✓ Yes')
-  expect((await ui.find({ key: 'settled-option-D.1.1-1' }))?.text).toBe('No')
-  expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeUndefined()
+  expect(await ui.find({ key: 'settled-options-2' })).toBeDefined()
+  expect((await ui.find({ key: 'settled-option-2-0' }))?.text).toBe('✓ Yes')
+  expect((await ui.find({ key: 'settled-option-2-1' }))?.text).toBe('No')
+  expect(await ui.find({ key: 'pick-2-0' })).toBeUndefined()
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.' })).not.toHaveLength(0)
   await ui.unmount()
 })
@@ -394,10 +394,10 @@ test("a decision's explanation shows in full, as one markdown block", async ($, 
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  // the new decision opens on its own: in the tree and the list
-  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(2)
-  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  // the new decision opens on its own
   expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(1)
+  await ui.press({ key: 'details-D.1.1', link: { href: 'https://act.invalid/details/D.1.1' } })
+  expect(await ui.findAll({ type: 'Markdown', text: 'CI is green.\n\nShipping now skips the soak.' })).toHaveLength(0)
   await ui.unmount()
 })
 
@@ -408,7 +408,7 @@ test("a task's run button marks it active and asks Claude to start on it", async
   await run($, [{ op: 'add', title: 'Pane' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'acts-T.1', link: { href: 'https://act.invalid/run/T.1' } })
+  await ui.press({ key: 'acts-1', link: { href: 'https://act.invalid/run/1' } })
   await ui.unmount()
 
   expect(sent).toEqual(['T.1 (Pane): start working on this task now.'])
@@ -432,7 +432,7 @@ test('an id inserts its reference into the prompt and a row expands', async ($, 
   expect(filled).toEqual(['T.1 (Pane) '])
 })
 
-test('a new decision opens on its own, in the tree and the decision list together', async ($, on) => {
+test('a new decision opens on its own', async ($, on) => {
   quiet(on)
   await run($, [
     { op: 'add', title: 'Pane' },
@@ -440,8 +440,7 @@ test('a new decision opens on its own, in the tree and the decision list togethe
   ])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ key: 'pick-tree-D.1.1-0' })).toBeDefined()
-  expect(await ui.find({ key: 'pick-list-D.1.1-0' })).toBeDefined()
+  expect(await ui.find({ key: 'pick-2-0' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1593,7 +1592,7 @@ test('Claude is told the ids that a click of the person moved', async ($, on) =>
   const rows = mock.session(on)
   await run($, [{ op: 'add', title: 'Work' }, ...['one', 'two', 'three'].map(title => ({ op: 'note', parent: 'T.1', title, text: '' })), { op: 'add', parent: '', title: 'Clutter' }, { op: 'add', title: 'Last' }, { op: 'delete', ids: ['T.2'] }])
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await Promise.all([ui.press({ key: 'unnote-N.1.1' }), ui.press({ key: 'unnote-N.1.2' })])
+  await Promise.all([ui.press({ key: 'acts-2', ...link_to('unnote/2') }), ui.press({ key: 'acts-3', ...link_to('unnote/3') })])
   expect(await run($, [])).toMatch(/T.1 \[open\] Work\n  N.1.1 \[note 4\] three\nT.2/)
   await ui.press({ key: 'delete-tasks-yes' })
   await ui.unmount()
@@ -1722,13 +1721,13 @@ test('a /resume inside the process saves the pane that was left and shows the ot
   on('session.load', (_: unknown, e: { id?: string }) => ((session = e.id ?? 'new'), { skip: 'swapped by the test' }))
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'acts-T.1', ...link_to('done/T.1') })
+  await ui.press({ key: 'acts-1', ...link_to('done/1') })
 
   await $.session.load({ id: 'B' })
   expect(await ui.find({ type: 'Text', text: 'Of A' })).toBeUndefined()
   expect((await ui.find({ key: 'details-T.1' }))?.text).toContain('Of B')
   expect(JSON.parse(disk.files[pane_file('A')] ?? '').tasks.items[0].status).toBe('done')
-  await ui.press({ key: 'acts-T.1', ...link_to('drop/T.1') })
+  await ui.press({ key: 'acts-1', ...link_to('drop/1') })
   expect(JSON.parse(disk.files[pane_file('B')] ?? '').tasks.items[0].status).toBe('dropped')
   await ui.unmount()
 })
@@ -1745,8 +1744,8 @@ test('a /resume that a plugin refused leaves the pane as it is', async ($, on) =
 
 test('a click on the drawn pane of the conversation that was left changes neither conversation', async ($, on) => {
   const clicks: ((ui: any) => Promise<unknown>)[] = [
-    ui => ui.press({ key: 'acts-T.1', ...link_to('done/T.1') }),
-    ui => ui.press({ key: 'unnote-N.1.1' }),
+    ui => ui.press({ key: 'acts-1', ...link_to('done/1') }),
+    ui => ui.press({ key: 'acts-2', ...link_to('unnote/2') }),
     ui => ui.input({ key: 'note-input', text: 'Meant for A' }),
     ui => ui.select({ key: 'note-kind', value: 'decision' }),
   ]
@@ -1780,7 +1779,7 @@ test('a click in the drawn pane is saved at once', async ($, on) => {
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const saved = () => JSON.parse(disk.files[pane_file('A')] ?? '')
-  await ui.press({ key: 'acts-T.1', ...link_to('done/T.1') })
+  await ui.press({ key: 'acts-1', ...link_to('done/1') })
   expect(saved().tasks.items[0].status).toBe('done')
   await ui.press({ key: 'details-T.1', ...link_to('details/T.1') })
   expect(saved().expanded).toEqual(['T.1'])
@@ -1802,7 +1801,7 @@ test('a click that sends Claude a prompt is saved before the prompt is taken', a
   })
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'acts-T.1', ...link_to('run/T.1') })
+  await ui.press({ key: 'acts-1', ...link_to('run/1') })
   await ui.unmount()
   expect(saved_status).toBe('active')
 })
@@ -1840,7 +1839,7 @@ test('work for a conversation is refused while the pane that was left cannot be 
   expect(answer).toMatch(/Nothing was changed: the pane still holds another conversation.*could not be saved.*ENOSPC/)
   expect(answer).not.toMatch(/added|Of A/)
   toasts.length = 0
-  await ui.press({ key: 'acts-T.1', ...link_to('done/T.1') })
+  await ui.press({ key: 'acts-1', ...link_to('done/1') })
   expect(toasts.join('\n')).toMatch(/Nothing was changed: the pane still holds another conversation/)
   await ui.unmount()
 
@@ -2015,7 +2014,8 @@ test('a click whose prompt waits for the turn to end does not undo what Claude s
   })
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  const answer = ui.press({ key: 'pick-list-D.2-0' })
+  await ui.press({ key: 'go-to-2' })
+  const answer = ui.press({ key: 'pick-2-0' })
   await let_run()
   await run($, [{ op: 'add', title: 'By Claude' }, { op: 'note', title: 'Finding', text: 'found' }])
   const by_claude = () => [titles_in(disk.files[pane_file('A')]), note_titles_in(disk.files[pane_file('A')])]
@@ -2043,7 +2043,7 @@ test('a click whose save failed does not undo what was saved after it', async ($
   disk.before = call => {
     if (call === 'write') throw new Error('EIO')
   }
-  const click = ui.press({ key: 'acts-T.1', ...link_to('run/T.1') })
+  const click = ui.press({ key: 'acts-1', ...link_to('run/1') })
   await let_run()
   disk.before = () => undefined
   await run($, [{ op: 'add', title: 'Second' }])
@@ -2086,8 +2086,8 @@ for (const is_heard of [true, false]) {
     const call = run($, [{ op: 'add', title: 'For B' }])
     work.push(call)
     await let_run()
-    work.push(ui.press({ key: 'acts-T.1', ...link_to('done/T.1') }))
-    work.push(ui.press({ key: 'unnote-N.1.1' }))
+    work.push(ui.press({ key: 'acts-1', ...link_to('done/1') }))
+    work.push(ui.press({ key: 'acts-2', ...link_to('unnote/2') }))
     await let_run()
     slow.open()
     await Promise.all(work)
@@ -2204,7 +2204,7 @@ test('a click on the drawn pane reaches the VS Code view by itself, also while i
   await settle()
   expect(posted.at(-1)?.expanded).toEqual(['T.1'])
 
-  const started = ui.press({ key: 'acts-T.1', ...link_to('run/T.1') })
+  const started = ui.press({ key: 'acts-1', ...link_to('run/1') })
   await settle()
   expect(posted.at(-1)?.tasks.items[0]?.status).toBe('active')
   take_prompt()
@@ -2525,7 +2525,7 @@ test('the person adds and removes notes from the pane and Claude is told', async
   await ui.input({ key: 'note-input', text: 'Second' })
   expect(await ui.find({ key: 'ref-N.1' })).toBeDefined()
   // the next note takes the place of the removed one, and a second press for that one leaves it
-  const twice = await Promise.allSettled([ui.press({ key: 'unnote-N.1' }), ui.press({ key: 'unnote-N.1' })])
+  const twice = await Promise.allSettled([ui.press({ key: 'acts-1', ...link_to('unnote/1') }), ui.press({ key: 'acts-1', ...link_to('unnote/1') })])
   expect(twice[0]!.status).toBe('fulfilled')
   expect((await run($, [])).trim()).toBe('N.1 [note 2] Second\n\nNotes show by title; read: [ids] shows a body.')
   await ui.select({ key: 'note-kind', value: 'decision' })
@@ -2755,10 +2755,16 @@ test('a click that waited counts for the item it was made on, and for none once 
   expect(states(press({ type: 'done', id: 'T.2' }).saved)[1]).toBe('T.2 One done')
 
   const gone = confirm_delete({ ...now, pendingDelete: ['T.2'] }).state
-  for (const action of [{ type: 'done' }, { type: 'run' }, { type: 'comment', text: 'Hm' }]) {
+  for (const action of [{ type: 'done' }, { type: 'run' }]) {
     const pressed = press({ ...action, id: 'T.1', uid: 1 } as Parameters<typeof pane_act>[1], gone)
     expect(pressed.saved.tasks).toBe(gone)
     expect(pressed.effects).toEqual([])
+  }
+  // what the person wrote comes back to them
+  for (const type of ['answer', 'comment'] as const) {
+    const pressed = press({ type, id: 'T.1', uid: 1, text: ' Hm ' }, gone)
+    expect(pressed.saved.tasks).toBe(gone)
+    expect(pressed.effects).toEqual([{ type: 'undelivered', text: 'Hm', said: 'The item you wrote to (T.1) is gone from the pane, so your text was not sent.' }])
   }
 })
 
@@ -2775,7 +2781,7 @@ test('a click on the drawn pane that waits counts for the item it was made on', 
   await let_run()
   const moved = run($, [{ op: 'add', title: 'First', position: 1 }])
   await let_run()
-  const pressed = ui.press({ key: 'acts-T.1', ...link_to('done/T.1') })
+  const pressed = ui.press({ key: 'acts-1', ...link_to('done/1') })
   await let_run()
   held_up.open()
   await Promise.all([saved, moved, pressed])
@@ -2898,7 +2904,7 @@ test('comments on a task show under it when expanded, the person first and Claud
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await ui.press({ key: 'details-T.1', link: { href: 'https://act.invalid/details/T.1' } })
-  await ui.input({ key: 'input-tree-T.1', text: 'Make it blue' })
+  await ui.input({ key: 'input-1', text: 'Make it blue' })
   await run($, [{ op: 'update', id: 'T.1', comment: 'Blue it is' }])
 
   expect((await ui.find({ key: 'comment-T.1-0' }))?.text).toBe('You: Make it blue')
@@ -3117,7 +3123,7 @@ test('usage bars show each window and crossing the threshold asks once, with hal
   expect(await run($, [])).toMatch(/D.1 \[decision, waiting\] Session usage at 85\.5%/)
   expect(JSON.stringify(rows.appended())).toMatch(/past the 80% threshold/)
 
-  await ui.press({ key: 'pick-list-D.1-1' })
+  await ui.press({ key: 'pick-1-1' })
   await ui.unmount()
   expect(sent[0]).toMatch(/^D.1 \(Session usage at 85\.5%: how should Claude go on\?\): Halt and resume at reset\. .*resumes this conversation at 2026-12-01T12:00:00Z/)
 
@@ -3235,19 +3241,204 @@ test('auto-compact compacts after a turn in which a task at the chosen depth clo
   expect(compacted).toHaveLength(2)
 })
 
-test('the notes and usage headings fold their sections', async ($, on) => {
+test('the usage heading folds its section', async ($, on) => {
   quiet(on)
-  await run($, [{ op: 'note', text: 'A finding' }])
-
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ key: 'note-input' })).toBeDefined()
-  await ui.press({ key: 'section-notes' })
-  expect(await ui.find({ key: 'note-input' })).toBeUndefined()
-  expect(await ui.find({ key: 'ref-N.1' })).toBeUndefined()
-  await ui.press({ key: 'section-notes' })
-  expect(await ui.find({ key: 'ref-N.1' })).toBeDefined()
+  expect(await ui.find({ key: 'compact-now' })).toBeDefined()
+  await ui.press({ key: 'section-usage' })
+  expect(await ui.find({ key: 'compact-now' })).toBeUndefined()
+  await ui.press({ key: 'section-usage' })
+  expect(await ui.find({ key: 'compact-now' })).toBeDefined()
   await ui.unmount()
 })
+
+test('a prompt puts the tasks tool back when the session lost it, and gives up when it stays away', async ($, on) => {
+  quiet(on)
+  const registered: string[] = []
+  on('tool.register', (_: unknown, e: { name: string }) => (registered.push(e.name), { value: { tool: `mcp__vscode-llm-manager__${e.name}` } }) as never)
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+  let listed = [{ name: TOOL, description: '', mcp: true }]
+  on('tool.list', () => ({ value: listed }) as never)
+  const prompt = () => $.prompt.submit({ text: 'Go on' })
+  await prompt()
+  expect(registered).toEqual([])
+  listed = []
+  await prompt()
+  expect(registered).toEqual(['tasks'])
+  for (let k = 0; k < 5; k++) await prompt()
+  expect(registered).toHaveLength(3)
+})
+
+// ---------------------------------------------------------------- one tree in the plugin's own pane
+
+// a task with a note and two open decisions, and a second task with a settled one
+async function one_tree($: any): Promise<void> {
+  await run($, [{ op: 'add', title: 'Pane', status: 'active' }, { op: 'add', title: 'Release' }])
+  await run($, [
+    { op: 'note', parent: 'T.1', title: 'Cause', text: 'The cache is stale' },
+    { op: 'add', parent: 'T.1', title: 'Which cache?', options: ['Redis', 'Memory'] },
+    { op: 'add', parent: 'T.1', title: 'Which colour?', options: ['Blue', 'Red'] },
+    { op: 'add', parent: 'T.2', kind: 'decision', title: 'Ship it?', status: 'done', note: 'Friday', options: ['Friday', 'Monday'] },
+  ])
+}
+const rows_of = async (ui: any): Promise<string[]> => {
+  const keys_in = (at: any): string[] => (Array.isArray(at) ? at.flatMap(keys_in) : at === null || typeof at !== 'object' ? [] : [String(at.key ?? at.props?.key ?? ''), ...keys_in(at.children ?? at.props?.children)])
+  return keys_in(await ui.drawn()).filter(key => key.startsWith('row-')).map(key => key.slice('row-'.length))
+}
+
+for (const surface of ['terminal', 'vscode'] as const) {
+  test(`the drawn pane is one tree with notes and decisions in their places, and no cards for them (${surface})`, async ($, on) => {
+    quiet(on)
+    on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+    await one_tree($)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const press = (key: string, act: string) => ui.press(surface === 'terminal' ? { key } : { key, ...link_to(act) })
+    expect(await rows_of(ui)).toEqual(['T.1', 'N.1.1', 'D.1.2', 'D.1.3', 'T.2', 'D.2.1'])
+    // the id and the title stand beside each other
+    const row_in = (at: any): any => (at === null || typeof at !== 'object' ? undefined : at.props?.key === 'row-T.1' ? at : (at.children ?? []).map(row_in).find((found: unknown) => found !== undefined))
+    expect(JSON.stringify(row_in(await ui.drawn()))).not.toContain('"column"')
+    for (const key of ['card-notes', 'card-decisions', 'section-notes', 'section-decisions']) expect(await ui.find({ key })).toBeUndefined()
+    // a settled decision says its answer beside its title; a note opens to its text
+    expect((await ui.find({ key: 'answer-D.2.1' }))?.text).toBe('→ Friday')
+    expect(await ui.find({ type: 'Markdown', text: 'The cache is stale' })).toBeUndefined()
+    await press('details-N.1.1', 'details/N.1.1')
+    expect(await ui.find({ type: 'Markdown', text: 'The cache is stale' })).toBeDefined()
+    expect(await ui.find({ key: 'reply-3' })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('the kind filter of the drawn pane shows each match under what it belongs to', async ($, on) => {
+  quiet(on)
+  await one_tree($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'fold-T.1' })
+  const options = (await ui.find({ key: 'kind-filter' }))?.props.options as { value: string; label: string }[]
+  expect(options.map(o => o.label)).toEqual(['Everything', 'Only notes (1)', 'Only open decisions (2)', 'Only decisions (3)'])
+  const shown: Record<string, string[]> = {}
+  for (const value of ['notes', 'open_decisions', 'decisions']) {
+    await ui.select({ key: 'kind-filter', value })
+    shown[value] = await rows_of(ui)
+  }
+  expect(shown).toEqual({ notes: ['T.1', 'N.1.1'], open_decisions: ['T.1', 'D.1.2', 'D.1.3'], decisions: ['T.1', 'D.1.2', 'D.1.3', 'T.2', 'D.2.1'] })
+  await ui.press({ key: 'hide-decisions' })
+  expect(await ui.find({ key: 'detail-D.1.2' })).toBeUndefined()
+  await ui.press({ key: 'show-open-decisions' })
+  expect(await ui.find({ key: 'detail-D.1.2' })).toBeDefined()
+  expect(await ui.find({ key: 'detail-D.2.1' })).toBeUndefined()
+  await ui.press({ key: 'show-decisions' })
+  expect(await ui.find({ key: 'detail-D.2.1' })).toBeDefined()
+  await ui.press({ key: 'show-everything' })
+  expect(await rows_of(ui)).toEqual(['T.1', 'T.2', 'D.2.1'])
+  await ui.unmount()
+})
+
+test('Hide done leaves notes with their tasks and counts what it hides', async ($, on) => {
+  quiet(on)
+  await one_tree($)
+  await run($, [{ op: 'add', title: 'Shipped', status: 'done' }, { op: 'add', title: 'Dropped', status: 'dropped' }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'toggle-done' })
+  expect(await rows_of(ui)).toEqual(['T.1', 'N.1.1', 'D.1.2', 'D.1.3', 'T.2'])
+  expect(await ui.find({ type: 'Text', text: '✓ 1 done · ✕ 1 dropped' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('open decisions stand above the tree of the drawn pane, and a press there shows the question whatever hides it', async ($, on) => {
+  quiet(on)
+  const scrolled: unknown[] = []
+  on('ui.scroll', (_: unknown, e: unknown) => (scrolled.push(e), {}) as never)
+  await one_tree($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'fold-T.1' })
+  await ui.select({ key: 'kind-filter', value: 'notes' })
+  expect((await ui.find({ key: 'go-to-4' }))?.props.label).toBe('D.1.2 Which cache?')
+  await ui.press({ key: 'go-to-4' })
+  expect(await rows_of(ui)).toEqual(['T.1', 'N.1.1', 'D.1.2', 'D.1.3', 'T.2', 'D.2.1'])
+  expect(await ui.find({ key: 'pick-4-0' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a second quick press in the drawn pane answers no other question and removes no other note', async ($, on) => {
+  quiet(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'Pane' }])
+  await run($, [
+    ...['one', 'two', 'three'].map(title => ({ op: 'note', parent: 'T.1', title, text: '' })),
+    { op: 'add', parent: 'T.1', title: 'First?', options: ['Yes'] },
+    { op: 'add', parent: 'T.1', title: 'Second?', options: ['Yes'] },
+  ])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'unnote-2' })
+  await ui.press({ key: 'unnote-3' })
+  expect(await rows_of(ui)).toEqual(['T.1', 'N.1.1', 'N.1.2', 'D.1.3', 'D.1.4'])
+  await clock.advance(1000)
+  await ui.press({ key: 'unnote-3' })
+  expect(await rows_of(ui)).toEqual(['T.1', 'N.1.1', 'D.1.2', 'D.1.3'])
+
+  await ui.select({ key: 'kind-filter', value: 'open_decisions' })
+  await ui.press({ key: 'pick-5-0' })
+  await ui.press({ key: 'pick-6-0' })
+  expect(sent).toEqual(['D.1.2 (First?): Yes'])
+  await clock.advance(1000)
+  await ui.press({ key: 'pick-6-0' })
+  expect(sent).toEqual(['D.1.2 (First?): Yes', 'D.1.3 (Second?): Yes'])
+  await ui.unmount()
+})
+
+test('the same answer pressed twice before the pane is drawn again counts once', async ($, on) => {
+  quiet(on)
+  const sent: string[] = []
+  on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+  await run($, [{ op: 'add', title: 'Ship it?', options: ['Yes', 'No'] }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await Promise.allSettled([ui.press({ key: 'pick-1-0' }), ui.press({ key: 'pick-1-0' })])
+  await ui.unmount()
+  expect(sent).toEqual(['D.1 (Ship it?): Yes'])
+  expect((await run($, [])).match(/> person: Yes/g)).toHaveLength(1)
+})
+
+for (const has_box of [true, false]) {
+  test(`words for an item that is gone go back to the person (${has_box ? 'with' : 'without'} a prompt box)`, async ($, on) => {
+    const disk = new_disk({ [pane_file('A')]: JSON.stringify(pane_with('One')) })
+    const { toasts, clock } = starts(on, 'A', disk)
+    const { send, end } = vscode_window(on, disk)
+    const filled: string[] = []
+    on('prompt.read', () => ({ value: { text: '', cursor: 0 } }) as never)
+    on('prompt.fill', (_: unknown, e: { text: string }) => (filled.push(e.text), { isFilled: has_box, text: e.text, cursor: 0 }) as never)
+    const sent: string[] = []
+    on('prompt.submit', (_: unknown, e: { text: string }) => (sent.push(e.text), { text: e.text }) as never)
+    await $.session.start(START)
+    await run($, [{ op: 'add', title: 'Which?', options: ['a', 'b'] }])
+    await run($, [{ op: 'delete', ids: ['D.2'] }])
+    await clock.advance(1)
+    await let_run()
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    // a save holds up the delete, confirmed in the VS Code view, and the answer typed here meanwhile
+    const held_up = hold_up()
+    disk.wait = call => (call === 'write' ? held_up.done : undefined)
+    const saved = run($, [{ op: 'note', parent: 'T.1', text: 'Saves slowly' }])
+    await let_run()
+    send([{ type: 'confirmDelete' }])
+    await let_run()
+    const answered = ui.input({ key: 'input-2', text: 'Neither, use c' })
+    await let_run()
+    held_up.open()
+    await Promise.all([saved, answered])
+    // and one more from the view, for the item that is gone
+    send([{ type: 'comment', id: 'D.2', uid: 2, text: 'Or d' }])
+    await let_run()
+    await let_run()
+    await ui.unmount()
+    await end()
+    expect(sent).toEqual([])
+    expect(filled).toEqual(['Neither, use c', 'Or d'])
+    const said = 'The item you wrote to (D.2) is gone from the pane, so your text was not sent.'
+    expect(toasts).toEqual(['Neither, use c', 'Or d'].map(words => (has_box ? `${said} It is in the prompt box.` : `${said} You wrote: ${words}`)))
+  })
+}
 
 test('a limit that resets without a halt asks the person whether to go on, once', async ($, on) => {
   quiet(on)
@@ -3327,7 +3518,7 @@ test('answering a usage decision in the pane stores it for other sessions', asyn
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'pick-list-D.1-0' })
+  await ui.press({ key: 'pick-1-0' })
   await ui.unmount()
   expect(kv['usage-answers']).toEqual({ [WEEKLY]: 'Reduce token usage' })
 })
@@ -3489,17 +3680,18 @@ test('a file a note names is an inline link that opens it in the editor; the ter
 
   const href = 'https://open.file.invalid/p/README.md#L3'
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  const md = await ui.find({ key: 'md-note-text-N.1-0' })
+  await ui.press({ key: 'details-N.1', ...link_to('details/N.1') })
+  const md = await ui.find({ key: 'md-desc-text-N.1-0' })
   expect(md?.props.text).toBe(`See [the README](${href}).`)
   expect(md?.props.pressableLinks).toEqual([href])
-  expect(await ui.find({ key: 'file-note-text-N.1-0-0' })).toBeUndefined()
-  await ui.press({ key: 'md-note-text-N.1-0', link: { href } })
+  expect(await ui.find({ key: 'file-desc-text-N.1-0-0' })).toBeUndefined()
+  await ui.press({ key: 'md-desc-text-N.1-0', link: { href } })
   await ui.unmount()
   expect(ran.some(a => a.at(-1) === '/p/README.md:3' && /codium code/.test(a[2] ?? ''))).toBe(true)
 
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await term.find({ type: 'Markdown', text: 'See the README.' })).toBeDefined()
-  expect((await term.find({ key: 'file-note-text-N.1-0-0' }))?.props.label).toBe('↗ the README:3')
+  expect((await term.find({ key: 'file-desc-text-N.1-0-0' }))?.props.label).toBe('↗ the README:3')
   await term.unmount()
 })
 
@@ -3509,10 +3701,11 @@ test('a path to a picture in pane text is drawn as the picture, not a link', asy
   await run($, [{ op: 'note', text: 'Before: ~/shots/before.png and [the after shot](/p/after.webp); code in /p/a.ts' }])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await ui.press({ key: 'details-N.1', ...link_to('details/N.1') })
   // drawn as pictures: here the render fails, and says so in the picture's place
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?~\/shots\/before\.png/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^(◌ drawing )?the after shot/ })).toBeDefined()
-  expect((await ui.find({ key: 'md-note-text-N.1-0' }))?.props.pressableLinks).toEqual(['https://open.file.invalid/p/a.ts'])
+  expect((await ui.find({ key: 'md-desc-text-N.1-0' }))?.props.pressableLinks).toEqual(['https://open.file.invalid/p/a.ts'])
   await ui.unmount()
 })
 
@@ -3911,7 +4104,7 @@ test('mcp: a usage question offers switching MCP servers off, which compacts', a
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
   expect(await run($, [])).toMatch(/D.1 \[decision, waiting\] Weekly usage at 85%/)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await ui.press({ key: 'pick-list-D.1-3' })
+  await ui.press({ key: 'pick-1-3' })
   await ui.unmount()
   expect(compacted).toBe(1)
   expect(submitted.join('\n')).toMatch(/Switch off MCP servers and reduce token usage\. MCP servers docs are off/)
