@@ -55,6 +55,7 @@ import {
   is_finished,
   import_sessions,
   is_earlier_pane,
+  emptySaved,
   open_session,
   PATH_ID,
   NOTE_ID,
@@ -175,7 +176,7 @@ const mcpSettings = atom({ plugin: 'vscode-llm-manager', key: 'mcpSettings' } as
 // each open watch's last check, by ref: live, not part of the saved pane
 const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as const, {} as Record<string, WatchCheck>)
 // whose pane is in memory and what of it is in its file; it outlives a reload of the plugin, as the pane does
-const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '' })
+const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false })
 // the atoms the saved pane leaves out: a write to one saves nothing
 const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held'])
 
@@ -249,33 +250,52 @@ async function digest_of(text: string): Promise<string> {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-// Restoring and saving take turns, so a pane is never saved while another conversation's is loaded
+// Loading a pane, changing its tasks and notes, and writing a pane file happen only in a turn, one turn at a time.
+// The reads of one dispatch all answer from one moment, so work outside a turn can hold a pane that others changed since.
 let lastTurn: Promise<unknown> = Promise.resolve()
+let isTurnRunning = false
+let changedInTurn = false
 
-function in_turn<T>(work: () => Promise<T>): Promise<T> {
-  const turn = lastTurn.then(work, work)
+function in_turn<T>($: EngineInterface, work: () => Promise<T>): Promise<T> {
+  const turn = lastTurn.then(async () => {
+    isTurnRunning = true
+    try {
+      // an own write moves the moment that this dispatch reads from to now
+      await update($, held, now => now)
+      return await work()
+    } finally {
+      isTurnRunning = false
+    }
+  })
   lastTurn = turn.catch(() => undefined)
-  return turn
+  return turn.finally(() => save_changed($))
 }
 
-// Writes the pane in memory to the file of the conversation it belongs to, when it changed since
+// What a turn changed is saved after it, since a save is a turn of its own
+async function save_changed($: EngineInterface): Promise<void> {
+  if (!changedInTurn) return
+  changedInTurn = false
+  await save_soon($)
+}
+
+// In a turn: writes the pane in memory to the file of the conversation it belongs to, when it changed since
 async function write_pane($: EngineInterface): Promise<void> {
   const { session, known, memory } = await read($, held)
+  if (session === '') return
   const saved = await saved_now($)
   const digest = await digest_of(pane_text_of(saved))
   if (digest === memory) return
   // known before it is written, so a stop between the two leaves no file that looks foreign
-  await update($, held, () => ({ session, known: [...new Set([...known.slice(0, 1), ...known.slice(-1), digest])], memory }))
+  await update($, held, () => ({ session, known: [...new Set([...known.slice(0, 1), ...known.slice(-1), digest])], memory, unread: false }))
   await save_session(await panes_of($), session, saved)
-  await update($, held, () => ({ session, known: [digest], memory: digest }))
+  await update($, held, () => ({ session, known: [digest], memory: digest, unread: false }))
 }
 
 async function save($: EngineInterface): Promise<void> {
-  // the saved pane is read before the first save, so a save never replaces one nobody has seen
-  await restore_once($)
-  await in_turn(async () => {
-    // a conversation left meanwhile was saved as it was left
-    if ((await read($, held)).session === (await $.session.id())) await write_pane($)
+  await in_turn($, async () => {
+    // the saved pane is read before the first save, so a save never replaces one nobody has seen
+    await bring_in($)
+    await write_pane($)
   })
 }
 
@@ -306,18 +326,23 @@ async function save_soon($: EngineInterface): Promise<void> {
         tell_problem($, `The pane could not be saved: ${reason_of(e)}. The next change tries again.`)
       }
     } while (saveDue)
-  })()
-  try {
-    await saving
-  } finally {
+    // cleared with the last check of saveDue, so no change can ask a loop that is over
     saving = undefined
-  }
+  })()
+  await saving
 }
 
-// The save still running finishes before the session ends, and one that failed is tried once more
-async function save_now_if_due($: EngineInterface): Promise<void> {
+// The save still running finishes before the session ends, then what is not saved yet is saved.
+// No other pane is loaded here: all hooks on the end share a short time, and one cut off half way would mix two panes.
+async function save_at_end($: EngineInterface, ending: string): Promise<void> {
   await saving?.catch(() => undefined)
-  if (saveFailed) await save_soon($)
+  if ((await read($, held)).session !== ending) {
+    if (saveFailed) await save_soon($)
+    return
+  }
+  await in_turn($, async () => {
+    if ((await read($, held)).session === ending) await write_pane($)
+  }).catch((e: unknown) => tell_problem($, `The pane could not be saved: ${reason_of(e)}.`))
 }
 
 // What the companion extension's view draws: the saved pane, and the usage and context it shows.
@@ -345,10 +370,16 @@ function set_in(list: string[], id: string, on: boolean): string[] {
   return on ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)
 }
 
+// Runs what a click on the drawn pane does, then saves: the state.set hook does not hear what is changed there
+async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promise<T> {
+  const done = await click()
+  await save_soon($)
+  return done
+}
+
 // A click in the companion view (docs/companion.md): core's pane_act decides it, the same way the
 // Antigravity adapter does, and this carries out its effects.
 async function act($: EngineInterface, action: Action): Promise<void> {
-  await restore_or_tell($)
   // an answer to a usage question also sets what the plugin does at the limit
   if (action.type === 'answer') {
     const it = (await read($, tasks)).items.find(i => i.id === action.id)
@@ -373,9 +404,14 @@ async function act($: EngineInterface, action: Action): Promise<void> {
       return
   }
 
-  const before = { ...(await saved_now($)), compactDue: await read($, compactDue) }
-  const { saved, effects } = pane_act(before, action, HOST)
-  await write_saved($, before, saved)
+  const effects = await in_turn($, async () => {
+    await bring_in_or_throw($)
+    const before = { ...(await saved_now($)), compactDue: await read($, compactDue) }
+    const done = pane_act(before, action, HOST)
+    await write_saved($, before, done.saved)
+    return done.effects
+  })
+  await save_soon($)
 
   // the pane shows the click now; what it sends Claude waits its turn (a prompt submitted mid-turn
   // waits for the turn to end), in order, without holding up the next click
@@ -494,7 +530,12 @@ async function link_up($: EngineInterface): Promise<void> {
       dbg($, 'view', `clicks: ${actions.map(a => a.type).join(', ')}`)
       void ensure_polling($, 'view click')
     }
-    for (const action of actions) await act($, action).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
+    // the view sends the clicks for the pane it was posted last, and they are refused together when another one took its place
+    const shown = viewSwap
+    for (const action of actions) {
+      if (await refuses_click($, shown)) break
+      await act($, action).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
+    }
     if (actions.length > 0) {
       bridge_took()
       // answered even when the clicks changed nothing, so the view stops holding them
@@ -584,7 +625,9 @@ function push_state($: EngineInterface, delayMs = 100): void {
           stateDue = false
           const took = bridge_taken()
           const t0 = Date.now()
+          const swap = swaps
           const sent = await bridge_post_state($, await pane_state($), took)
+          if (sent) viewSwap = swap
           const ms = Date.now() - t0
           if (!sent || ms > 1_000) dbg($, 'push', `${sent ? 'sent' : 'NOT sent'} to the view in ${ms} ms`)
         }
@@ -598,39 +641,84 @@ function push_state($: EngineInterface, delayMs = 100): void {
   })
 }
 
-// the conversation whose pane this process restored last
+// the conversation whose pane is in memory, once its file was read; empty while that is not so
 let restoredSession = ''
-// a change made while a pane is being restored is saved once the whole pane is back
-let restoresRunning = 0
-let changedInRestore = false
+// how often another conversation's pane took the place of the one in memory, and how often it had when the pane was drawn here and posted to the view
+let swaps = 0
+let drawnSwap = 0
+let viewSwap = 0
+// the conversation a /resume goes to, which does not go on with the pane that was left
+let resumedInto = ''
 
-// Brings the pane of the current conversation into memory, at the start and when the conversation changes inside this process
-async function restore_once($: EngineInterface): Promise<void> {
-  const isCurrent = async () => {
-    const id = await $.session.id()
-    return id === restoredSession && (await read($, held)).session === id
-  }
-  if (await isCurrent()) return
-  await in_turn(async () => {
-    if (await isCurrent()) return
-    const id = await $.session.id()
-    restoresRunning += 1
-    try {
-      await restore($, id)
-      restoredSession = id
-    } finally {
-      restoresRunning -= 1
-    }
-  })
-  if (changedInRestore) {
-    changedInRestore = false
-    await save_soon($)
+// The pane that was left could not be saved, so it is still in memory
+class LeaveError extends Error {}
+
+// In a turn: brings the pane of the current conversation into memory, at the start and when the conversation changes inside this process
+async function bring_in($: EngineInterface): Promise<void> {
+  const id = await $.session.id()
+  if (id === restoredSession) return
+  restoredSession = ''
+  try {
+    await restore($, id)
+    restoredSession = id
+  } catch (e) {
+    // what is added to an empty pane from here on was added without knowing the file
+    if (!(await has_content($))) await update($, held, now => ({ ...now, unread: now.session === '' }))
+    throw e
   }
 }
 
-// Restores the pane and says so when it cannot; nothing is saved over a pane that was not read
+// In a turn: brings the pane in and says so when it cannot, answering what is wrong; nothing is saved over a pane that was not read
+async function bring_in_or_tell($: EngineInterface): Promise<string | undefined> {
+  try {
+    await bring_in($)
+    return undefined
+  } catch (e) {
+    const problem = e instanceof LeaveError ? `${e.message}.` : `The saved pane could not be read: ${reason_of(e)}.`
+    tell_problem($, `${problem} Nothing is saved until it can be.`)
+    return problem
+  }
+}
+
+// In a turn: brings the pane in, and answers why nothing may change while another conversation's pane is still in memory
+async function bring_in_or_refuse($: EngineInterface): Promise<string | undefined> {
+  const problem = await bring_in_or_tell($)
+  if (problem === undefined) return undefined
+  const { session } = await read($, held)
+  const id = await $.session.id().catch(() => session)
+  if (session === '' || session === id) return undefined
+  return `Nothing was changed: the pane still holds another conversation. ${problem} Try again once that is solved.`
+}
+
+async function bring_in_or_throw($: EngineInterface): Promise<void> {
+  const refusal = await bring_in_or_refuse($)
+  if (refusal !== undefined) throw new Error(refusal)
+}
+
+async function is_brought_in($: EngineInterface): Promise<boolean> {
+  return restoredSession !== '' && (await $.session.id().catch(() => '')) === restoredSession
+}
+
 async function restore_or_tell($: EngineInterface): Promise<void> {
-  await restore_once($).catch((e: unknown) => tell_problem($, `The saved pane could not be read: ${reason_of(e)}. Nothing is saved until it can be.`))
+  if (!(await is_brought_in($))) await in_turn($, () => bring_in_or_tell($))
+}
+
+async function restore_or_refuse($: EngineInterface): Promise<string | undefined> {
+  return (await is_brought_in($)) ? undefined : in_turn($, () => bring_in_or_refuse($))
+}
+
+// A click counts only for the pane it was made on: shown is the count of swaps when that pane was drawn
+async function refuses_click($: EngineInterface, shown: number): Promise<boolean> {
+  const refusal = await restore_or_refuse($)
+  if (refusal === undefined && swaps === shown) return false
+  $.ui.toast(refusal ?? 'The pane showed another conversation, so this click changed nothing. It shows this conversation now.')
+  return true
+}
+
+async function refuses_drawn_click($: EngineInterface): Promise<boolean> {
+  if (!(await refuses_click($, drawnSwap))) return false
+  drawnSwap = swaps
+  return true
 }
 
 // Earlier versions kept panes in the plugin store, a file per plugin and marketplace:
@@ -692,16 +780,20 @@ async function has_content($: EngineInterface): Promise<boolean> {
 
 // Asks the person about copies of the pane that are not shown
 async function ask_copies($: EngineInterface, panes: PaneFolder, id: string, copies: string[]): Promise<void> {
-  if (copies.length === 0) return
-  await update($, tasks, state => ask_about_copies(state, copies, pane_path(panes, id), HOST.defaultAuthor))
+  const before = await read($, tasks)
+  const asked_now = ask_about_copies(before, copies, pane_path(panes, id), HOST.defaultAuthor)
+  if (asked_now === before) return
+  await update($, tasks, () => asked_now)
   $.ui.toast(`There is another copy of this pane with other tasks or notes; the question is in the conversation pane. It is kept in ${copies.join(' and ')}.`)
 }
 
 // The pane in memory is this conversation's: after a reload of the plugin, or when its file could not be read before
 async function keep_memory($: EngineInterface, panes: PaneFolder, id: string, earlier: EarlierStore): Promise<void> {
-  const { known, memory } = await read($, held)
-  const { is_known_file, other_copies: copies } = await make_room(panes, id, await saved_now($), async text => known.includes(await digest_of(text)), earlier, text => tell_problem($, text))
-  await update($, held, () => ({ session: id, known, memory: is_known_file ? memory : '' }))
+  const { session, known, memory, unread } = await read($, held)
+  // up to 0.61.0 there was no owner and the pane went into the store, so the copy taken over from there is known; 0.61.1 left no word of an unread file
+  const has = { is_known: async (text: string) => known.includes(await digest_of(text)), is_import_known: session === '' && unread === false }
+  const { is_known_file, other_copies: copies } = await make_room(panes, id, await saved_now($), has, earlier, text => tell_problem($, text))
+  await update($, held, () => ({ session: id, known, memory: is_known_file ? memory : '', unread: false }))
   await ask_copies($, panes, id, copies)
   await write_pane($)
 }
@@ -720,7 +812,13 @@ async function empty_memory($: EngineInterface): Promise<void> {
   await update($, tasks, () => ({ items: [], roots: 0, counters: {} }))
   await update($, expanded, () => [])
   await update($, folded, () => [])
-  await update($, held, () => ({ session: '', known: [], memory: '' }))
+  await update($, held, () => ({ session: '', known: [], memory: '', unread: true }))
+}
+
+// as a tasks call leaves it, so one that adds nothing gives no file to save
+function empty_pane(): Saved {
+  const saved = emptySaved()
+  return { ...saved, tasks: apply(saved.tasks, [], HOST.defaultAuthor).state }
 }
 
 async function show_saved($: EngineInterface, saved: Saved): Promise<void> {
@@ -748,8 +846,14 @@ async function restore($: EngineInterface, id: string): Promise<void> {
   const report = (text: string) => tell_problem($, text)
   const owner = (await read($, held)).session
 
-  if (owner !== '' && owner !== id) {
-    await leave($, panes, earlier)
+  const isOther = owner !== '' && owner !== id
+
+  if (isOther) {
+    try {
+      await leave($, panes, earlier)
+    } catch (e) {
+      throw new LeaveError(`The pane of the conversation that was left could not be saved: ${reason_of(e)}`)
+    }
   } else if ((await has_content($)) || (owner === id && (await is_unsaved($)))) {
     await keep_memory($, panes, id, earlier)
     $.clock.after(0, () => void import_panes($, panes, earlier, isOtherInstall))
@@ -761,18 +865,29 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     opened = await open_session(panes, id, earlier, report)
   } catch (e) {
     // what is added until the file can be read belongs to this conversation, not to the one that was left
-    if (owner !== '' && owner !== id) await empty_memory($)
+    if (isOther) {
+      swaps += 1
+      await empty_memory($)
+    }
     throw e
   }
   $.clock.after(0, () => void import_panes($, panes, earlier, isOtherInstall))
 
-  // a conversation without a saved pane goes on with the pane in memory, as after /clear
-  if (opened !== undefined) await show_saved($, opened.saved)
+  // a conversation without a saved pane goes on with the pane in memory, as after /clear, unless it was resumed
+  const loaded = opened?.is_damaged === true ? undefined : opened
+  const isEmpty = opened?.is_damaged === true || (opened === undefined && isOther && id === resumedInto)
+  const shown = isEmpty ? empty_pane() : loaded?.saved
+  if (shown !== undefined) {
+    // counted before the pane is written, so what is drawn from here on counts as the new pane
+    if (isOther) swaps += 1
+    await show_saved($, shown)
+    push_state($)
+  }
   const digest = opened?.text === undefined ? '' : await digest_of(opened.text)
-  const isUnsaved = opened === undefined ? await has_content($) : opened.text === undefined
-  await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory: '' }))
+  const isUnsaved = loaded === undefined ? await has_content($) : loaded.text === undefined
+  await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory: '', unread: false }))
   if (isUnsaved) {
-    changedInRestore = true
+    changedInTurn = true
   } else {
     // a pane that only got today's layout is not written back, so its file still reads as unchanged
     const memory = await digest_of(pane_text_of(await saved_now($)))
@@ -780,9 +895,9 @@ async function restore($: EngineInterface, id: string): Promise<void> {
   }
   if (opened?.other_copy !== undefined) {
     await ask_copies($, panes, id, [opened.other_copy])
-    changedInRestore = true
+    changedInTurn = true
   }
-  if (opened !== undefined) await tell($, restored_pane_message(await read($, tasks)))
+  if (loaded !== undefined) await tell($, restored_pane_message(await read($, tasks)))
 }
 
 // ---------------------------------------------------------------- task writes & compact
@@ -829,7 +944,15 @@ async function migrate_ids($: EngineInterface): Promise<void> {
 }
 
 async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks): Promise<void> {
-  await restore_or_tell($)
+  await in_turn($, async () => {
+    await bring_in_or_throw($)
+    await change_in_turn($, change)
+  })
+  // a click can wait long for its prompt to be taken, so its change is saved before
+  await save_soon($)
+}
+
+async function change_in_turn($: EngineInterface, change: (state: Tasks) => Tasks): Promise<void> {
   const isAuto = await read($, autoClose)
   const before = (await read($, tasks)).items
 
@@ -1203,7 +1326,7 @@ function follow($: EngineInterface, id: string, ref: string): void {
       } else {
         await adopt($, item.id, given)
       }
-    })()
+    })().catch(e => dbg($, 'usage', `the answer to ${id} was not taken over: ${reason_of(e)}`))
   })
 }
 
@@ -1255,7 +1378,7 @@ function watch_reset($: EngineInterface, key: string, w: UsageWindow, now: numbe
 
       follow($, id, ref)
       $.ui.toast(`${usage_label(w.kind)} limit has reset; answer in the conversation pane to go on`)
-    })()
+    })().catch(e => dbg($, 'usage', `the question at the reset was not asked: ${reason_of(e)}`))
   })
 }
 
@@ -1744,8 +1867,10 @@ export const register: Register = on => {
       name: 'pane',
       description: 'Show or hide the Conversation pane in VS Code while the LLM Manager view shows this conversation',
     })
-    await restore_or_tell($)
-    await migrate_ids($)
+    await in_turn($, async () => {
+      await bring_in_or_tell($)
+      await migrate_ids($)
+    })
     if (CAPS.mcpControl === true) {
       const ms = await mcp_settings_now($)
       await update($, mcpSettings, () => ms)
@@ -1820,7 +1945,8 @@ export const register: Register = on => {
 
   if (CAPS.usageBars) {
     on('session.measure', async ($, e, next) => {
-      await restore_or_tell($)
+      // the question at a limit belongs in this conversation's pane; the next reading asks it
+      if ((await restore_or_refuse($)) !== undefined) return next(e)
       await update($, context, () => fill_of(e.context))
       await take_usage($, e.rateLimits)
       return next(e)
@@ -1834,29 +1960,43 @@ export const register: Register = on => {
     const key = (e as { key?: string }).key ?? ''
     if (key === 'held') return done
     if (!UNSAVED.has(key)) {
-      if (restoresRunning > 0) changedInRestore = true
+      // a save waits for its turn, so waiting for it in here would never end
+      if (isTurnRunning) changedInTurn = true
       else await save_soon($)
     }
     push_state($)
     return done
   })
 
+  // A conversation opened in this process brings its own pane at once, and the one that was left is saved
+  on('session.load', async ($, e, next) => {
+    const isResume = e.messages === undefined
+    if (isResume) resumedInto = e.id ?? ''
+    const loaded = await next(e)
+    if (isResume && loaded.id !== undefined) resumedInto = loaded.id
+    await restore_or_tell($)
+    return loaded
+  })
+
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
-    await restore_or_tell($)
+    const refusal = await restore_or_refuse($)
     void ensure_polling($, 'prompt')
     // a background command ended: the task that watches it takes its outcome
     const ended = notification_result(e.text)
-    if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
+    if (ended !== undefined && refusal === undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
     // the first prompt of a sibling session brings the tasks and notes handed with it
     const token = CAPS.siblingSessions === true && e.command === undefined ? handoff_token_of(e.text) : undefined
-    if (token !== undefined) return next({ ...e, context: [...(e.context ?? []), await claim_handoff($, token)] })
+    if (token !== undefined) {
+      const said = refusal === undefined ? await claim_handoff($, token) : `# Handoff ${token}\nThe tasks and notes handed with this prompt were not loaded: ${refusal} They stay kept; sending this prompt again loads them.`
+      return next({ ...e, context: [...(e.context ?? []), said] })
+    }
     return next(e)
   })
   on('session.receive', async ($, e, next) => {
     const ended = notification_result(e.text)
-    if (ended !== undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
+    if (ended !== undefined && (await restore_or_refuse($)) === undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
@@ -1869,14 +2009,24 @@ export const register: Register = on => {
   on('ui.press', { requestId: PANE }, async ($, e, next) => {
     bridge_activity($, 'press')
     void ensure_polling($, 'pane click')
-    return next(e)
+    if (await refuses_drawn_click($)) return { element: e.element }
+    return save_after($, () => next(e))
+  })
+  on('ui.input', { requestId: PANE }, async ($, e, next) => {
+    if (e.kind === 'change') return next(e)
+    if (await refuses_drawn_click($)) return { element: e.element, value: e.value }
+    return save_after($, () => next(e))
+  })
+  on('ui.select', { requestId: PANE }, async ($, e, next) => {
+    if (await refuses_drawn_click($)) return { element: e.element, value: e.value }
+    return save_after($, () => next(e))
   })
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
     bridge_activity($, 'focus')
     return next(e)
   })
   on('session.end', async ($, e, next) => {
-    await save_now_if_due($)
+    await save_at_end($, e.sessionId)
     dbg($, 'end', `session ${e.sessionId}`)
     await bridge_bye($, e.sessionId)
     return next(e)
@@ -1886,6 +2036,8 @@ export const register: Register = on => {
     const input = e as unknown as { ops?: Op[]; guide?: unknown; read?: unknown }
     const ops = (input.ops ?? []) as Op[]
     void ensure_polling($, 'tasks call')
+    const refusal = await restore_or_refuse($)
+    if (refusal !== undefined) return { deny: refusal } as never
     let lines: string[] = []
 
     // a handoff opens a session, which a pure apply cannot: it runs after the call's other ops
@@ -1918,6 +2070,7 @@ export const register: Register = on => {
   }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    drawnSwap = swaps
     const surface = $.ui.resolve(e)
     const { Box, Text, Button, Select, Input, Progress } = surface
     const { Markdown } = surface
@@ -2758,6 +2911,8 @@ export const register: Register = on => {
 
       // a command left running in the background gets a task that closes when it ends
       const bg = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
+      const isTracked = ran.deny === undefined && ((bg !== undefined && bg !== '') || /\b(git|gh)\b/.test(e.command))
+      if (!isTracked || (await restore_or_refuse($)) !== undefined) return ran
       if (ran.deny === undefined && bg !== undefined && bg !== '') {
         const said = ((e as { description?: string }).description ?? '').trim()
         const label = said !== '' ? said : `Run ${e.command.split('\n')[0]!.slice(0, 70)}`

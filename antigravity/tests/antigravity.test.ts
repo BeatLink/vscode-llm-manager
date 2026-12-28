@@ -11,6 +11,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { RESUME_PROMPT, SYNC_PROMPT, emptySaved, list_session_ids, load_session, save_session } from '../../plugin/core/index.ts'
 import type { Saved } from '../../plugin/core/index.ts'
 import { FileStore } from '../server/file-store.ts'
+import { open_pane } from '../server/open-pane.ts'
 import { PaneService } from '../server/pane.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -245,6 +246,23 @@ describe('saved panes on the disk', () => {
     assert.match(text, /\[decision, waiting\] There is another copy of this pane/)
     assert.equal(readFileSync(join(dir, 'imported', 'c1.json'), 'utf8'), JSON.stringify(pane_with('In the store')))
     assert.equal((await service.tasks([], 'c1')).snapshot.pane.tasks.items.length, 2)
+  })
+
+  it('asks once about a copy it cannot write, however often the pane is opened', { skip: process.getuid?.() === 0 }, async () => {
+    const dir = temp()
+    const store = new FileStore(dir)
+    await save_session(store.panes, 'c1', pane_with('In the file'))
+    await store.set('session:c1', pane_with('In the store'))
+    mkdirSync(join(dir, 'imported'))
+    chmodSync(join(dir, 'imported'), 0o500)
+    const said: string[] = []
+    try {
+      for (let opens = 0; opens < 4; opens++) await open_pane(store, 'c1', text => void said.push(text))
+    } finally {
+      chmodSync(join(dir, 'imported'), 0o700)
+    }
+    assert.equal((await load_session(store.panes, 'c1', no_report))?.tasks.items.length, 2)
+    assert.equal(said.filter(text => text.startsWith('There is another copy')).length, 1)
   })
 
   it('sets a damaged pane aside and says so at the next click', async () => {

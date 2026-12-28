@@ -7,11 +7,14 @@ import type { PaneStore } from './file-store.ts'
 export async function open_pane(store: PaneStore, session_id: string, report: Report): Promise<Saved | undefined> {
   const { panes } = store
   const opened = await open_session(panes, session_id, store, report)
-  if (opened?.other_copy === undefined) return opened?.saved
+  if (opened === undefined || opened.is_damaged === true) return undefined
+  if (opened.other_copy === undefined) return opened.saved
 
-  await report(`There is another copy of this pane with other tasks or notes. It is kept in ${opened.other_copy}.`)
   const pane = migrate_saved(opened.saved)
   const tasks = ask_about_copies(pane.tasks, [opened.other_copy], pane_path(panes, session_id), ANTIGRAVITY_HOST.defaultAuthor)
+  // the question is still open from an earlier opening
+  if (tasks === pane.tasks) return opened.saved
+  await report(`There is another copy of this pane with other tasks or notes. It is kept in ${opened.other_copy}.`)
   await save_session(panes, session_id, { ...pane, tasks })
   return { ...pane, tasks }
 }

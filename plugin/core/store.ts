@@ -1,5 +1,6 @@
 import { migrate_saved } from './act.ts'
-import { apply } from './tree.ts'
+import { apply, is_closed } from './tree.ts'
+import { emptySaved } from './types.ts'
 import type { CommentAuthor, Saved, Tasks } from './types.ts'
 
 // ---------------------------------------------------------------- types
@@ -40,8 +41,8 @@ export type PaneFolder = { files: Files; root: string }
 // Tells the person something about their saved pane.
 export type Report = (text: string) => void | Promise<void>
 
-// A pane as it was opened: the file's text, absent when the file could not be written, and where a copy that is not shown is kept.
-export type Opened = { saved: Saved; text?: string; other_copy?: string }
+// A pane as it was opened, empty when its file is damaged: the file's text, absent when the file could not be written, and where a copy that is not shown is kept.
+export type Opened = { saved: Saved; text?: string; other_copy?: string; is_damaged?: true }
 
 export type Imported = { copied: number; failed: string[]; refused: string[] }
 
@@ -134,18 +135,21 @@ export async function set_aside(panes: PaneFolder, id: string, reason: 'damaged'
   return kept
 }
 
-async function read_pane(panes: PaneFolder, id: string, report: Report): Promise<{ text: string; saved: Saved } | undefined> {
+type PaneRead = { text: string; saved: Saved }
+
+async function read_pane(panes: PaneFolder, id: string, report: Report): Promise<PaneRead | 'damaged' | undefined> {
   const text = await panes.files.read(pane_path(panes, id))
   if (text === undefined) return undefined
   const saved = parse_pane(text)
   if (saved !== undefined) return { text, saved }
   await report(`The saved pane of this conversation is damaged. The file is kept as ${await set_aside(panes, id, 'damaged')}.`)
-  return undefined
+  return 'damaged'
 }
 
 // A damaged file is reported and set aside; a file that cannot be read rejects and stays where it is.
 export async function load_session(panes: PaneFolder, id: string, report: Report): Promise<Saved | undefined> {
-  return (await read_pane(panes, id, report))?.saved
+  const found = await read_pane(panes, id, report)
+  return found === 'damaged' ? undefined : found?.saved
 }
 
 // Every saved conversation, the last saved one last.
@@ -207,9 +211,19 @@ async function replace_untouched(panes: PaneFolder, id: string, expected: string
     await files.link(taken, path)
     await files.remove(taken)
   }
-  if ((await files.read(taken)) !== expected) {
-    // a save that landed in the free place is the later one, and then this file stays beside it
+  // a save that landed in the free place is the later one, and then this file stays beside it
+  const give_back = async () => {
     if (await files.link(taken, path)) await files.remove(taken)
+  }
+  let found: string | undefined
+  try {
+    found = await files.read(taken)
+  } catch (error) {
+    await give_back()
+    throw error
+  }
+  if (found !== expected) {
+    await give_back()
     return false
   }
   try {
@@ -230,14 +244,16 @@ export async function open_session(panes: PaneFolder, id: string, earlier: Earli
   const copy = value === undefined ? undefined : JSON.stringify(value)
   const saved = copy === undefined ? undefined : parse_pane(copy)
   const imported = await files.read(imported_path(panes, id))
-  const current = await read_pane(panes, id, report)
-  if (copy === undefined || copy === imported) return current
+  const found = await read_pane(panes, id, report)
+  const current = found === 'damaged' ? undefined : found
+  const shown: Opened | undefined = found === 'damaged' ? { saved: emptySaved(), is_damaged: true } : found
+  if (copy === undefined || copy === imported) return shown
 
   const is_untouched = current === undefined || current.text === imported
   if (saved === undefined || !is_untouched) {
     const other_copy = await keep_import(panes, id, copy, report)
     const is_same = saved === undefined || current === undefined || has_same_tasks(current.saved, saved)
-    return current === undefined || is_same ? current : { ...current, other_copy }
+    return current === undefined || is_same ? shown : { ...current, other_copy }
   }
 
   try {
@@ -252,25 +268,30 @@ export async function open_session(panes: PaneFolder, id: string, earlier: Earli
   return { saved, text: copy }
 }
 
+// What the pane in memory knows of its file: whether it knows a text, and whether it knows the copy last taken over from the store.
+export type Known = { is_known: (text: string) => Promise<boolean>; is_import_known: boolean }
+
 // Makes the file free for a pane that is in memory already. A file that memory does not know is set aside, never replaced.
 // Answers whether the file is the one memory knows, and where the copies with other tasks are kept.
 export async function make_room(
   panes: PaneFolder,
   id: string,
   memory: Saved,
-  is_known: (text: string) => Promise<boolean>,
+  { is_known, is_import_known }: Known,
   earlier: EarlierStore,
   report: Report,
 ): Promise<{ is_known_file: boolean; other_copies: string[] }> {
-  const other_copies: string[] = []
+  // all is read before the file is moved, so a failure leaves nothing set aside that nobody is told of
   const imported = await panes.files.read(imported_path(panes, id))
-  const current = await read_pane(panes, id, report)
-  const is_known_file = current !== undefined && (await is_known(current.text))
-  const is_free = current === undefined || is_known_file || current.text === imported || has_same_tasks(current.saved, memory)
-  if (!is_free) other_copies.push(await set_aside(panes, id, 'other'))
-
   const value = await earlier.get(`${EARLIER_PANE}${id}`)
   const copy = value === undefined ? undefined : JSON.stringify(value)
+  const found = await read_pane(panes, id, report)
+  const current = found === 'damaged' ? undefined : found
+  const is_known_file = current !== undefined && (await is_known(current.text))
+  const is_free = current === undefined || is_known_file || (is_import_known && current.text === imported) || has_same_tasks(current.saved, memory)
+
+  const other_copies: string[] = []
+  if (!is_free) other_copies.push(await set_aside(panes, id, 'other'))
   if (copy !== undefined && copy !== imported) {
     const saved = parse_pane(copy)
     const kept = await keep_import(panes, id, copy, report)
@@ -282,9 +303,13 @@ export async function make_room(
 export const COPY_REF = 'copy:'
 export const COPY_OPTIONS = ['Keep the pane shown', 'Compare the two and bring over what is missing']
 
-// Adds a decision that waits for the person, so another copy of the pane is not missed.
+function has_open_question(tasks: Tasks, copy: string): boolean {
+  return tasks.items.some(item => item.ref === `${COPY_REF}${copy}` && !is_closed(item.status))
+}
+
+// Adds a decision that waits for the person for each copy that has none open; with none to add, the same object comes back.
 export function ask_about_copies(tasks: Tasks, copies: string[], shown: string, author: CommentAuthor): Tasks {
-  return copies.reduce(
+  return copies.filter(copy => !has_open_question(tasks, copy)).reduce(
     (state, copy) =>
       apply(
         state,
