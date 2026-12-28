@@ -13,7 +13,7 @@ From the repo root:
 ```sh
 claude plugin test plugin       # the test suite (plugin/tests/vscode-llm-manager.test.tsx)
 claude plugin validate plugin   # the manifest, the hooks module and the state contract
-python3 -m unittest discover -s plugin/scripts -p 'test_*.py'   # the delete script's leftovers and sweep
+python3 -m unittest discover -s plugin/scripts -p 'test_*.py'   # the delete script's leftovers, sweep and saved pane
 ```
 
 `validate` passes with warnings: it type-checks without `allowImportingTsExtensions`, so every
@@ -85,7 +85,7 @@ variables start over.
 ## Conventions
 
 - A change that alters the state's shape keeps loading what earlier versions saved (see the letter-id
-  conversion in `migrate_ids`, and the `?? default` reads in `restore`).
+  conversion in `migrate_ids`, and the `?? default` reads in `show_saved`).
 - Every text Claude is given lives in `core/rules.ts`, so it can be read and tested in one place.
 - The version follows semver: a feature bumps the minor version, a fix the patch.
 - Add or update a test with every behaviour change, and keep the README's feature list in step.

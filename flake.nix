@@ -31,7 +31,7 @@
                                 name = "source";
                             };
                             sourceRoot = "source/extension";
-                            npmDepsHash = "sha256-Q1BUUbNzX35QYyPqXucbpxTuFPPlZWFJEQba0IGHRBU=";
+                            npmDepsHash = "sha256-dOTGNODVG+Sip/W42qRbwq1QlMbcP7r8/0ZI6omfTrc=";
                             # packaging tools pull native modules the build doesn't need
                             npmFlags = [ "--ignore-scripts" ];
                             npmBuildScript = "build";

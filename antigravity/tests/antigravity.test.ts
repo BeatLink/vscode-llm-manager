@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -8,7 +8,8 @@ import { after, describe, it } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-import { RESUME_PROMPT, SYNC_PROMPT } from '../../plugin/core/index.ts'
+import { RESUME_PROMPT, SYNC_PROMPT, emptySaved, list_session_ids, load_session, save_session } from '../../plugin/core/index.ts'
+import type { Saved } from '../../plugin/core/index.ts'
 import { FileStore } from '../server/file-store.ts'
 import { PaneService } from '../server/pane.ts'
 
@@ -180,6 +181,100 @@ describe('PaneService', () => {
     assert.deepEqual(snap.pane.tasks.items.map(i => i.id), ['T.1', 'D.1.1'])
     assert.deepEqual(snap.pane.tasks.notes?.map(n => n.id), ['N.1'])
     assert.deepEqual(snap.pane.expanded, ['D.1.1'])
+  })
+})
+
+function pane_with(title: string): Saved {
+  const item = { id: 'T.1', parent: null, kind: 'task' as const, title, description: '', status: 'open' as const, note: '', options: [] }
+  return { ...emptySaved(), tasks: { items: [item], roots: 1, counters: {} } }
+}
+
+const no_report = (text: string) => assert.fail(text)
+
+describe('saved panes on the disk', () => {
+  it('keeps every pane in a file of its own, more than 200 and more than 4 MiB of them', async () => {
+    const dir = temp()
+    const { panes } = new FileStore(dir)
+    const ids = Array.from({ length: 220 }, (_, index) => `s${index}`)
+    for (const id of ids) await save_session(panes, id, pane_with(`${id} ${'x'.repeat(30_000)}`))
+    assert.deepEqual(new Set(await list_session_ids(panes)), new Set(ids))
+    assert.equal(readdirSync(join(dir, 'panes')).length, 220)
+    for (const id of ids) assert.match((await load_session(panes, id, no_report))?.tasks.items[0]?.title ?? '', new RegExp(`^${id} x{30000}$`))
+    assert.equal(existsSync(join(dir, 'store.json')), false)
+  })
+
+  it('leaves whole files after saves at the same moment', async () => {
+    const dir = temp()
+    const { panes } = new FileStore(dir)
+    const titles = Array.from({ length: 40 }, (_, index) => `save ${index} ${'x'.repeat(100_000)}`)
+    await Promise.all(titles.map(title => save_session(panes, 'same', pane_with(title))))
+    assert.ok(titles.includes((await load_session(panes, 'same', no_report))?.tasks.items[0]?.title ?? ''))
+    assert.deepEqual(readdirSync(join(dir, 'panes')), ['same.json'])
+  })
+
+  it('copies the panes of an earlier store once, leaves the store as it is, and brings no deleted pane back', async () => {
+    const dir = temp()
+    const text = JSON.stringify({ saved: ['a'], 'session:a': pane_with('A'), 'session:b': pane_with('Not in the index') })
+    writeFileSync(join(dir, 'store.json'), text)
+    const store = new FileStore(dir)
+    const service = new PaneService(store, async () => true)
+    await service.import_earlier()
+    assert.equal(readFileSync(join(dir, 'store.json'), 'utf8'), text)
+    assert.deepEqual((await service.sessions()).map(s => s.label).sort(), ['A', 'Not in the index'])
+
+    await service.act({ type: 'bar', name: 'delete' }, 'a')
+    await service.import_earlier()
+    assert.deepEqual((await service.sessions()).map(s => s.id), ['b'])
+  })
+
+  it('opens a pane without writing it, and asks when the store and the file both changed', async () => {
+    const dir = temp()
+    const store = new FileStore(dir)
+    await store.set('session:c1', pane_with('First'))
+    await new PaneService(store).tasks([], 'c1')
+    assert.equal(readFileSync(join(dir, 'panes', 'c1.json'), 'utf8'), JSON.stringify(pane_with('First')))
+
+    await store.set('session:c1', pane_with('Went on in the store'))
+    assert.match((await new PaneService(store).tasks([], 'c1')).text, /Went on in the store/)
+
+    await save_session(store.panes, 'c1', pane_with('In the file'))
+    await store.set('session:c1', pane_with('In the store'))
+    const service = new PaneService(store)
+    const { text } = await service.tasks([], 'c1')
+    assert.match(text, /In the file/)
+    assert.match(text, /\[decision, waiting\] There is another copy of this pane/)
+    assert.equal(readFileSync(join(dir, 'imported', 'c1.json'), 'utf8'), JSON.stringify(pane_with('In the store')))
+    assert.equal((await service.tasks([], 'c1')).snapshot.pane.tasks.items.length, 2)
+  })
+
+  it('sets a damaged pane aside and says so at the next click', async () => {
+    const dir = temp()
+    mkdirSync(join(dir, 'panes'))
+    writeFileSync(join(dir, 'panes', 'c1.json'), '{"tasks":')
+    const service = new PaneService(new FileStore(dir))
+    const out = await service.act({ type: 'addTask', text: 'After' }, 'c1')
+    const kept = readdirSync(join(dir, 'panes')).find(name => name.startsWith('c1.damaged-')) ?? ''
+    assert.equal(readFileSync(join(dir, 'panes', kept), 'utf8'), '{"tasks":')
+    assert.ok(out.effects.some(e => e.type === 'toast' && e.text.includes(kept)))
+  })
+
+  it('saves nothing over a pane it cannot read', { skip: process.getuid?.() === 0 }, async () => {
+    const dir = temp()
+    const { panes } = new FileStore(dir)
+    await save_session(panes, 'c1', pane_with('Out of reach'))
+    const path = join(dir, 'panes', 'c1.json')
+    chmodSync(path, 0)
+    await assert.rejects(new PaneService(new FileStore(dir)).tasks([{ op: 'add', title: 'New' }], 'c1'), /EACCES/)
+    chmodSync(path, 0o600)
+    assert.equal((await load_session(panes, 'c1', no_report))?.tasks.items[0]?.title, 'Out of reach')
+  })
+
+  it('keeps a damaged store beside the new one', async () => {
+    const dir = temp()
+    writeFileSync(join(dir, 'store.json'), '{"session:a":')
+    await new FileStore(dir).setActiveSession('c1')
+    const kept = readdirSync(dir).find(name => name.startsWith('store.json.damaged-')) ?? ''
+    assert.equal(readFileSync(join(dir, kept), 'utf8'), '{"session:a":')
   })
 })
 

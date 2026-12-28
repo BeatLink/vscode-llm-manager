@@ -4,6 +4,21 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.61.1
+
+- **Every saved pane is kept, in a file of its own**: `~/.local/share/vscode-llm-manager/panes/`, one
+  file per conversation, with no limit on their number or size. A pane goes only when you delete its
+  conversation, and then to the trash with the transcript.
+- **Panes saved by earlier versions are copied there** at the next session start. The copies in Claude
+  Code's plugin store are left as they are.
+- **A save that fails is shown**, and tried again at the next change and when the session ends. A
+  damaged pane file is kept beside the new one and reported.
+- **Opening a pane never replaces another copy of it.** When a reload of the plugin or an upgrade finds
+  a pane that was changed in two places, both are kept, and a waiting decision in the pane says which
+  one you see and where the other is.
+- **`/resume` inside a running session shows that conversation's own pane**, and saves the one you left.
+- The Antigravity plugin keeps every pane too, as files in its data folder.
+
 ## 0.61.0
 
 - **Cleanup tasks for every worktree and branch.** One made in Bash (or with Claude Code's worktree

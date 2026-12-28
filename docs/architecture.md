@@ -11,7 +11,8 @@ graph LR
   R -- draws --> P
   R -- pure logic --> C[core/*]
   R -- pictures, diagrams --> M[hooks/media.ts]
-  R -- saves, restores --> S[(plugin store)]
+  R -- saves, restores panes --> F[(~/.local/share/vscode-llm-manager/panes)]
+  R -- shared settings --> S[(plugin store)]
   M -- renders, caches --> K[(~/.cache/vscode-llm-manager/media)]
   R -- messages, prompts --> Claude
 ```
@@ -20,7 +21,8 @@ graph LR
 
 | File | What it holds |
 |---|---|
-| `hooks/register.tsx` | The module: hooks, the `tasks` tool, the pane drawing, the store, git and PR tracking, usage. |
+| `hooks/register.tsx` | The module: hooks, the `tasks` tool, the pane drawing, saving and restoring, git and PR tracking, usage. |
+| `hooks/pane-files.ts` | The saved panes' file calls through `$.fs`, in parts over its 4 MiB a call. |
 | `hooks/media.ts` | Renders pictures and diagrams to files and keeps what is ready in memory. |
 | `hooks/debug.ts` | The debug log: Claude Code's debug log and a file per session. |
 | `core/types.ts` | The data: items, notes, ops, the saved pane. |
@@ -35,8 +37,8 @@ graph LR
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
 | `core/cleanup.ts` | The cleanup tasks of each new worktree and branch, and closing them from git's state. |
 | `core/issues.ts` | Items filed as GitHub issues, and issues imported as tasks. |
-| `core/store.ts` | Saving and loading a pane per conversation, keeping the most recent 200. |
-| `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
+| `core/store.ts` | Saving, loading and listing the panes, a file per conversation; copying the panes earlier versions kept in the plugin store. |
+| `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript and saved pane to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
 | `types/index.d.ts` | The plugin's state contract, checked by `claude plugin validate`. |
 | `tests/vscode-llm-manager.test.tsx` | The test suite, run with `claude plugin test`. |
@@ -44,12 +46,62 @@ graph LR
 ## State
 
 The pane's state is a set of `$.state` atoms (the tree, open rows, folds, section folds, settings,
-usage readings). Every change is also written to the plugin store under the conversation's session
-id (a burst of changes as one or two saves, since the store is one file for every conversation), and the pane is restored from there when a conversation resumes; Claude is then handed the
-restored outline. The store keeps the 200 most recent conversations.
+usage readings). Every change is also saved to the conversation's own file,
+`~/.local/share/vscode-llm-manager/panes/<session id>.json` (a burst of changes as one or two saves),
+and the pane is restored from there when a conversation resumes; Claude is then handed the restored
+outline. There is no limit on the number of saved panes or on their size. A pane goes only when its
+conversation is deleted.
 
-Usage answers are kept separately in the store (`usage-answers`), keyed by window and reset time, so
-every conversation shares one answer per limit.
+- **A save is whole or not there.** The pane is written to a file with a name of its own (`.tmp`),
+  flushed to the disk with `sync`, and renamed over the old one. A flush that fails fails the save; only
+  where there is no `sync` command is the pane saved without one. What a cut-off save leaves behind is
+  removed by a later session, once it is a day old.
+- **A session id is checked before it names a file**: letters, digits, `-` and `_`, at most 128.
+- **The list of panes is the folder**, in the order the panes were last saved.
+- **Nothing is saved before the saved pane was read.** A file that cannot be read stays as it is, and
+  saving waits until it can be read. A damaged file is renamed to `<session id>.damaged-<mark>.json`,
+  and the conversation starts an empty pane.
+- **Opening a pane writes nothing**, unless it is first taken over from the plugin store (below). A pane
+  is saved when it differs from what was last loaded or saved.
+- **A problem is shown** as a toast, once until saving works again. The next change tries again, and
+  so does the end of the session.
+
+The atom `held` says which conversation the pane in memory belongs to and which file texts it knows (as
+digests). It outlives a reload of the plugin, as the pane in memory does.
+
+- After a reload the pane in memory stays. If the file holds other tasks or notes that memory does not
+  know, it is renamed to `<session id>.other-<mark>.json` before the pane is saved. An earlier version
+  leaves no `held`, so then only a file that is an unchanged copy of the store entry counts as known.
+- When the conversation changes inside the process (`/resume`), what was unsaved is saved for the
+  conversation that was left, and the pane of the new one is loaded. A conversation with no saved pane,
+  as after `/clear`, goes on with the pane in memory, in a file of its own.
+- Whenever a copy with other tasks or notes is kept beside the pane, a waiting decision in the pane says
+  which file is shown and where the other one is, and offers to have Claude compare them.
+
+These checks run when a pane is opened, not at each save: of two windows that show the same
+conversation at the same time, the last one to save is the one in the file.
+
+The plugin store (`$.store`) holds only what conversations share: usage answers (`usage-answers`,
+keyed by window and reset time, so every conversation shares one answer per limit), the MCP choices,
+handoffs not yet claimed, and the answer to the extension offer. Claude Code limits it to 4 MiB in
+all.
+
+### Panes in the plugin store
+
+Versions up to 0.61.0 save panes in the plugin store, as `session:<id>` entries with an index,
+`saved`. They are copied into files and the entries are left as they are. **They still count towards the
+store's 4 MiB, so a store that is full refuses to save settings, usage answers and handoffs until entries
+are removed from it. Saving a pane does not depend on that room.** `imported/<session id>.json`, beside
+`panes/`, holds each entry as it was last taken over.
+
+- Each session start copies, in the background, every entry that has no file in `imported/`, whether
+  the index lists it or not. This only adds files, so sessions can do it at the same time, and one
+  that is stopped is finished by the next.
+- A conversation compares its own entry with the one in `imported/` when it opens. A difference means
+  that a session on an earlier version saved it since. The entry then replaces the pane file if the file
+  has not changed since it was copied. If both changed, the file is shown, the entry is kept in
+  `imported/`, and the waiting decision asks about it.
+- A deleted conversation keeps its file in `imported/`, so its entry is not copied again.
 
 ## Ids
 
@@ -159,7 +211,9 @@ Delete and `/delete` run `scripts/delete-conversation.py` with the session id. T
 3. stops the session's process if it is still running, since it would write the transcript back;
 4. moves the transcript and its sidecar folder to `~/.local/share/vscode-llm-manager/trash`, named
    `<time>-<project>-<session id>.jsonl` (moving it back into `~/.claude/projects/<project>/` restores
-   it), and removes the empty transcript a dying session may write back;
+   it), and removes the empty transcript a dying session may write back. The saved pane goes there too,
+   as `<time>-pane-<session id>.json`, with its copies set aside and its unfinished drafts (moving it back to
+   `~/.local/share/vscode-llm-manager/panes/<session id>.json` restores it);
 5. removes what the session left outside the transcript: its scratchpad
    (`~/.claude/tmp/claude-<uid>/<project>/<id>`), `~/.claude/session-env/<id>` and
    `~/.claude/file-history/<id>`. Scratchpads are removed, not trashed.

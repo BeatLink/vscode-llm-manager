@@ -15,6 +15,7 @@ import {
   run_import,
   settle_cleanup,
   emptySaved,
+  import_sessions,
   list_session_ids,
   load_session,
   migrate_saved,
@@ -28,6 +29,7 @@ import {
 import type { Effect, ImportOp, Op, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
 import type { Action, PaneState } from '../../plugin/core/protocol.ts'
 import type { PaneStore } from './file-store.ts'
+import { open_pane } from './open-pane.ts'
 
 export const HOST = ANTIGRAVITY_HOST
 
@@ -102,13 +104,44 @@ export class PaneService {
     if (explicit !== undefined && explicit.trim() !== '') return explicit.trim()
     const active = await this.store.getActiveSession()
     if (active?.sessionId) return active.sessionId
-    const ids = await list_session_ids(this.store)
+    const ids = await list_session_ids(this.store.panes)
     return ids[ids.length - 1] ?? 'default'
+  }
+
+  // What the person is told about a saved pane: at the next click, and to the agent in its next answer
+  private notices: string[] = []
+
+  private report_to(sessionId: string): (text: string) => Promise<void> {
+    return async text => {
+      console.error(`vscode-llm-manager: ${text}`)
+      if (this.notices.includes(text)) return
+      this.notices.push(text)
+      await this.store.pushPending(sessionId, text)
+    }
+  }
+
+  private take_notices(): PageEffect[] {
+    return this.notices.splice(0).map(text => ({ type: 'toast', text }))
+  }
+
+  private async found(sessionId: string): Promise<Saved | undefined> {
+    return open_pane(this.store, sessionId, this.report_to(sessionId))
+  }
+
+  // Copies the panes an earlier version kept in the store into files
+  async import_earlier(): Promise<void> {
+    const done = await import_sessions(this.store.panes, this.store)
+    if (done.refused.length > 0) console.error(`vscode-llm-manager: not panes: ${done.refused.join(', ')}`)
+    if (done.failed.length > 0) {
+      const text = `${done.failed.length} panes saved by an earlier version could not be copied; they stay in the store. The first: ${done.failed[0]}`
+      console.error(`vscode-llm-manager: ${text}`)
+      this.notices.push(text)
+    }
   }
 
   // the saved pane, with today's ids and every setting filled in
   async load(sessionId: string): Promise<Saved> {
-    const found = await load_session(this.store, sessionId)
+    const found = await this.found(sessionId)
     if (found === undefined) return { ...emptySaved(), autoCompact: false }
     return migrate_saved({
       ...emptySaved(),
@@ -127,9 +160,9 @@ export class PaneService {
 
   async sessions(): Promise<SessionSummary[]> {
     const out: SessionSummary[] = []
-    for (const id of [...(await list_session_ids(this.store))].reverse()) {
-      const saved = await load_session(this.store, id)
-      if (saved !== undefined) out.push({ id, label: label_of(saved, id) })
+    for (const id of [...(await list_session_ids(this.store.panes))].reverse()) {
+      const saved = await load_session(this.store.panes, id, this.report_to(id)).catch((error: unknown) => void console.error(`vscode-llm-manager: ${String(error)}`))
+      if (saved) out.push({ id, label: label_of(saved, id) })
     }
     return out
   }
@@ -174,8 +207,8 @@ export class PaneService {
       },
       HOST,
     )
-    if (ops.length > 0 || (await load_session(this.store, sessionId)) !== undefined) {
-      await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
+    if (ops.length > 0) {
+      await save_session(this.store.panes, sessionId, { ...next, updatedAt: Date.now() })
     }
     for (const op of ops) {
       if (op.op === 'import') lines.push(...(await this.import_issue(sessionId, op)))
@@ -222,15 +255,15 @@ export class PaneService {
     }
 
     if (deleted) {
-      await delete_session(this.store, sessionId)
+      await delete_session(this.store.panes, sessionId)
       await this.store.clearPending(sessionId)
       await this.store.clearActiveSessionIf(sessionId)
       const gone = await this.deleteHostConversation(sessionId)
       page.push({ type: 'toast', text: gone ? 'Deleted the conversation.' : 'Removed its pane; delete the conversation in Antigravity.' })
-      return { snapshot: await this.snapshot(), effects: page }
+      return { snapshot: await this.snapshot(), effects: [...page, ...this.take_notices()] }
     }
 
-    await save_session(this.store, sessionId, { ...saved, updatedAt: Date.now() })
+    await save_session(this.store.panes, sessionId, { ...saved, updatedAt: Date.now() })
     for (const effect of effects) {
       if (effect.type === 'fileIssues') {
         const said = await file_issues(this.run, effect.repo, effect.drafts, async (uid, ref) => {
@@ -247,7 +280,7 @@ export class PaneService {
         )
       }
     }
-    return { snapshot: await this.snapshot(sessionId), effects: page }
+    return { snapshot: await this.snapshot(sessionId), effects: [...page, ...this.take_notices()] }
   }
 
   // where the conversation works: its workspace, for gh
@@ -268,7 +301,7 @@ export class PaneService {
       },
       HOST,
     )
-    await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
+    await save_session(this.store.panes, sessionId, { ...next, updatedAt: Date.now() })
     return lines
   }
 
@@ -286,7 +319,7 @@ export class PaneService {
   async change(sessionId: string, ops: Op[], told: string[] = []): Promise<void> {
     const current = await this.load(sessionId)
     const next = with_tasks(current, s => apply(s, ops, HOST.defaultAuthor).state, HOST)
-    await save_session(this.store, sessionId, { ...next, updatedAt: Date.now() })
+    await save_session(this.store.panes, sessionId, { ...next, updatedAt: Date.now() })
     for (const t of told) await this.store.pushPending(sessionId, t)
   }
 }

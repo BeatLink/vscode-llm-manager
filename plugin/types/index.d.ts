@@ -97,6 +97,8 @@ declare module 'claude-code' {
       mcpServers: McpServer[]
       mcpSettings: McpSettings
       watchChecks: Record<string, WatchCheck>
+      // the conversation the pane in memory belongs to, the digests of the file texts it knows, and of the pane as last loaded or saved
+      held: { session: string; known: string[]; memory: string }
     }
   }
 }

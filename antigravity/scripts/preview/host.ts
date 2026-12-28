@@ -5,12 +5,37 @@
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge'
 
 import type { Action } from '../../../plugin/core/protocol.ts'
+import type { Files } from '../../../plugin/core/store.ts'
 import type { Op } from '../../../plugin/core/types.ts'
 import type { ActiveSessionMeta, PaneStore } from '../../server/file-store.ts'
 import { PaneService } from '../../server/pane.ts'
 import sample from './sample.json'
 
+function memory_files(): Files {
+  const held = new Map<string, { text: string; modified_at: number }>()
+  return {
+    list: async folder => [...held].filter(([path]) => path.startsWith(`${folder}/`)).map(([path, file]) => ({ name: path.slice(folder.length + 1), modified_at: file.modified_at })),
+    read: async path => held.get(path)?.text,
+    write: async (path, text) => void held.set(path, { text, modified_at: Date.now() }),
+    rename: async (from, to) => {
+      const file = held.get(from)
+      if (file === undefined) throw new Error(`${from} is missing`)
+      held.set(to, file)
+      held.delete(from)
+    },
+    link: async (from, to) => {
+      const file = held.get(from)
+      if (file === undefined) throw new Error(`${from} is missing`)
+      if (held.has(to)) return false
+      held.set(to, file)
+      return true
+    },
+    remove: async path => void held.delete(path),
+  }
+}
+
 class MemoryStore implements PaneStore {
+  readonly panes = { files: memory_files(), root: 'data' }
   private data = new Map<string, unknown>()
   async get<T = unknown>(key: string): Promise<T | undefined> {
     return this.data.get(key) as T | undefined
@@ -20,6 +45,9 @@ class MemoryStore implements PaneStore {
   }
   async delete(key: string): Promise<void> {
     this.data.delete(key)
+  }
+  async keys(): Promise<string[]> {
+    return [...this.data.keys()]
   }
   async setActiveSession(sessionId: string, workspace?: string): Promise<void> {
     await this.set('active:session', { sessionId, updatedAt: Date.now(), ...(workspace === undefined ? {} : { workspace }) })

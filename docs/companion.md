@@ -264,8 +264,10 @@ the same pane as Claude Code's:
   ours. With `compactReminder` the view shows a reminder toggle and a banner when a task
   closes at the depth. A plugin from before `host` existed is drawn as Claude Code, without pacing.
 
-Antigravity's store is a JSON file in the plugin's data folder; panes from the older Conversation
-plugin (`plugin_data/conversation`) are copied over on first start and get today's ids on load.
+Antigravity's saved panes are files in `panes/` in the plugin's data folder, one per conversation and
+without a limit, and what conversations share is in `store.json` beside it; panes from the older
+Conversation plugin (`plugin_data/conversation`) are copied over on first start and get today's ids
+on load.
 
 ## Stages
 

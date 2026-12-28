@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import type { Store } from '../../plugin/core/index.ts'
+import type { PaneFolder, Store } from '../../plugin/core/index.ts'
+import { disk_files } from './disk-files.ts'
 
 export type ActiveSessionMeta = {
   sessionId: string
@@ -12,9 +13,12 @@ export type ActiveSessionMeta = {
 export const ACTIVE_SESSION_KEY = 'active:session'
 export const PENDING_PREFIX = 'pending:'
 
-// What the pane needs kept: the saved panes, which conversation is in front, and the updates the
-// person made in the pane that the agent hasn't read yet.
+// What the pane needs kept: the folder of the saved panes, which conversation is in front, and the
+// updates the person made in the pane that the agent hasn't read yet. An earlier version kept the
+// panes in here too, so its keys can be read as such.
 export interface PaneStore extends Store {
+  readonly panes: PaneFolder
+  keys(): Promise<string[]>
   setActiveSession(sessionId: string, workspace?: string): Promise<void>
   getActiveSession(): Promise<ActiveSessionMeta | undefined>
   clearActiveSessionIf(sessionId: string): Promise<void>
@@ -25,24 +29,31 @@ export interface PaneStore extends Store {
 
 export class FileStore implements PaneStore {
   readonly filePath: string
+  readonly panes: PaneFolder
 
   constructor(dataDir: string, fileName = 'store.json') {
     this.filePath = join(dataDir, fileName)
+    this.panes = { files: disk_files, root: dataDir }
   }
 
   private readAll(): Record<string, unknown> {
-    if (!existsSync(this.filePath)) {
-      return {}
+    let raw: string
+    try {
+      raw = readFileSync(this.filePath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      throw error
     }
     try {
-      const raw = readFileSync(this.filePath, 'utf8')
       const parsed = JSON.parse(raw) as unknown
-      return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {}
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>
     } catch {
-      return {}
+      // damaged: set aside below, since it can hold panes of an earlier version
     }
+    const kept = `${this.filePath}.damaged-${Date.now()}`
+    renameSync(this.filePath, kept)
+    console.error(`vscode-llm-manager: the store is damaged; it is kept as ${kept}`)
+    return {}
   }
 
   private writeAll(data: Record<string, unknown>): void {
@@ -68,6 +79,10 @@ export class FileStore implements PaneStore {
     const data = this.readAll()
     delete data[key]
     this.writeAll(data)
+  }
+
+  async keys(): Promise<string[]> {
+    return Object.keys(this.readAll())
   }
 
   async setActiveSession(sessionId: string, workspace?: string): Promise<void> {

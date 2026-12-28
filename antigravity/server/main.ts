@@ -14,11 +14,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 
-import { POLL_MS, build_tool_schema, tool_description, is_closed, is_polled, load_session, pr_status, watch_answer, watch_ops, watch_query } from '../../plugin/core/index.ts'
+import { POLL_MS, build_tool_schema, tool_description, is_closed, is_polled, pr_status, watch_answer, watch_ops, watch_query } from '../../plugin/core/index.ts'
 import type { Op } from '../../plugin/core/index.ts'
 import type { Action } from '../../plugin/core/protocol.ts'
 import { FileStore } from './file-store.ts'
 import type { PaneStore } from './file-store.ts'
+import { open_pane } from './open-pane.ts'
 import { HOST, PaneService } from './pane.ts'
 import { zod_shape } from './schema.ts'
 
@@ -56,7 +57,7 @@ const firstPolled = new Map<string, number>()
 async function poll_prs(store: PaneStore, service: PaneService): Promise<void> {
   const active = await store.getActiveSession()
   if (!active?.sessionId) return
-  const saved = await load_session(store, active.sessionId)
+  const saved = await open_pane(store, active.sessionId, text => store.pushPending(active.sessionId, text))
   if (saved === undefined) return
   const now = Date.now()
   for (const item of saved.tasks.items.filter(i => is_polled(i.ref) && !is_closed(i.status))) {
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
   carry_over(dataDir)
   const store = new FileStore(dataDir)
   const service = new PaneService(store, undefined, homedir())
+  await service.import_earlier().catch((error: unknown) => console.error(`vscode-llm-manager: ${String(error)}`))
   const server = new McpServer({ name: 'vscode-llm-manager', version: VERSION })
 
   registerAppResource(server, 'LLM Manager', APP_URI, { description: 'The task tree, decisions, notes and session controls of this conversation.' }, async () => ({
