@@ -4,6 +4,22 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.61.2
+
+- **`/resume` inside a running session changes the pane at once**, not at the next prompt. A click on a
+  pane that was still drawn for the other conversation changes nothing and says so.
+- **A click in the drawn pane is saved at once**, and what is not saved yet is saved when the session ends.
+- **Work that overlaps is no longer lost.** Calls, clicks and saves that run at the same time, during a
+  change of conversation too, each go on from the pane as the one before left it.
+- **`/resume` into a conversation without a pane starts an empty one**, not a copy of the one you left.
+  `/clear`, `/branch` and `/rewind` still go on with the pane.
+- **Work for a conversation is refused while the pane of the one you left cannot be saved.** It was
+  added to the wrong pane before.
+- **`/resume` into a conversation whose pane file is damaged starts an empty pane**, not a copy of the
+  one you left.
+- **Every copy kept beside a pane is asked about, once.** The question is no longer missed after a pane
+  that could not be read or a failing store, and not repeated while it is open.
+
 ## 0.61.1
 
 - **Every saved pane is kept, in a file of its own**: `~/.local/share/vscode-llm-manager/panes/`, one

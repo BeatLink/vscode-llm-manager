@@ -98,7 +98,8 @@ declare module 'claude-code' {
       mcpSettings: McpSettings
       watchChecks: Record<string, WatchCheck>
       // the conversation the pane in memory belongs to, the digests of the file texts it knows, and of the pane as last loaded or saved
-      held: { session: string; known: string[]; memory: string }
+      // unread: no conversation's pane was loaded, since the file could not be read, and memory holds only what was added meanwhile
+      held: { session: string; known: string[]; memory: string; unread: boolean }
     }
   }
 }

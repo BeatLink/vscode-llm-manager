@@ -65,6 +65,16 @@ conversation is deleted.
   is saved when it differs from what was last loaded or saved.
 - **A problem is shown** as a toast, once until saving works again. The next change tries again, and
   so does the end of the session.
+- **A click in the drawn pane saves by itself.** The `state.set` hook that saves every other change does
+  not hear what a button's own handler writes. The end of the session saves whatever is still unsaved.
+
+**One turn at a time.** Loading a pane, changing its tasks and notes, and writing a pane file happen only
+inside `in_turn()`, which runs one after the other. All state reads of one engine dispatch answer from one
+moment, whatever other hooks write meanwhile, and an own write moves that moment to now. So each turn
+starts with a write to `held` that changes nothing, and then works on the pane as it is. A click can wait
+minutes for its prompt to be taken; saving after it writes the pane of that moment, not of the click. The
+`state.set` hook does not wait for a save while a turn runs, since that save needs a turn itself: the
+change is marked and saved after the turn.
 
 The atom `held` says which conversation the pane in memory belongs to and which file texts it knows (as
 digests). It outlives a reload of the plugin, as the pane in memory does.
@@ -72,11 +82,23 @@ digests). It outlives a reload of the plugin, as the pane in memory does.
 - After a reload the pane in memory stays. If the file holds other tasks or notes that memory does not
   know, it is renamed to `<session id>.other-<mark>.json` before the pane is saved. An earlier version
   leaves no `held`, so then only a file that is an unchanged copy of the store entry counts as known.
-- When the conversation changes inside the process (`/resume`), what was unsaved is saved for the
-  conversation that was left, and the pane of the new one is loaded. A conversation with no saved pane,
-  as after `/clear`, goes on with the pane in memory, in a file of its own.
+- When the conversation changes inside the process (heard as `session.load`, else at the next prompt,
+  tool call or click), what was unsaved is saved for the conversation that was left, and the pane file of
+  the new one is loaded and drawn. Where there is no such file, a `/resume` starts an empty pane, which
+  gets a file once something is added; `/clear`, `/branch` and `/rewind` go on with the pane in memory,
+  in a file of the new conversation. So does a change that `session.load` did not tell of. A
+  conversation whose file is damaged starts an empty pane.
+- While the pane that was left cannot be saved, it stays in memory. A `tasks` call and a click are then
+  refused with the reason, nothing is tracked, and a handoff stays claimable.
+- A click made on a pane whose place another conversation's pane took changes nothing, and a toast says
+  so. The module counts these swaps, and remembers the count for the pane drawn here and for the one last
+  posted to the VS Code view. Clicks that come from the view together are refused together.
+- While a pane cannot be read, what is added is kept in memory and `held.unread` is set. The next pane
+  file that memory meets is then set aside, never taken as known. A `held` left by 0.61.1 has no
+  `unread`, so its file is set aside too.
 - Whenever a copy with other tasks or notes is kept beside the pane, a waiting decision in the pane says
-  which file is shown and where the other one is, and offers to have Claude compare them.
+  which file is shown and where the other one is, and offers to have Claude compare them. While that
+  decision is open, the same copy is not asked about again.
 
 These checks run when a pane is opened, not at each save: of two windows that show the same
 conversation at the same time, the last one to save is the one in the file.
