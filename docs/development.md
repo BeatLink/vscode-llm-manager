@@ -20,6 +20,15 @@ python3 -m unittest discover -s plugin/scripts -p 'test_*.py'   # the delete scr
 `.ts` import is reported, plus a few older type errors in the tests' stand-ins. Real type errors show
 in a `tsc` run over `hooks/register.tsx` with the plugin-authoring types and that option on.
 
+The `check` job in `.github/workflows/check.yml` runs all three on every pull request and on `main`,
+with the typecheck and tests of the extension and of the Antigravity plugin. The ruleset on `main` requires
+the job by its name, `check`, so a failing step blocks the merge. A new check is a step of that job:
+a job of its own would not block anything. The plugin's checks need no sign-in and no secret.
+
+The job installs Claude Code from npm at the version in `CLAUDE_CODE_VERSION`, set in that file and
+nowhere else. To raise it, run the checks above on the new version, change that line and open a pull
+request: its own check then runs on the new version.
+
 The tests mount the pane on each surface with sample data, press its buttons and read what Claude is
 sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.session`,
 `mock.clock`, or `on('<event>', ...)`).
