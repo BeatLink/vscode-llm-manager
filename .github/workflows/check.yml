@@ -36,8 +36,9 @@ jobs:
       - name: The delete script's tests
         working-directory: .
         run: python3 -m unittest discover -s plugin/scripts -p 'test_*.py'
+      # The package's own install script puts the program in place, and npm 12 runs only the scripts named here.
       - name: Install Claude Code
-        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+        run: npm install --global --allow-scripts=@anthropic-ai/claude-code "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
       - name: The plugin's manifest and hooks module
         working-directory: .
         run: claude plugin validate plugin

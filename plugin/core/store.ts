@@ -1,4 +1,5 @@
 import { migrate_saved } from './act.ts'
+import { LAYOUT, to_lists } from './saved.ts'
 import { apply, is_closed } from './tree.ts'
 import { emptySaved } from './types.ts'
 import type { CommentAuthor, Saved, Tasks } from './types.ts'
@@ -52,6 +53,7 @@ const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 const EARLIER_PANE = 'session:'
 const EARLIER_INDEX = 'saved'
 const DRAFT = '.tmp'
+const EARLIER_LAYOUT = '.before-line-items.json'
 // no save takes this long, so an older draft belongs to a process that is gone
 const DEAD_DRAFT_MS = 24 * 60 * 60 * 1000
 
@@ -71,6 +73,11 @@ export function pane_path(panes: PaneFolder, id: string): string {
 
 export function imported_path(panes: PaneFolder, id: string): string {
   return path_in(panes, 'imported', id)
+}
+
+// Where the file of a pane stays as it was before notes became items of the tree. The dot keeps it from being a session id, so it is never listed as a pane.
+export function earlier_layout_path(panes: PaneFolder, id: string): string {
+  return `${pane_path(panes, id).slice(0, -'.json'.length)}${EARLIER_LAYOUT}`
 }
 
 export function is_earlier_pane(key: string): boolean {
@@ -120,10 +127,18 @@ function parse_pane(text: string): Saved | undefined {
 // ---------------------------------------------------------------- saving and loading
 
 export function pane_text_of(saved: Saved): string {
-  return JSON.stringify(saved)
+  return JSON.stringify({ ...saved, tasks: to_lists(saved.tasks) })
+}
+
+// Keeps a file of the earlier layout beside the pane, word for word and once, before the first save in this layout replaces it.
+async function keep_earlier_layout(panes: PaneFolder, id: string): Promise<void> {
+  const text = await panes.files.read(pane_path(panes, id))
+  if (text === undefined || parse_pane(text)?.tasks.counters?.layout === LAYOUT) return
+  await create_file(panes.files, earlier_layout_path(panes, id), text)
 }
 
 export async function save_session(panes: PaneFolder, id: string, saved: Saved): Promise<void> {
+  await keep_earlier_layout(panes, id)
   await replace_file(panes.files, pane_path(panes, id), pane_text_of(saved))
 }
 
@@ -161,8 +176,9 @@ export async function list_session_ids(panes: PaneFolder): Promise<string[]> {
 }
 
 export async function delete_session(panes: PaneFolder, id: string): Promise<void> {
-  const path = pane_path(panes, id)
-  if ((await panes.files.read(path)) !== undefined) await panes.files.remove(path)
+  for (const path of [pane_path(panes, id), earlier_layout_path(panes, id)]) {
+    if ((await panes.files.read(path)) !== undefined) await panes.files.remove(path)
+  }
   await remove_drafts(panes, entry => entry.name.startsWith(`${id}.`))
 }
 
@@ -187,7 +203,8 @@ export async function remove_dead_drafts(panes: PaneFolder, now: number): Promis
 
 // The same tasks and notes, whatever the layout an earlier version saved them in.
 function has_same_tasks(a: Saved, b: Saved): boolean {
-  return JSON.stringify(migrate_saved(a).tasks) === JSON.stringify(migrate_saved(b).tasks)
+  const text = (saved: Saved) => JSON.stringify(to_lists(migrate_saved(saved).tasks))
+  return text(a) === text(b)
 }
 
 // Remembers a store copy as taken over, and answers where that copy can be found.

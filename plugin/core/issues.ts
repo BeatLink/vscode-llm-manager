@@ -5,7 +5,9 @@
 // issue:owner/repo#12, which the watch poll follows (watch.ts). Pure but for the two functions that
 // take the host's `run`.
 
-import { by_ref, is_cleanup, is_closed, mentions, normal_id, note_title, rewrite_refs, short, with_subtrees } from './tree.ts'
+import { by_id_of, lineage, mentions, normal_id, rewrite_refs } from './ids.ts'
+import { note_title, to_lists } from './saved.ts'
+import { by_ref, is_cleanup, is_closed, short, with_subtrees } from './tree.ts'
 import type { FileOp, ImportOp, Item, Note, Op, Tasks } from './types.ts'
 import type { WatchResult } from './watch.ts'
 
@@ -26,8 +28,7 @@ export function can_file(item: Item): boolean {
 }
 
 function ancestors(items: readonly Item[], item: Item): Item[] {
-  const up = items.find(i => i.id === item.parent)
-  return up === undefined ? [] : [up, ...ancestors(items, up)]
+  return lineage(by_id_of(items), item.parent)
 }
 
 // Offers items to the person. Without ids: every unfinished one. An item under another offered one, or
@@ -86,12 +87,29 @@ function words_of(i: Item): string {
   return [i.title, i.description, i.explanation ?? '', i.note].join('\n')
 }
 
-// The notes that go with an item: those naming it or a step under it, and those its texts name
+// The tree with its notes as a list; what a view was posted has that already
+function in_lists(state: Tasks): Tasks {
+  return state.notes === undefined ? to_lists(state) : state
+}
+
+// The notes that go with an item: those under it or its steps, those naming one of these, and those their texts name
 export function related_notes(state: Tasks, item: Item): Note[] {
-  const branch = subtree(state, item)
+  const { items, notes = [], ...rest } = in_lists(state)
+  const branch = subtree({ ...rest, items }, item)
   const ids = new Set(branch.map(i => i.id))
   const named = new Set(branch.flatMap(i => mentions(words_of(i))))
-  return (state.notes ?? []).filter(n => named.has(n.id) || mentions(`${n.title ?? ''}\n${n.text}`).some(id => ids.has(id)))
+  const above = new Set(branch.flatMap(i => (i.uid === undefined ? [] : [i.uid])))
+  // a note can come before the one it lies under, so the list is gone through until nothing is added
+  const under = new Set<Note>()
+  for (let size = -1; size !== under.size; ) {
+    size = under.size
+    for (const n of notes) {
+      if (n.under === undefined || !above.has(n.under)) continue
+      under.add(n)
+      if (n.uid !== undefined) above.add(n.uid)
+    }
+  }
+  return notes.filter(n => under.has(n) || named.has(n.id) || mentions(`${n.title ?? ''}\n${n.text}`).some(id => ids.has(id)))
 }
 
 // @name outside code would notify whoever has that name on GitHub: a zero-width space keeps it text
@@ -102,11 +120,17 @@ export function no_pings(text: string): string {
     .join('')
 }
 
-export function issue_draft(state: Tasks, item: Item): Draft {
+export function issue_draft(tree: Tasks, item: Item): Draft {
+  const state = in_lists(tree)
   const branch = subtree(state, item)
   // the chores of a local worktree or branch mean nothing on GitHub
-  const steps = branch.filter(i => i !== item && !is_cleanup(i))
+  const steps = branch.filter(i => i.id !== item.id && !is_cleanup(i))
   const notes = related_notes(state, item)
+  // a settled decision's text goes with the notes, since a step shows only its answer
+  const texts = [
+    ...notes.map(n => ({ title: note_title(n), text: n.text })),
+    ...steps.filter(i => i.kind === 'decision' && is_closed(i.status) && i.description.trim() !== '').map(i => ({ title: i.title, text: i.description })),
+  ]
 
   // pane ids mean nothing on GitHub: what the issue holds is named by title, the rest left unnamed
   const names = new Map<string, string>([
@@ -127,7 +151,7 @@ export function issue_draft(state: Tasks, item: Item): Draft {
           .filter(i => !is_cleanup(i))
           .map(i => `${'  '.repeat(depth(i))}- [${is_closed(i.status) ? 'x' : ' '}] ${text(i.title)}${i.status === 'dropped' ? ' (dropped)' : ''}${i.note.trim() === '' ? '' : `: ${text(i.note).replace(/\s*\n\s*/g, ' ')}`}`)
           .join('\n')}`,
-    notes.length === 0 ? '' : `## Notes\n\n${notes.map(n => `### ${text(note_title(n))}\n\n${text(n.text)}`).join('\n\n')}`,
+    texts.length === 0 ? '' : `## Notes\n\n${texts.map(n => `### ${text(n.title)}\n\n${text(n.text)}`).join('\n\n')}`,
   ]
   const body = no_pings(sections.filter(s => s !== '').join('\n\n'))
   return {
@@ -137,9 +161,10 @@ export function issue_draft(state: Tasks, item: Item): Draft {
   }
 }
 
-// the steps under an item, each after its parent
+// the steps under an item, each after its parent; what was passed is left out below, so a circle ends
 function tree_order(items: readonly Item[], top: Item): Item[] {
-  return items.filter(i => i.parent === top.id).flatMap(i => [i, ...tree_order(items, i)])
+  const rest = items.filter(i => i !== top)
+  return rest.filter(i => i.parent === top.id).flatMap(i => [i, ...tree_order(rest, i)])
 }
 
 // ---------------------------------------------------------------- filing

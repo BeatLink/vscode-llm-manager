@@ -22,6 +22,7 @@ import {
   TOOL_SCHEMA,
   USAGE_OPTIONS,
   apply,
+  as_drawn,
   auto_fold_ids,
   auto_unfold_ids,
   awaits_decision,
@@ -30,7 +31,8 @@ import {
   cancel_delete,
   closed_at,
   confirm_delete,
-  commit_message,
+  delete_request,
+  deleted_text,
   is_push,
   is_release,
   release_repo,
@@ -57,18 +59,25 @@ import {
   is_earlier_pane,
   emptySaved,
   open_session,
-  PATH_ID,
-  NOTE_ID,
+  added_id,
+  agent_started,
+  migrate,
+  moved_notes_message,
+  start_text,
+  to_lists,
   pane_text,
   guide_lines,
   shown_notes,
+  staged_uids,
+  with_ids_after,
+  with_ids_now,
   pane_act,
+  removed_text,
   renames_between,
   newly_asked,
   rolled,
   note_title,
   note_tree,
-  renumber,
   pr_status,
   restored_pane_message,
   compacted_pane_message,
@@ -88,7 +97,7 @@ import {
   threshold_kind,
   usage_label,
   usage_order,
-  worktree_path,
+  removed_worktree,
   MCP_SETTINGS_KEY,
   USAGE_MCP_OFF,
   mcp_off_message,
@@ -114,8 +123,6 @@ import {
   run_file,
   run_import,
   watch_ops,
-  created_by,
-  follow_created,
   settle_cleanup,
   to_clean,
   handoff_key,
@@ -128,15 +135,16 @@ import {
   sibling_url,
   stale_handoffs,
 } from '../core/index.ts'
-import type { Created, FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
+import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
 import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
-import { ASK_AT, COMPACT_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
+import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
-import type { ContextFill, Effect, Note, NoteNode, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UsageWindow } from '../core/index.ts'
+import { MAX_DEPTH } from '../core/types.ts'
+import type { Applied, ContextFill, Effect, Note, NoteNode, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
 const CAPS = HOST.capabilities
@@ -200,8 +208,8 @@ async function guides_seen($: { session: { id(): Promise<string> } }): Promise<S
   return seen
 }
 
-export function subagent_brief(items: Item[], agent_type: string): string {
-  return core_subagent_brief(items, agent_type, HOST)
+export function subagent_brief(state: Tasks): string {
+  return core_subagent_brief(state, HOST)
 }
 
 // ---------------------------------------------------------------- store
@@ -349,8 +357,11 @@ async function save_at_end($: EngineInterface, ending: string): Promise<void> {
 async function pane_state($: EngineInterface): Promise<PaneState> {
   const id = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
   const peer = id !== '' ? await peer_of($, id, await $.clock.now()).catch(() => ({ name: '', address: '' })) : { name: '', address: '' }
+  const saved = await saved_now($)
   return {
-    ...(await saved_now($)),
+    ...saved,
+    // the view draws the notes from a list, whatever its version
+    tasks: to_lists(saved.tasks),
     usage: await read($, usage),
     context: await read($, context),
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
@@ -444,8 +455,8 @@ async function run_effects($: EngineInterface, effects: Effect[]): Promise<void>
         break
       }
       case 'importIssue': {
-        const lines = await import_issue($, { op: 'import', issue: effect.issue })
-        const id = lines[0]?.match(/^added (\S+)$/)?.[1]
+        const lines = await import_issue($, { op: 'import', issue: effect.issue, parent: '' })
+        const id = lines[0]?.match(/^added (\S+)/)?.[1]
         if (id === undefined) await $.ui.toast(lines.join('; '))
         else await $.prompt.submit({ text: [`${id}: new task imported from a GitHub issue in the conversation pane.`, ...lines.slice(1)].join('\n') })
         break
@@ -534,7 +545,7 @@ async function link_up($: EngineInterface): Promise<void> {
     const shown = viewSwap
     for (const action of actions) {
       if (await refuses_click($, shown)) break
-      await act($, action).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
+      await act($, as_drawn(action, viewTasks)).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
     }
     if (actions.length > 0) {
       bridge_took()
@@ -626,8 +637,12 @@ function push_state($: EngineInterface, delayMs = 100): void {
           const took = bridge_taken()
           const t0 = Date.now()
           const swap = swaps
-          const sent = await bridge_post_state($, await pane_state($), took)
-          if (sent) viewSwap = swap
+          const pane = await pane_state($)
+          const sent = await bridge_post_state($, pane, took)
+          if (sent) {
+            viewSwap = swap
+            viewTasks = pane.tasks
+          }
           const ms = Date.now() - t0
           if (!sent || ms > 1_000) dbg($, 'push', `${sent ? 'sent' : 'NOT sent'} to the view in ${ms} ms`)
         }
@@ -647,6 +662,8 @@ let restoredSession = ''
 let swaps = 0
 let drawnSwap = 0
 let viewSwap = 0
+// the tree that was last posted to the view
+let viewTasks: Tasks | undefined
 // the conversation a /resume goes to, which does not go on with the pane that was left
 let resumedInto = ''
 
@@ -775,6 +792,7 @@ async function earlier_store($: EngineInterface): Promise<{ earlier: EarlierStor
 
 async function has_content($: EngineInterface): Promise<boolean> {
   const now = await read($, tasks)
+  // a pane from before a reload of the plugin can hold its notes as a list
   return now.items.length > 0 || (now.notes ?? []).length > 0
 }
 
@@ -789,6 +807,7 @@ async function ask_copies($: EngineInterface, panes: PaneFolder, id: string, cop
 
 // The pane in memory is this conversation's: after a reload of the plugin, or when its file could not be read before
 async function keep_memory($: EngineInterface, panes: PaneFolder, id: string, earlier: EarlierStore): Promise<void> {
+  await migrate_ids($)
   const { session, known, memory, unread } = await read($, held)
   // up to 0.61.0 there was no owner and the pane went into the store, so the copy taken over from there is known; 0.61.1 left no word of an unread file
   const has = { is_known: async (text: string) => known.includes(await digest_of(text)), is_import_known: session === '' && unread === false }
@@ -821,7 +840,8 @@ function empty_pane(): Saved {
   return { ...saved, tasks: apply(saved.tasks, [], HOST.defaultAuthor).state }
 }
 
-async function show_saved($: EngineInterface, saved: Saved): Promise<void> {
+async function show_saved($: EngineInterface, file: Saved): Promise<void> {
+  const { saved } = migrate(file)
   await update($, tasks, () => saved.tasks)
   await update($, expanded, () => saved.expanded)
   await update($, folded, () => saved.folded ?? [])
@@ -837,7 +857,6 @@ async function show_saved($: EngineInterface, saved: Saved): Promise<void> {
   await update($, resumeAt, () => saved.resumeAt ?? 0)
   await update($, leanMode, () => saved.leanMode ?? false)
   await update($, autoResume, () => saved.autoResume ?? true)
-  await migrate_ids($)
 }
 
 async function restore($: EngineInterface, id: string): Promise<void> {
@@ -897,7 +916,10 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     await ask_copies($, panes, id, [opened.other_copy])
     changedInTurn = true
   }
-  if (loaded !== undefined) await tell($, restored_pane_message(await read($, tasks)))
+  if (loaded !== undefined) {
+    const moved = moved_notes_message(migrate(loaded.saved).renames)
+    await tell($, [restored_pane_message(await read($, tasks)), ...(moved === undefined ? [] : [moved])].join('\n\n'))
+  }
 }
 
 // ---------------------------------------------------------------- task writes & compact
@@ -934,13 +956,15 @@ async function follow_renames($: EngineInterface, renames: ReadonlyMap<string, s
   await update($, folded, to)
 }
 
-// Gives a pane from before today's ids (a, a1, b6; t3.6.5, n2) its T- and N- ids, once
+// Gives a pane in memory from before a reload of the plugin today's form and ids, once
 async function migrate_ids($: EngineInterface): Promise<void> {
-  const state = await read($, tasks)
-  if (state.items.every(i => i.uid !== undefined && PATH_ID.test(i.id)) && (state.notes ?? []).every(n => NOTE_ID.test(n.id))) return
-  const done = renumber(state)
-  await update($, tasks, () => done.state)
-  await follow_renames($, done.renames)
+  const before = await saved_now($)
+  const { saved, renames } = migrate(before)
+  if (saved === before) return
+  await update($, tasks, () => saved.tasks)
+  await follow_renames($, renames)
+  const moved = moved_notes_message(renames)
+  if (moved !== undefined) await tell($, moved)
 }
 
 async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks): Promise<void> {
@@ -961,7 +985,7 @@ async function change_in_turn($: EngineInterface, change: (state: Tasks) => Task
   const afterItems = (await read($, tasks)).items
   const renames = renames_between(before, afterItems)
   await follow_renames($, renames)
-  const start = before.map(i => ({ ...i, id: renames.get(i.id) ?? i.id, parent: i.parent === null ? null : (renames.get(i.parent) ?? i.parent) }))
+  const start = with_ids_after(before, afterItems)
 
   if (CAPS.autoCompact && (await read($, autoCompact)) && closed_at(start, afterItems, await read($, compactDepth)).length > 0) {
     await update($, compactDue, () => true)
@@ -1071,8 +1095,8 @@ async function facts_of($: EngineInterface, steps: Step[], home: string): Promis
   return Promise.all(
     steps.map(async (step): Promise<Fact> => {
       try {
-        if (step.git >= 0 && step.w.includes('worktree') && (step.w.includes('add') || step.w.includes('remove'))) {
-          const path = worktree_path(step, home, step.w.includes('add') ? 'add' : 'remove')
+        if (step.git >= 0 && step.w.includes('worktree') && step.w.includes('remove')) {
+          const path = removed_worktree(step, home)
           return path === '' ? {} : { exists: await $.fs.exists(`${path}/.git`) }
         }
 
@@ -1088,12 +1112,6 @@ async function facts_of($: EngineInterface, steps: Step[], home: string): Promis
           return { repo, workflows: Number(flows.stdout.trim()) > 0, ...(sha === undefined || sha === '' ? {} : { sha }) }
         }
 
-        const message = commit_message(step)
-        if (step.git >= 0 && step.w.includes('commit') && message !== '') {
-          const log = await $.process.run(['git', '-C', step.cwd, 'log', '-20', '--format=%h%x09%s'])
-          const line = log.stdout.split('\n').find(l => l.slice(l.indexOf('\t') + 1) === message.split('\n')[0])
-          return line === undefined ? {} : { hash: line.slice(0, line.indexOf('\t')) }
-        }
       } catch {
         // a lookup that cannot run leaves the step on the output alone
       }
@@ -1181,7 +1199,7 @@ async function poll_prs($: EngineInterface): Promise<void> {
       if (next !== undefined) await settle_watch($, ref, next)
     }
     await update($, watchChecks, () => checks)
-    await clean($, [], true)
+    await clean($, true)
   } catch (e) {
     dbg($, 'poll', `failed: ${String(e)}`)
   } finally {
@@ -1189,13 +1207,12 @@ async function poll_prs($: EngineInterface): Promise<void> {
   }
 }
 
-// The cleanup tasks of the worktrees and branches made here: added for new ones, closed as git shows
-// each done (core/cleanup.ts). One pass at a time, so a poll and a command never both add or close one
+// Closes the cleanup tasks that earlier versions added, as git shows each done (core/cleanup.ts).
+// One pass at a time, so a poll and a command never both close one
 let cleaning: Promise<unknown> = Promise.resolve()
-function clean($: EngineInterface, made: Created[], isTold: boolean): Promise<void> {
+function clean($: EngineInterface, isTold: boolean): Promise<void> {
   const pass = cleaning.then(async () => {
     const change = (c: Parameters<typeof change_tasks>[1]) => change_tasks($, c)
-    await follow_created(run_in($), made, change)
     const items = (await read($, tasks)).items
     if (to_clean(items).length === 0) return
     const lines = await settle_cleanup(run_in($), items, change)
@@ -1459,8 +1476,9 @@ async function mark($: EngineInterface, id: string, status: ItemStatus): Promise
 }
 
 async function run_task($: EngineInterface, item: Item): Promise<void> {
+  const text = start_text((await read($, tasks)).items, item)
   await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, status: 'active' }], HOST.defaultAuthor).state)
-  await $.prompt.submit({ text: `${item.id} (${item.title}): start working on this task now.` })
+  await $.prompt.submit({ text })
 }
 
 async function answer($: EngineInterface, item: Item, text: string): Promise<void> {
@@ -1496,7 +1514,7 @@ async function add_note($: EngineInterface, text: string): Promise<void> {
   await write_tasks($, s => {
     const [first = '', ...rest] = body.split('\n')
     const applied = apply(s, [{ op: 'note', title: first.trim(), text: rest.join('\n').trim(), kind }], HOST.defaultAuthor)
-    id = applied.lines[0]?.replace('added ', '') ?? ''
+    id = added_id(applied.lines)
     return applied.state
   })
   await tell($, `The person added ${kind} ${id} in the conversation pane: ${body}`)
@@ -1514,8 +1532,8 @@ async function add_task($: EngineInterface, text: string): Promise<void> {
 
   let id = ''
   await write_tasks($, s => {
-    const applied = apply(s, [{ op: 'add', title }], HOST.defaultAuthor)
-    id = applied.lines[0]?.replace('added ', '') ?? ''
+    const applied = apply(s, [{ op: 'add', parent: '', title }], HOST.defaultAuthor)
+    id = added_id(applied.lines)
     return applied.state
   })
   await $.prompt.submit({ text: `${id} (${title}): new task added in the conversation pane.` })
@@ -1527,23 +1545,35 @@ function notes_in_order(notes: Note[]): { note: Note; depth: number }[] {
   return walk(note_tree(notes), 0)
 }
 
-async function remove_note($: EngineInterface, id: string): Promise<void> {
-  await write_tasks($, s => apply(s, [{ op: 'remove', id }], HOST.defaultAuthor).state)
-  await tell($, `The person removed note ${id} from the conversation pane.`)
+async function remove_note($: EngineInterface, id: string, uid: number | undefined): Promise<void> {
+  // the note that was drawn, wherever it is by now; pressed twice, it is gone the second time
+  let told = ''
+  await write_tasks($, s => {
+    const note = s.items.find(i => (uid === undefined ? i.id === id : i.uid === uid))
+    if (note?.kind !== 'note') return s
+    const after = apply(s, [{ op: 'remove', id: note.id, uid: note.uid }], HOST.defaultAuthor).state
+    told = removed_text(note.id, s.items, after.items)
+    return after
+  })
+  if (told !== '') await tell($, told)
 }
 
-async function delete_tasks($: EngineInterface): Promise<void> {
+async function delete_tasks($: EngineInterface, uids: number[]): Promise<void> {
   let deleted: Item[] = []
-  await write_tasks($, s => {
-    const done = confirm_delete(s)
-    deleted = done.deleted
-    return done.state
-  })
-  const gone = new Set(deleted.map(i => i.id))
+  let told = ''
+  // before the rest renumbers into the ids that go
+  const { items } = await read($, tasks)
+  const gone = new Set(items.filter(i => uids.includes(i.uid!)).map(i => i.id))
   await update($, expanded, list => list.filter(id => !gone.has(id)))
   await update($, folded, list => list.filter(id => !gone.has(id)))
+  await write_tasks($, s => {
+    const done = confirm_delete(s, uids)
+    deleted = done.deleted
+    told = deleted_text(deleted, s.items, done.state.items)
+    return done.state
+  })
   if (deleted.length > 0) {
-    await tell($, `The person confirmed deleting ${deleted.map(i => i.id).join(', ')} from the conversation pane; they are gone.`)
+    await tell($, told)
   }
 }
 
@@ -1753,7 +1783,7 @@ async function hand_off($: EngineInterface, op: HandoffOp): Promise<string[]> {
   const peer = from === '' ? { name: '', address: '' } : await peer_of($, from, now).catch(() => ({ name: '', address: '' }))
   const cwd = await $.session.cwd().catch(() => '')
   const token = handoff_token(Array.from(crypto.getRandomValues(new Uint8Array(10))))
-  const h: Handoff = { token, from, ...(peer.name === '' ? {} : { fromPeer: peer.name }), cwd, prompt, items: picked.items, notes: picked.notes, at: now }
+  const h: Handoff = { token, from, ...(peer.name === '' ? {} : { fromPeer: peer.name }), cwd, prompt, items: picked.items, notes: picked.notes, parents: picked.parents, at: now }
 
   await sweep_handoffs($, now)
   await $.store.set(handoff_key(token), h)
@@ -1764,9 +1794,9 @@ async function hand_off($: EngineInterface, op: HandoffOp): Promise<string[]> {
   }
 
   if (picked.items.length > 0) await write_tasks($, s => mark_handed(s, picked.items, token))
-  const roots = picked.items.filter(i => i.parent === null).map(i => i.id)
-  const tops = picked.notes.filter(n => !picked.notes.some(o => o.id === n.id.split('.').slice(0, -1).join('.'))).map(n => n.id)
-  const handed = [...roots, ...tops]
+  const handed = picked.tops
+  const tops = handed.filter(id => picked.notes.some(n => n.id === id))
+  const roots = handed.filter(id => !tops.includes(id))
   dbg($, 'handoff', `${token}: ${where}, ${picked.items.length} items, ${picked.notes.length} notes`)
   return [
     ...lines,
@@ -1817,7 +1847,7 @@ export const register: Register = on => {
     // the guides shown before were in the context the compaction dropped
     GUIDES_SEEN.delete(await $.session.id().catch(() => ''))
     const state = await read($, tasks)
-    if (state.items.length > 0 || (state.notes ?? []).length > 0) await tell($, compacted_pane_message(state))
+    if (await has_content($)) await tell($, compacted_pane_message(state))
     if (await read($, leanMode).catch(() => false)) await tell($, LEAN_MODE_REMINDER)
     return out
   })
@@ -2038,25 +2068,25 @@ export const register: Register = on => {
     void ensure_polling($, 'tasks call')
     const refusal = await restore_or_refuse($)
     if (refusal !== undefined) return { deny: refusal } as never
-    let lines: string[] = []
+    let applied: Applied | undefined
 
     // a handoff opens a session, which a pure apply cannot: it runs after the call's other ops
     const handoffs = CAPS.siblingSessions === true ? (ops.filter(o => o.op === 'handoff') as HandoffOp[]) : []
     const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import' && (o.op !== 'handoff' || CAPS.siblingSessions !== true))
     await write_tasks($, s => {
-      const applied = apply(s, rest, HOST.defaultAuthor)
-      lines = applied.lines
+      applied = apply(s, rest, HOST.defaultAuthor)
       return applied.state
     })
+    const { lines, written, now } = applied!
     // so do the issue ops, which ask GitHub
     for (const op of ops) {
-      if (op.op === 'import') lines.push(...(await import_issue($, op)))
-      if (op.op === 'file') lines.push(...(await offer_to_file($, op)))
+      if (op.op === 'import') lines.push(...(await import_issue($, with_ids_now(op, now))))
+      if (op.op === 'file') lines.push(...(await offer_to_file($, with_ids_now(op, now))))
     }
-    for (const op of handoffs) lines.push(...(await hand_off($, op)))
+    for (const op of handoffs) lines.push(...(await hand_off($, with_ids_now(op, now))))
 
     const guide = guide_lines(ops, input.guide, await guides_seen($))
-    const shown = shown_notes(ops, lines, input.read)
+    const shown = shown_notes({ written, now }, input.read)
     const text = [...lines, ...(guide.length > 0 ? ['', ...guide] : []), '', ...pane_text(await read($, tasks), shown)].join('\n')
 
     return { result: text, text } as never
@@ -2065,7 +2095,9 @@ export const register: Register = on => {
   if (CAPS.subagentBriefing) {
     on('agent.spawn', async ($, e, next) => {
       if (e.fork || e.resume !== undefined) return next(e)
-      return next({ ...e, prompt: `${subagent_brief((await read($, tasks)).items, e.subagentType)}\n\n${e.prompt}` })
+      const state = await read($, tasks)
+      if (agent_started(state) !== state) await write_tasks($, agent_started).catch(error => dbg($, 'agent', `the start was not noted: ${reason_of(error)}`))
+      return next({ ...e, prompt: `${subagent_brief(state)}\n\n${e.prompt}` })
     })
   }
 
@@ -2173,7 +2205,8 @@ export const register: Register = on => {
       </Box>
     )
     const now = await $.clock.now().catch(() => Date.now())
-    const state = await read($, tasks)
+    // this pane draws the notes in a card of their own, so it reads the tree as the view does
+    const state = to_lists(await read($, tasks))
     const open = new Set(await read($, expanded))
     const shut = new Set(await read($, folded))
     const all = await read($, showDone)
@@ -2523,9 +2556,9 @@ export const register: Register = on => {
         {staged.length > 0 && (
           <Box key="card-delete" flexDirection="column" gap={1} borderStyle="round" borderColor="error" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
             <Text bold color="error">
-              {`${HOST.agentName} asks to delete ${staged.length} item${staged.length === 1 ? '' : 's'}`}
+              {`${HOST.agentName} asks to delete ${delete_request(state)}`}
             </Text>
-            {state.items
+            {[...state.items.map(i => ({ id: i.id, title: i.title })), ...notes.map(n => ({ id: n.id, title: note_title(n) }))]
               .filter(i => staged.includes(i.id))
               .map(i => (
                 <Text key={`staged-${i.id}`} wrap="truncate-end">
@@ -2533,7 +2566,7 @@ export const register: Register = on => {
                 </Text>
               ))}
             <Box flexDirection="row" gap={1}>
-              <Button key="delete-tasks-yes" variant="primary" label="Delete" onPress={() => delete_tasks($)} />
+              <Button key="delete-tasks-yes" variant="primary" label="Delete" onPress={() => delete_tasks($, staged_uids(state))} />
               <Button key="delete-tasks-no" variant="secondary" label="Keep" onPress={() => keep_tasks($)} />
             </Box>
           </Box>
@@ -2587,6 +2620,13 @@ export const register: Register = on => {
                   onSelect={value => update($, compactDepth, () => Number(value))}
                 />
               )}
+              <Select
+                key="max-depth"
+                label="nest "
+                value={String(state.maxDepth ?? MAX_DEPTH)}
+                options={MAX_DEPTHS}
+                onSelect={value => write_tasks($, s => ({ ...s, maxDepth: Number(value) }))}
+              />
               <Button
                 key="auto-close"
                 plain
@@ -2733,7 +2773,7 @@ export const register: Register = on => {
                   {n.text.trim() !== '' && rich(`note-text-${n.id}`, n.text)}
                 </Box>
                 <Box flexShrink={0}>
-                  <Button key={`unnote-${n.id}`} plain dimColor label="✕" onPress={() => remove_note($, n.id)} />
+                  <Button key={`unnote-${n.id}`} plain dimColor label="✕" onPress={() => remove_note($, n.id, n.uid)} />
                 </Box>
               </Box>
             ))}
@@ -2899,13 +2939,6 @@ export const register: Register = on => {
   })
 
   if (CAPS.gitToolHooks) {
-    // Claude Code's own worktree tool: the session works in the new worktree from then on
-    on('tool.call', { tool: 'EnterWorktree' }, async ($, e, next) => {
-      const ran = await next(e)
-      const dir = await $.session.cwd().catch(() => '')
-      if (ran.deny === undefined && ran.isError !== true && dir !== '') await clean($, [{ dir, isNew: false }], false)
-      return ran
-    })
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
       const ran = await next(e)
 
@@ -2945,7 +2978,7 @@ export const register: Register = on => {
             }
           }
         }
-        await clean($, created_by(steps, home), false)
+        await clean($, false)
       }
 
       return ran

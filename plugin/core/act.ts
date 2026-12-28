@@ -5,11 +5,13 @@
 
 import type { HostProfile } from './capabilities.ts'
 import type { Action } from './protocol.ts'
-import { ASK_AT, COMPACT_DEPTHS } from './protocol.ts'
+import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS } from './protocol.ts'
 import { clear_offer, issue_draft, names_issue, offered, tick_issue } from './issues.ts'
 import type { Draft } from './issues.ts'
 import { HANDOFF_PROMPT, PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
-import { NOTE_ID, PATH_ID, apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, note_title, renumber, tree_of } from './tree.ts'
+import { rename_line } from './ids.ts'
+import { item_title, to_tree } from './saved.ts'
+import { apply, auto_fold_ids, auto_unfold_ids, branches, cancel_delete, closed_at, confirm_delete, is_closed, is_finished, other_active, short, staged_uids, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
@@ -41,18 +43,28 @@ export function renames_between(before: Item[], after: Item[]): Map<string, stri
   )
 }
 
+// The items before a change under the ids they have after it; one that is gone gets an id no other has
+export function with_ids_after(before: Item[], after: Item[]): Item[] {
+  const renames = renames_between(before, after)
+  const left = new Set(after.map(i => i.uid))
+  const now = new Map(before.map(i => [i.id, i.uid === undefined || left.has(i.uid) ? (renames.get(i.id) ?? i.id) : `gone:${i.uid}`]))
+  return before.map(i => ({ ...i, id: now.get(i.id) ?? i.id, parent: i.parent === null ? null : (now.get(i.parent) ?? i.parent) }))
+}
+
 function follow(saved: Saved, renames: ReadonlyMap<string, string>): Saved {
   if (renames.size === 0) return saved
   const to = (list: string[]) => list.map(id => renames.get(id) ?? id)
   return { ...saved, expanded: to(saved.expanded), folded: to(saved.folded ?? []) }
 }
 
-// A pane from before today's ids (a, a1, b6; t3.6.5, n2) gets its T-, D- and N- ids
+// A saved pane as this version holds it: the notes as items of the tree, today's ids. Answers the ids that changed
+export function migrate(saved: Saved): { saved: Saved; renames: ReadonlyMap<string, string> } {
+  const { state, renames } = to_tree(saved.tasks)
+  return { saved: state === saved.tasks ? saved : follow({ ...saved, tasks: state }, renames), renames }
+}
+
 export function migrate_saved(saved: Saved): Saved {
-  const state = saved.tasks
-  if (state.items.every(i => i.uid !== undefined && PATH_ID.test(i.id)) && (state.notes ?? []).every(n => NOTE_ID.test(n.id))) return saved
-  const done = renumber(state)
-  return follow({ ...saved, tasks: done.state }, done.renames)
+  return migrate(saved).saved
 }
 
 // A change to the tree, with what follows it: open rows and folds follow renamed ids, a closed
@@ -61,7 +73,7 @@ export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: 
   const before = saved.tasks.items
   const tasks = change(saved.tasks)
   const renames = renames_between(before, tasks.items)
-  const start = before.map(i => ({ ...i, id: renames.get(i.id) ?? i.id, parent: i.parent === null ? null : (renames.get(i.parent) ?? i.parent) }))
+  const start = with_ids_after(before, tasks.items)
   let next = follow({ ...saved, tasks }, renames)
 
   const compacts = host.capabilities.autoCompact || host.capabilities.compactReminder
@@ -87,8 +99,40 @@ function set_in(list: string[], id: string, on: boolean): string[] {
   return on ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)
 }
 
-function added_id(lines: string[]): string {
-  return lines[0]?.replace('added ', '') ?? ''
+// the id of the item an add or a note made
+export function added_id(lines: readonly string[]): string {
+  return lines.map(l => /^added (\S+)/.exec(l)?.[1]).find(id => id !== undefined) ?? ''
+}
+
+// What Claude is told when the person starts a task; another task that is active keeps this one from it
+export function start_text(items: Item[], item: Item): string {
+  const other = other_active(items, item)
+  const busy = other === undefined ? '' : ` ${other.id} (${short(other.title)}) is still active: set it done, waiting or open, then set ${item.id} active.`
+  return `${item.id} (${item.title}): start working on this task now.${busy}`
+}
+
+// What Claude is told of the ids a change of the person's moved
+export function renamed_text(before: Item[], after: Item[]): string {
+  const line = rename_line(renames_between(before, after))
+  return line === undefined ? '' : ` This ${line}.`
+}
+
+export function removed_text(id: string, before: Item[], after: Item[]): string {
+  return `The person removed note ${id} from the conversation pane.${renamed_text(before, after)}`
+}
+
+export function deleted_text(deleted: Item[], before: Item[], after: Item[]): string {
+  return `The person confirmed deleting ${deleted.map(i => i.id).join(', ')} from the conversation pane; they are gone.${renamed_text(before, after)}`
+}
+
+// A click from an extension of before 0.62 names notes by id alone and a request to delete not at all, so what the view
+// was drawn from says which items are meant
+export function as_drawn(action: Action, drawn: Tasks | undefined): Action {
+  if (drawn === undefined) return action
+  if (action.type === 'confirmDelete' && action.uids === undefined) return { ...action, uids: staged_uids(drawn) }
+  if (action.type !== 'removeNote' || action.uid !== undefined) return action
+  const uid = drawn.notes?.find(n => n.id === action.id)?.uid
+  return uid === undefined ? action : { ...action, uid }
 }
 
 export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted {
@@ -102,7 +146,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     case 'comment': {
       const it = item(action.id)
       const reply = action.text.trim()
-      if (it === undefined || reply === '') return none(saved)
+      if (it === undefined || it.kind === 'note' || reply === '') return none(saved)
       // the same answer again (a click sent twice) changes nothing and tells the agent nothing
       if (action.type === 'answer' && it.kind === 'decision' && is_closed(it.status) && it.note === reply) return none(saved)
       let next = saved
@@ -115,16 +159,16 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
     }
     case 'run': {
       const it = item(action.id)
-      if (it === undefined) return none(saved)
+      if (it === undefined || it.kind === 'note') return none(saved)
       return {
         saved: write(s => apply(s, [{ op: 'update', id: it.id, status: 'active' }], host.defaultAuthor).state),
-        effects: [{ type: 'submit', text: `${it.id} (${it.title}): start working on this task now.` }],
+        effects: [{ type: 'submit', text: start_text(items, it) }],
       }
     }
     case 'done':
     case 'drop': {
       const it = item(action.id)
-      if (it === undefined) return none(saved)
+      if (it === undefined || it.kind === 'note') return none(saved)
       const status: ItemStatus = action.type === 'done' ? 'done' : 'dropped'
       return {
         saved: write(s => apply(s, [{ op: 'update', id: it.id, status }], host.defaultAuthor).state),
@@ -155,7 +199,7 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       if (names_issue(title)) return { saved, effects: [{ type: 'importIssue', issue: title }] }
       let id = ''
       const next = write(s => {
-        const applied = apply(s, [{ op: 'add', title }], host.defaultAuthor)
+        const applied = apply(s, [{ op: 'add', parent: '', title }], host.defaultAuthor)
         id = added_id(applied.lines)
         return applied.state
       })
@@ -176,16 +220,16 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       }, kept)
       return { saved: next, effects: [{ type: 'tell', text: `The person added ${kind} ${id} in the conversation pane: ${body}` }] }
     }
-    case 'removeNote':
-      return {
-        saved: write(s => apply(s, [{ op: 'remove', id: action.id }], host.defaultAuthor).state),
-        effects: [{ type: 'tell', text: `The person removed note ${action.id} from the conversation pane.` }],
-      }
+    case 'removeNote': {
+      // the note the view drew, wherever it is by now; pressed twice, it is gone the second time
+      const note = action.uid === undefined ? item(action.id) : items.find(i => i.uid === action.uid)
+      if (note?.kind !== 'note') return none(saved)
+      const next = write(s => apply(s, [{ op: 'remove', id: note.id, uid: note.uid }], host.defaultAuthor).state)
+      return { saved: next, effects: [{ type: 'tell', text: removed_text(note.id, items, next.tasks.items) }] }
+    }
     case 'ref': {
       const it = item(action.id)
-      const note = (saved.tasks.notes ?? []).find(n => n.id === action.id)
-      const label = it?.title ?? (note === undefined ? undefined : note_title(note))
-      return label === undefined ? none(saved) : { saved, effects: [{ type: 'fill', text: `${action.id} (${label}) ` }] }
+      return it === undefined ? none(saved) : { saved, effects: [{ type: 'fill', text: `${it.id} (${item_title(it)}) ` }] }
     }
     case 'bar':
       switch (action.name) {
@@ -244,6 +288,10 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
         }
         case 'compactDepth':
           return COMPACT_DEPTHS.some(d => Number(d.value) === action.value) ? none({ ...saved, compactDepth: action.value }) : none(saved)
+        case 'maxDepth': {
+          const maxDepth = action.value
+          return MAX_DEPTHS.some(d => Number(d.value) === maxDepth) ? none({ ...saved, tasks: { ...saved.tasks, maxDepth } }) : none(saved)
+        }
         case 'threshold':
           return ASK_AT.includes(action.value) ? none({ ...saved, threshold: action.value }) : none(saved)
         case 'weeklyThreshold':
@@ -253,13 +301,13 @@ export function pane_act(saved: Saved, action: Action, host: HostProfile): Acted
       }
       return none(saved)
     case 'confirmDelete': {
-      const done = confirm_delete(saved.tasks)
+      const done = confirm_delete(saved.tasks, action.uids)
       const gone = new Set(done.deleted.map(i => i.id))
       // the deleted ids leave the open rows and folds before the rest renumber into them
       const from = { ...saved, expanded: saved.expanded.filter(id => !gone.has(id)), folded: (saved.folded ?? []).filter(id => !gone.has(id)) }
       return {
         saved: write(() => done.state, from),
-        effects: gone.size > 0 ? [{ type: 'tell', text: `The person confirmed deleting ${[...gone].join(', ')} from the conversation pane; they are gone.` }] : [],
+        effects: gone.size > 0 ? [{ type: 'tell', text: deleted_text(done.deleted, items, done.state.items) }] : [],
       }
     }
     case 'tickIssue':

@@ -93,8 +93,9 @@ variables start over.
 
 ## Conventions
 
-- A change that alters the state's shape keeps loading what earlier versions saved (see the letter-id
-  conversion in `migrate_ids`, and the `?? default` reads in `show_saved`).
+- A change that alters the state's shape keeps loading what earlier versions saved (see `to_tree` in
+  `core/saved.ts`, and the `?? default` reads in `show_saved`). An earlier version that opens the same pane
+  must still show what it holds, until every window is reloaded.
 - Every text Claude is given lives in `core/rules.ts`, so it can be read and tested in one place.
 - The version follows semver: a feature bumps the minor version, a fix the patch.
 - Add or update a test with every behaviour change, and keep the README's feature list in step.

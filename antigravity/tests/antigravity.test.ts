@@ -46,7 +46,7 @@ describe('PaneService', () => {
     const store = new FileStore(temp())
     const service = new PaneService(store)
     const res = await service.tasks([{ op: 'add', title: 'One' }, { op: 'add', parent: 'T.1', kind: 'decision', title: 'Two?', options: ['a'] }, { op: 'note', text: 'n' }], 'c1')
-    assert.match(res.text, /added T\.1\nadded D\.1\.1\nadded N\.1/)
+    assert.match(res.text, /added T\.1\nadded D\.1\.1 under T\.1 \(One\)\nadded N\.1/)
     assert.equal(res.snapshot.sessionId, 'c1')
     assert.equal(res.snapshot.pane.host?.id, 'antigravity')
     assert.equal(res.snapshot.pane.host?.agent, 'Agent')
@@ -180,7 +180,8 @@ describe('PaneService', () => {
     await store.set('saved', ['old'])
     const snap = await new PaneService(store).snapshot('old')
     assert.deepEqual(snap.pane.tasks.items.map(i => i.id), ['T.1', 'D.1.1'])
-    assert.deepEqual(snap.pane.tasks.notes?.map(n => n.id), ['N.1'])
+    // the view gets the notes as a list, each with the id of its place in the tree
+    assert.deepEqual(snap.pane.tasks.notes?.map(n => `${n.id} ${n.text}`), ['N.1.2 kept'])
     assert.deepEqual(snap.pane.expanded, ['D.1.1'])
   })
 })
@@ -319,6 +320,19 @@ describe('the built plugin', () => {
     }
   })
 
+  it('hooks: an agent start makes a new task name its section', async () => {
+    const data = temp()
+    const service = new PaneService(new FileStore(data))
+    await service.tasks([{ op: 'add', title: 'Section' }, { op: 'note', text: 'A finding' }], 'c8')
+    execFileSync('node', [join(ROOT, 'dist/hook.mjs')], {
+      input: JSON.stringify({ hookEventName: 'PreToolUse', conversationId: 'c8', toolCall: { name: 'invoke_subagent', args: { Prompt: 'Do it' } } }),
+      env: { ...process.env, PLUGIN_DATA: data },
+    })
+    const { text } = await service.tasks([{ op: 'add', title: 'Adrift' }, { op: 'add', parent: 'T.1', title: 'Step' }], 'c8')
+    assert.match(text, /skipped "Adrift": an agent has started/)
+    assert.match(text, /T\.1 \[open\] Section\n  N\.1\.1 \[note 2\] A finding\n  T\.1\.2 \[open; added later\] Step/)
+  })
+
   it('hooks: names the session at its start and briefs subagents', () => {
     const data = temp()
     const run = (input: object) => JSON.parse(execFileSync('node', [join(ROOT, 'dist/hook.mjs')], { input: JSON.stringify(input), env: { ...process.env, PLUGIN_DATA: data } }).toString())
@@ -326,7 +340,7 @@ describe('the built plugin', () => {
     assert.match(start.injectSteps[0].systemMessage.systemMessage, /\[LLM Manager\] Session ID: c9/)
     const brief = run({ hookEventName: 'PreToolUse', conversationId: 'c9', toolCall: { name: 'invoke_subagent', args: { Prompt: 'Do it', TypeName: 'self' } } })
     assert.equal(brief.decision, 'allow')
-    assert.match(brief.overwrite.Prompt, /task tree[\s\S]*Do it$/)
+    assert.match(brief.overwrite.Prompt, /task tree[\s\S]*Add no tasks[\s\S]*Do it$/)
     assert.equal(JSON.parse(readFileSync(join(data, 'store.json'), 'utf8'))['active:session'].sessionId, 'c9')
   })
 })

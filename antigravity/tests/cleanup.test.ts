@@ -1,4 +1,4 @@
-// The cleanup tasks against real repositories: an origin, a clone, worktrees and branches
+// The cleanup tasks in panes saved by 0.61, against real repositories: an origin, a clone, worktrees and branches
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, realpathSync } from 'node:fs'
@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { add_cleanup, apply, created_by, follow_created, is_cleanup, settle_cleanup, steps_of } from '../../plugin/core/index.ts'
-import type { Change, RunCommand, Tasks } from '../../plugin/core/index.ts'
+import { apply, is_cleanup, settle_cleanup } from '../../plugin/core/index.ts'
+import type { Change, Op, RunCommand, Tasks } from '../../plugin/core/index.ts'
 import { run_command } from '../server/pane.ts'
 
 function setup() {
@@ -25,21 +25,33 @@ function setup() {
     return done.lines
   }
   const settle = () => settle_cleanup(run, state.items, change)
-  // runs a command as the hook sees it
   const does = async (command: string) => {
     sh(command)
-    await follow_created(run, created_by(steps_of(command, root, '/home/u'), '/home/u'), change)
     return settle()
+  }
+  // the item 0.61 added for a new worktree or branch, with its cleanup tasks
+  const has = (branch: string, isTree: boolean) => {
+    const child = (title: string, ref: string): Op => ({ op: 'add', parent: 'T.1.1', title, status: 'open', ref })
+    const done = apply(state, [
+      { op: 'add', parent: 'T.1', title: isTree ? `Worktree ${branch}` : `Branch ${branch}`, status: 'active', ref: isTree ? `worktree:${branch}` : `branch:${branch}` },
+      child(`Land ${branch} on main`, `land:${branch}`),
+      child('Fast-forward local main', `pull:${branch}`),
+      ...(isTree ? [child(`Remove worktree ${branch}`, `rmtree:${branch}`)] : []),
+      child(`Delete branch ${branch}, here and on origin`, `rmbranch:${branch}`),
+    ]).state
+    const work = { root, base: 'main', hasRemote: true, branch, ...(isTree ? { path: join(root, 'wt', branch) } : {}) }
+    state = { ...done, items: done.items.map(i => (i.id === 'T.1.1' ? { ...i, work } : i)) }
   }
   const chores = () => state.items.filter(is_cleanup).map(i => `${i.title}: ${i.status}`)
   const top = () => state.items.find(i => i.work !== undefined)
-  return { sh, does, settle, chores, top, pr: (json: string) => (prs = json) }
+  return { sh, does, has, settle, chores, top, pr: (json: string) => (prs = json) }
 }
 const commit = (at: string, file: string) => `cd ${at} && echo ${file} > ${file} && git add . && git commit -q -m ${file}`
 
 describe('cleanup tasks', () => {
-  it('a new worktree gets four, and each closes as git shows it done', async () => {
+  it('the four of a worktree close as git shows each done', async () => {
     const t = setup()
+    t.has('fix', true)
     await t.does('git worktree add -q -b fix wt/fix main')
     assert.deepEqual(t.chores(), ['Land fix on main: open', 'Fast-forward local main: open', 'Remove worktree fix: open', 'Delete branch fix, here and on origin: open'])
     assert.equal(t.top()?.title, 'Worktree fix')
@@ -60,6 +72,7 @@ describe('cleanup tasks', () => {
 
   it('a branch without work, or one that only follows main, has landed nothing', async () => {
     const t = setup()
+    t.has('topic', false)
     await t.does('git switch -q -c topic')
     assert.deepEqual(t.chores(), ['Land topic on main: open', 'Fast-forward local main: open', 'Delete branch topic, here and on origin: open'])
     await t.does('git switch -q main && git commit -q --allow-empty -m next && git push -q origin main && git switch -q topic && git merge -q --ff-only main')
@@ -71,6 +84,7 @@ describe('cleanup tasks', () => {
 
   it('a squash merged on GitHub counts only for the very commit that was merged', async () => {
     const t = setup()
+    t.has('sq', true)
     await t.does('git worktree add -q -b sq wt/sq main')
     await t.does(`${commit('wt/sq', 'a')} && echo b > b && git add . && git commit -q -m b && git push -q origin sq`)
     t.pr('[{"headRefOid":"0000000","mergeCommit":{"oid":"0000000"}}]')
@@ -87,6 +101,7 @@ describe('cleanup tasks', () => {
 
   it('a deleted branch whose work was not seen on main is dropped, not landed, once GitHub could be asked', async () => {
     const t = setup()
+    t.has('lost', true)
     await t.does('git worktree add -q -b lost wt/lost main')
     await t.does(commit('wt/lost', 'a'))
     t.pr('')
@@ -95,22 +110,5 @@ describe('cleanup tasks', () => {
     t.pr('[]')
     await t.settle()
     assert.equal(t.chores()[0], 'Land lost on main: dropped')
-  })
-
-  it("someone's existing branch is only un-checked-out, and the same worktree is added once", async () => {
-    const t = setup()
-    t.sh('git branch old && git switch -q old && git commit -q --allow-empty -m theirs && git switch -q main')
-    await t.does('git worktree add -q wt/old old')
-    assert.deepEqual(t.chores(), ['Remove worktree old: open'])
-    const s: Tasks = { items: [t.top()!], roots: 1, counters: { uid: 99 } }
-    assert.equal(add_cleanup(s, t.top()!.work!).state, s)
-  })
-
-  it('reads -C, and what creates nothing', () => {
-    const made = (c: string) => created_by(steps_of(c, '/r', '/h'), '/h')
-    assert.deepEqual(made('git -C /x worktree add -b b wt main'), [{ dir: '/x/wt', isNew: true }])
-    assert.deepEqual(made('git -C /x checkout -q -b b'), [{ dir: '/x', branch: 'b', isNew: true }])
-    assert.deepEqual(made('R=/x; W=$R/wt; cd $R && git worktree add -q $W -b b main'), [{ dir: '/x/wt', isNew: true }])
-    assert.deepEqual(made('git branch -D b; git branch; git switch main; git worktree list; git checkout -- f'), [])
   })
 })

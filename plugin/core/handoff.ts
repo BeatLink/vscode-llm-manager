@@ -4,7 +4,9 @@
 // prompt is sent the session that reads it claims the handoff and loads the items into its pane.
 // Pure functions; register.tsx stores, opens the tab and claims.
 
-import { pane_text, renumber, rewrite_refs, with_subtrees, is_closed, normal_id } from './tree.ts'
+import { normal_id, renumber, rewrite_refs } from './ids.ts'
+import { named_task, to_lists, to_tree, top_task } from './saved.ts'
+import { is_closed, other_active, pane_text, with_subtrees } from './tree.ts'
 import type { Item, Note, Tasks } from './types.ts'
 
 export type Handoff = {
@@ -17,6 +19,8 @@ export type Handoff = {
   prompt: string
   items: Item[]
   notes: Note[]
+  // what each note, and each decision under a note, lies under: a handed id, or '' for none; absent in a handoff from before 0.62
+  parents?: Record<string, string>
   at: number
 }
 
@@ -51,37 +55,29 @@ export function prefill(prompt: string, token: string, max = PREFILL_MAX): strin
   return `${body}${body === '' ? '' : '\n\n'}[handoff ${token}]`
 }
 
-// The tasks (each with everything under it) and the notes (each with the notes filed under it) the
-// ids name, and the ids that name nothing
-export function pick_handoff(state: Tasks, ids: readonly string[]): { items: Item[]; notes: Note[]; missing: string[] } {
-  const wanted = ids.map(normal_id)
-  const notes = state.notes ?? []
-  const missing: string[] = []
-  const taskIds: string[] = []
-  const noteIds = new Set<string>()
+export type Picked = Required<Pick<Handoff, 'items' | 'notes' | 'parents'>> & { tops: string[]; missing: string[] }
+
+// The items the ids name, each with everything under it, the notes among them as a list; tops are the ids nothing handed
+// lies above, and missing those that name nothing
+export function pick_handoff(state: Tasks, ids: readonly string[]): Picked {
+  const tree = to_tree(state).state
   // T.2.2 written for the decision D.2.2 finds it by its place, as other ops do
   const place = (id: string) => /^[TD]\.(\d+(?:\.\d+)*)$/.exec(id)?.[1]
-  for (const id of wanted) {
-    const item = state.items.find(i => i.id === id) ?? state.items.find(i => place(i.id) !== undefined && place(i.id) === place(id))
-    if (item !== undefined) {
-      taskIds.push(item.id)
-      continue
-    }
-    const hit = notes.filter(n => n.id === id || n.id.startsWith(`${id}.`))
-    if (hit.length > 0) {
-      for (const n of hit) noteIds.add(n.id)
-      continue
-    }
-    missing.push(id)
+  const found = ids.map(normal_id).map(id => ({ id, item: tree.items.find(i => i.id === id) ?? tree.items.find(i => place(i.id) !== undefined && place(i.id) === place(id)) }))
+  const keep = new Set(with_subtrees(tree.items, found.flatMap(f => (f.item === undefined ? [] : [f.item.id]))))
+  const kept = tree.items.filter(i => keep.has(i.id)).map(i => ({ ...i, parent: i.parent !== null && keep.has(i.parent) ? i.parent : null }))
+
+  const { items, notes = [] } = to_lists({ items: kept, roots: 0, counters: tree.counters })
+  const above = new Map(kept.map(i => [i.id, i.parent ?? '']))
+  const parents = Object.fromEntries([...notes.map(n => n.id), ...items.filter(i => i.under !== undefined).map(i => i.id)].map(id => [id, above.get(id) ?? '']))
+  return {
+    items: items.map(({ uid: _uid, under: _under, ...item }) => item),
+    // the places in this pane mean nothing in another
+    notes: notes.map(({ uid: _uid, under: _under, after: _after, at: _at, ...note }) => note),
+    parents,
+    tops: kept.filter(i => i.parent === null).map(i => i.id),
+    missing: found.filter(f => f.item === undefined).map(f => f.id),
   }
-  const keep = new Set(with_subtrees(state.items, taskIds))
-  const items = state.items
-    .filter(i => keep.has(i.id))
-    .map(i => {
-      const { uid: _uid, ...rest } = i
-      return { ...rest, parent: i.parent !== null && keep.has(i.parent) ? i.parent : null }
-    })
-  return { items, notes: notes.filter(n => noteIds.has(n.id)), missing }
 }
 
 // This session's side once the tab opened: the handed tasks still open are dropped, each saying
@@ -95,61 +91,63 @@ export function mark_handed(state: Tasks, items: readonly Item[], token: string)
   }
 }
 
-// The new session's side: the handed tasks become top-level branches after its own, the notes
-// top-level notes after its own, each renumbered into place, and the ids the handed texts mention
-// follow them. Answers the ids they took.
-export function import_handoff(state: Tasks, h: Pick<Handoff, 'items' | 'notes'>): { state: Tasks; ids: string[] } {
+// What was handed as one tree; one from before 0.62 gets its notes filed as a saved pane does
+function handed_tree(h: Pick<Handoff, 'items' | 'notes' | 'parents'>): Item[] {
+  const items = h.items.map(({ uid: _uid, under: _under, late: _late, ...item }): Item => item)
+  const notes = h.notes.map(({ uid: _uid, under: _under, after: _after, at: _at, ...note }) => note)
+  const { state, renames } = to_tree({ items, roots: 0, counters: {}, notes })
+  const { parents } = h
+  if (parents === undefined) return state.items
+
+  const now = (id: string) => renames.get(id) ?? id
+  const above = new Map(Object.entries(parents).map(([id, parent]) => [now(id), parent === '' ? null : now(parent)]))
+  return state.items.map(i => (above.has(i.id) ? { ...i, parent: above.get(i.id) ?? null } : i))
+}
+
+// The new session's side: the handed items become top-level branches after its own, renumbered into place, and the ids
+// the handed texts mention follow them. A note whose task was not handed goes where such a note goes in a pane.
+// Answers the ids they took.
+export function import_handoff(state: Tasks, h: Pick<Handoff, 'items' | 'notes' | 'parents'>): { state: Tasks; ids: string[] } {
+  const own = to_tree(state).state
+  const items = handed_tree(h)
   const temp = (id: string) => `h:${id}`
-  const handed: Item[] = h.items.map(i => {
-    const { uid: _uid, ...rest } = i
-    return { ...rest, id: temp(i.id), parent: i.parent === null ? null : temp(i.parent) }
-  })
-  const done = renumber({ ...state, items: [...state.items, ...handed] })
-
-  // the handed ids as they are now: tasks by their new place, notes by theirs
-  const map = new Map<string, string>()
-  for (const i of h.items) {
-    const now = done.renames.get(temp(i.id))
-    if (now !== undefined) map.set(i.id, now)
+  const home_of = (i: Item): string | null => {
+    const task = named_task(items, `${i.title}\n${i.description}`) ?? top_task(items)
+    return task === undefined ? (top_task(own.items)?.id ?? null) : temp(task.id)
   }
-
-  let noteCount = done.state.noteCount ?? 0
-  const handedNotes = h.notes
-  const tops = handedNotes.filter(n => {
-    const parent = n.id.split('.').slice(0, -1).join('.')
-    return !handedNotes.some(o => o.id === parent)
-  })
-  const noteIds = new Map<string, string>()
-  for (const top of tops) {
-    noteCount += 1
-    const to = `N.${noteCount}`
-    for (const n of handedNotes) {
-      if (n.id === top.id) noteIds.set(n.id, to)
-      else if (n.id.startsWith(`${top.id}.`) && !noteIds.has(n.id)) noteIds.set(n.id, to + n.id.slice(top.id.length))
-    }
+  // one task is active at a time, so a handed one waits its turn
+  const handed: Item[] = items.map(({ uid: _uid, ...i }) => ({ ...i, id: temp(i.id), parent: i.parent !== null ? temp(i.parent) : i.kind === 'note' ? home_of(i) : null }))
+  for (const [k, item] of handed.entries()) {
+    if (item.status !== 'active') continue
+    // the ones after it wait for this one
+    const others = [...own.items, ...handed.map((i, n): Item => (n > k && i.status === 'active' ? { ...i, status: 'open' } : i))]
+    if (other_active(others, item) !== undefined) handed[k] = { ...item, status: 'open' }
   }
-  for (const [from, to] of noteIds) map.set(from, to)
+  const done = renumber({ ...own, items: [...own.items, ...handed] })
 
+  // each handed id as it is now
+  const final = (id: string) => done.renames.get(temp(id)) ?? id
+  const map = new Map(items.map(i => [i.id, final(i.id)]))
   const text = (t: string) => rewrite_refs(t, map)
-  const fresh = new Set(handed.map(i => done.renames.get(i.id) ?? i.id))
-  const items = done.state.items.map(i =>
-    !fresh.has(i.id)
-      ? i
-      : {
-          ...i,
-          title: text(i.title),
-          description: text(i.description),
-          note: text(i.note),
-          ...(i.explanation === undefined ? {} : { explanation: text(i.explanation) }),
-          ...(i.comments === undefined ? {} : { comments: i.comments.map(c => ({ ...c, text: text(c.text) })) }),
-        },
-  )
-  const notes = [
-    ...(done.state.notes ?? []),
-    ...handedNotes.filter(n => noteIds.has(n.id)).map(n => ({ ...n, id: noteIds.get(n.id)!, text: text(n.text) })),
-  ]
-  const ids = [...h.items.filter(i => i.parent === null).map(i => map.get(i.id) ?? i.id), ...tops.map(n => noteIds.get(n.id)!)]
-  return { state: { ...done.state, items, notes, noteCount }, ids }
+  const fresh = new Set(items.map(i => final(i.id)))
+  return {
+    state: {
+      ...done.state,
+      items: done.state.items.map(i =>
+        !fresh.has(i.id)
+          ? i
+          : {
+              ...i,
+              title: text(i.title),
+              description: text(i.description),
+              note: text(i.note),
+              ...(i.explanation === undefined ? {} : { explanation: text(i.explanation) }),
+              ...(i.comments === undefined ? {} : { comments: i.comments.map(c => ({ ...c, text: text(c.text) })) }),
+            },
+      ),
+    },
+    ids: items.filter(i => i.parent === null).map(i => final(i.id)),
+  }
 }
 
 // What the new session's model reads beside its first prompt

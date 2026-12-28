@@ -1,41 +1,11 @@
-// What each new worktree and branch leaves to do: land its work on the default branch, bring the local
-// default branch up to date, remove the worktree, delete the branch. The pane adds these as tasks when
-// the worktree or branch is created and closes each from what git (and GitHub, for a merged pull
-// request) says, never from the command alone. The agent does the work; nothing here changes a
-// repository. The hosts give the `run` that runs git and gh.
+// Panes saved by 0.61 hold an item per worktree and branch with cleanup tasks under it: land its work on the
+// default branch, bring the local default branch up to date, remove the worktree, delete the branch. The pane
+// adds no such tasks; it closes these from what git (and GitHub, for a merged pull request) says. Nothing here
+// changes a repository. The hosts give the `run` that runs git and gh.
 
 import type { Change, RunCommand } from './issues.ts'
-import { focus_of, resolve_path, worktree_path } from './git.ts'
-import type { Step } from './git.ts'
-import { apply, by_ref, is_cleanup, is_closed } from './tree.ts'
+import { apply, is_cleanup, is_closed } from './tree.ts'
 import type { Item, Op, Tasks, Work } from './types.ts'
-
-// ---------------------------------------------------------------- what a command created
-
-export type Created = { dir: string; branch?: string; isNew: boolean }
-
-// The worktrees and branches a command made: `git worktree add`, `checkout -b`, `switch -c`, `branch x`
-export function created_by(steps: readonly Step[], home: string): Created[] {
-  return steps.flatMap((step): Created[] => {
-    if (step.git < 0) return []
-    let at = step.git + 1
-    let dir = step.cwd
-    while (step.w[at]?.startsWith('-') === true) {
-      if (step.w[at] === '-C') dir = resolve_path(dir, home, step.w[at + 1] ?? '.')
-      at += step.w[at] === '-C' || step.w[at] === '-c' ? 2 : 1
-    }
-    const verb = step.w[at]
-    const args = step.w.slice(at + 1)
-    if (verb === 'worktree' && args[0] === 'add') {
-      const path = worktree_path({ ...step, cwd: dir }, home, 'add')
-      return path === '' ? [] : [{ dir: path, isNew: args.includes('-b') || args.includes('-B') }]
-    }
-    const flags = verb === 'checkout' ? ['-b', '-B'] : verb === 'switch' ? ['-c', '-C', '--create'] : []
-    const flag = args.findIndex(a => flags.includes(a))
-    const branch = flag >= 0 ? args[flag + 1] : verb === 'branch' && args[0]?.startsWith('-') === false ? args[0] : undefined
-    return branch === undefined ? [] : [{ dir, branch, isNew: true }]
-  })
-}
 
 // ---------------------------------------------------------------- git
 
@@ -61,75 +31,13 @@ function trees_of(porcelain: string): Tree[] {
     .filter(t => t.path !== '')
 }
 
-// The work a created worktree or branch holds; undefined when git does not show it (the command failed,
-// or it is gone again)
-export async function work_of(run: RunCommand, made: Created): Promise<Work | undefined> {
-  const top = await git(run, made.dir, 'rev-parse', '--show-toplevel')
-  if (top === undefined || !top.startsWith('/')) return undefined
-  const trees = trees_of((await git(run, top, 'worktree', 'list', '--porcelain')) ?? '')
-  const [main] = trees
-  if (main === undefined) return undefined
-  const here = trees.find(t => t.path === top)
-  const isTree = made.branch === undefined
-  if (isTree && (here === undefined || here === main)) return undefined
-  const branch = made.branch ?? here?.branch ?? ''
+// ---------------------------------------------------------------- closing them
 
-  const remote = (await git(run, main.path, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'))?.replace(/^origin\//, '')
-  const base = remote ?? main.branch
-  const work: Work = { root: main.path, base, ...(remote === undefined ? {} : { hasRemote: true }), ...(isTree ? { path: top } : {}) }
-  if (branch === '' || base === '' || branch === base) return isTree ? work : undefined
-
-  const tip = await git(run, main.path, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`)
-  if (tip === undefined || tip === '') return isTree ? work : undefined
-  // a branch that already held work of its own before this is not this conversation's to land or delete
-  const start = await git(run, main.path, 'merge-base', remote === undefined ? base : `origin/${base}`, tip)
-  return made.isNew || start === tip ? { ...work, branch } : isTree ? work : undefined
-}
-
-// ---------------------------------------------------------------- the tasks
-
+// what the ref of each cleanup task starts with
 const LAND = 'land:'
 const PULL = 'pull:'
 const TREE = 'rmtree:'
 const BRANCH = 'rmbranch:'
-
-// Gives a worktree's or branch's item its cleanup tasks, adding the item when the command's own
-// tracking did not
-export function add_cleanup(state: Tasks, work: Work): { state: Tasks; lines: string[] } {
-  const same = (w: Work | undefined) => w !== undefined && w.root === work.root && (work.path === undefined ? w.branch === work.branch : w.path === work.path)
-  if (state.items.some(i => same(i.work) && !is_closed(i.status))) return { state, lines: [] }
-
-  const name = work.path?.replace(/^.*\//, '')
-  const ref = name === undefined ? `branch:${work.branch}` : `worktree:${name}`
-  let s = state
-  let item = by_ref(s.items, ref)
-  if (item === undefined || is_closed(item.status) || item.work !== undefined) {
-    const parent = focus_of(s.items)
-    const op: Op = { op: 'add', ...(parent === undefined ? {} : { parent }), title: name === undefined ? `Branch ${work.branch}` : `Worktree ${name}`, status: 'active', note: name === undefined ? '' : (work.branch ?? ''), ref }
-    s = apply(s, [op]).state
-    item = by_ref(s.items, ref)!
-  }
-  const { id, uid } = item
-  const child = (title: string, childRef: string): Op => ({ op: 'add', parent: id, title, status: 'open', ref: childRef })
-  const { branch, base } = work
-  const ops: Op[] = [
-    ...(branch === undefined ? [] : [child(`Land ${branch} on ${base}`, LAND + branch)]),
-    ...(branch === undefined || work.hasRemote !== true ? [] : [child(`Fast-forward local ${base}`, PULL + branch)]),
-    ...(name === undefined ? [] : [child(`Remove worktree ${name}`, TREE + name)]),
-    ...(branch === undefined ? [] : [child(`Delete branch ${branch}${work.hasRemote === true ? ', here and on origin' : ''}`, BRANCH + branch)]),
-  ]
-  s = apply(s, ops).state
-  return { state: { ...s, items: s.items.map(i => (i.uid === uid ? { ...i, work } : i)) }, lines: [] }
-}
-
-export async function follow_created(run: RunCommand, made: readonly Created[], change: Change): Promise<void> {
-  for (const m of made) {
-    const work = await work_of(run, m)
-    if (work !== undefined) await change(s => add_cleanup(s, work))
-  }
-}
-
-// ---------------------------------------------------------------- closing them
 
 type Found = { work: Work; landed: boolean; pulled: boolean; treeGone: boolean; localGone: boolean; remoteGone: boolean; isSure: boolean }
 

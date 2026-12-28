@@ -2,16 +2,19 @@
 // plugin applies (docs/companion.md). The plugin holds all state, folds included; a fold or a setting
 // is drawn at once here and confirmed by the next pane the plugin sends.
 
-import { ASK_AT, COMPACT_DEPTHS } from '../../../plugin/core/protocol.ts'
+import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiFormatListBulleted, mdiHelp, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
-import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, descendants, is_closed, is_finished, note_title, note_tree, tree_of } from '../../../plugin/core/tree.ts'
-import type { NoteNode, Rolled } from '../../../plugin/core/tree.ts'
+import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, is_closed, is_finished, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
+import { note_title, note_tree } from '../../../plugin/core/saved.ts'
+import type { NoteNode } from '../../../plugin/core/saved.ts'
+import type { Rolled } from '../../../plugin/core/tree.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
 import { check_label } from '../../../plugin/core/debug.ts'
 import { offered, ref_url, related_notes, tick_issue } from '../../../plugin/core/issues.ts'
 import { is_polled } from '../../../plugin/core/watch.ts'
+import { MAX_DEPTH } from '../../../plugin/core/types.ts'
 import type { Item, ItemStatus, Node, NoteKind } from '../../../plugin/core/types.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import type { Where } from './markdown.ts'
@@ -427,6 +430,17 @@ function status_filter(pane: PaneState): HTMLElement {
   return box
 }
 
+// How deep items may nest below a top task; a plugin from before 0.62 has no such limit
+function max_depth(pane: PaneState): HTMLElement | false {
+  if (pane.tasks.counters.layout === undefined) return false
+  return h(
+    'label',
+    { class: 'inline', title: 'How deep items may nest below a top task' },
+    ' nest ',
+    select('max-depth', String(pane.tasks.maxDepth ?? MAX_DEPTH), MAX_DEPTHS, v => soon(p => (p.tasks.maxDepth = Number(v)), { type: 'setting', key: 'maxDepth', value: Number(v) }), 'Levels below a top task'),
+  )
+}
+
 function setting_toggle(label: string, on: boolean, key: 'autoCompact' | 'autoClose' | 'showDone', show: [string, string] = ['on', 'off']): HTMLElement {
   return link_button(`${label}${on ? show[0] : show[1]}`, () => soon(p => (p[key] = !on), { type: 'setting', key, value: !on }))
 }
@@ -508,7 +522,7 @@ function tasks_card(pane: PaneState): HTMLElement {
   )
   // one line after the title: the fold controls and the filter, then space, then the counts
   // line one, after the title: the fold controls and the filter; line two: the counts, full width
-  const head = [h('div', { class: 'tasks-head' }, h('div', { class: 'controls' }, tools, status_filter(pane))), counts]
+  const head = [h('div', { class: 'tasks-head' }, h('div', { class: 'controls' }, tools, status_filter(pane), max_depth(pane))), counts]
   return card(
     pane,
     'tasks',
@@ -518,8 +532,8 @@ function tasks_card(pane: PaneState): HTMLElement {
       h(
         'div',
         { class: 'confirm' },
-        h('span', {}, `${agent(pane)} asks to delete ${[...staged].join(', ')}, each with everything under it.`),
-        button('Delete', () => send({ type: 'confirmDelete' }), 'primary'),
+        h('span', {}, `${agent(pane)} asks to delete ${delete_request(pane.tasks)}`),
+        button('Delete', () => send({ type: 'confirmDelete', uids: staged_uids(pane.tasks) }), 'primary'),
         button('Keep', () => send({ type: 'keepDelete' })),
       ),
     issues_offer(pane),
@@ -620,7 +634,7 @@ function note_rows(pane: PaneState, nodes: NoteNode[], top: boolean): HTMLElemen
             decision ? 'note-decision' : 'note',
             [h('span', { class: `icon ${decision ? 's-note-decision' : 's-note'}`, title: decision ? 'a decision once made' : 'a note' }, mdi(decision ? mdiScaleBalance : mdiNoteTextOutline)), id_segment(n.id)],
             h('button', { class: 'title', type: 'button', onclick: flip }, note_title(n)),
-            [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id }), `Remove ${n.id}${children.length > 0 ? ' and the notes under it' : ''}`, 'act')],
+            [icon_button(mdiClose, () => send({ type: 'removeNote', id: n.id, ...(n.uid === undefined ? {} : { uid: n.uid }) }), `Remove ${n.id}${children.length > 0 ? ' and the notes under it' : ''}`, 'act')],
           ),
           folded && h('span', { class: 'more' }, `+${count_notes(children)}`),
         ),

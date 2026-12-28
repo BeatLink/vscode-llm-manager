@@ -25,17 +25,19 @@ graph LR
 | `hooks/pane-files.ts` | The saved panes' file calls through `$.fs`, in parts over its 4 MiB a call. |
 | `hooks/media.ts` | Renders pictures and diagrams to files and keeps what is ready in memory. |
 | `hooks/debug.ts` | The debug log: Claude Code's debug log and a file per session. |
-| `core/types.ts` | The data: items, notes, ops, the saved pane. |
-| `core/tree.ts` | Applying ops, ids and renumbering, the tree, the outline Claude reads. |
+| `core/types.ts` | The data: items, notes as they are saved, ops, the saved pane. |
+| `core/ids.ts` | Ids and mentions of them, and renumbering. |
+| `core/saved.ts` | The tree to and from its saved form, and notes from before they were items of the tree. |
+| `core/tree.ts` | Applying ops and the rules of the tree, the tree, the outline Claude reads. |
 | `core/rules.ts` | Every text Claude is given: the tool description (the rules for every turn) and schema, the button prompts, Finalize's rules, the subagent brief. |
 | `core/guide.ts` | The tool's guide leaves (tasks, ids, delete, watch, comments, decisions, notes, format), which reach Claude with the first use of what they cover or on request, and which notes an answer shows in full. |
 | `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
-| `core/git.ts` | Reading git and gh commands into worktree, commit and PR items; PR status. |
+| `core/git.ts` | Reading git and gh commands into PR and CI items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
-| `core/cleanup.ts` | The cleanup tasks of each new worktree and branch, and closing them from git's state. |
+| `core/cleanup.ts` | Closing, from git's state, the cleanup tasks that panes saved by 0.61 hold. |
 | `core/issues.ts` | Items filed as GitHub issues, and issues imported as tasks. |
 | `core/store.ts` | Saving, loading and listing the panes, a file per conversation; copying the panes earlier versions kept in the plugin store. |
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript and saved pane to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
@@ -108,6 +110,38 @@ keyed by window and reset time, so every conversation shares one answer per limi
 handoffs not yet claimed, and the answer to the extension offer. Claude Code limits it to 4 MiB in
 all.
 
+### Notes in the file
+
+In memory a note is an item of the tree, like a task or a decision. In the pane's file, and in what the
+plugin posts to the view, the notes are a list of their own beside the items (`tasks.notes`), which every
+version reads and shows. `core/saved.ts` does both directions:
+
+- `to_lists()` writes each note with its place: the `uid` of the item it lies under (`under`) and of the item
+  before it (`after`), and the id it has (`at`). A decision under a note gets the nearest item above that is
+  no note as its parent, and the note's `uid` in `under`. `counters.layout` marks this layout.
+- `to_tree()` puts them back. The same tree comes out, with the same ids.
+- A window on an earlier version keeps those fields. A note it added has none, and one it moved no longer has
+  the id in `at`: both are filed by the migration rules below when this version reads the pane.
+- A request to delete holds ids (`pendingDelete`). A note among them is found by its `at`, so one that an earlier
+  version removed or moved passes its id to no other.
+
+**Migration.** `to_tree()` also takes the panes of every earlier version, when they are opened:
+
+- A note under a note stays there. Any other goes under the task it names when it names exactly one, else
+  under the first top-level task, and without a task it stands at the top. It goes after what is there, so
+  tasks and decisions keep their ids.
+- A note of kind decision becomes the answer of a decision when it names that one alone, the decision has no
+  answer, and no other note names it. Its whole text goes into the decision's description. Otherwise it
+  becomes a settled decision: under its note, else under the one item it names, else as above.
+- A note that answers a decision which a request to delete names stays apart from it, as a decision of its own.
+- Ids that texts mention follow. An item whose parent is gone stands at the top, and
+  so does one of the items whose parents form a circle. A missing field gets its default.
+
+Before the first save in this layout the file is kept, word for word, as
+`panes/<session id>.before-line-items.json`. This happens once; without that copy the pane is not saved. It is
+never listed as a pane, and goes to the trash with the conversation. To go back, rename it to
+`<session id>.json` while no window shows the conversation.
+
 ### Panes in the plugin store
 
 Versions up to 0.61.0 save panes in the plugin store, as `session:<id>` entries with an index,
@@ -128,11 +162,16 @@ are removed from it. Saving a pane does not depend on that room.** `imported/<se
 ## Ids
 
 Items sit in one array; siblings are ordered as the array holds them. After every op, `renumber()`
-walks the tree and gives each item the id of its place (`T.3.6.5`). Each item also carries a hidden
+walks the tree and gives each item, notes included, the id of its place (`T.3.6.5`). Each item also carries a hidden
 `uid` that never changes, which is how the pane keeps open rows and folds on the right items across a
 renumber, and how a rename map is built. The map rewrites `parent` links, a pending delete, and the
 ids mentioned in pane texts, and the tool answer lists the renames. A pane saved before path ids
-(letter ids such as `a1`) gets uids and t ids on load.
+(letter ids such as `a1`) gets uids and path ids on load.
+
+The ops of a call name items by the ids from before it: `apply()` keeps the uid of each, and
+of each id that the call gives out. The tool shows a note's
+`uid`, and refuses to rewrite or remove a note without it (`wrong_note()` in `core/tree.ts`). A click in the view
+carries the uids of what was drawn.
 
 ## Rendering text
 
@@ -159,14 +198,15 @@ Every description, explanation, note and comment goes through `parts()`:
 
 ## Git and pull request tracking
 
-A hook on Claude's Bash tool calls reads each command (`git worktree add/remove`, `git commit`,
-`gh pr create`, `gh pr merge`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
+A hook on Claude's Bash tool calls reads each command (`git push`, `git worktree remove`,
+`gh pr create`, `gh pr merge`, `gh release create`, chains and all, ignoring heredocs and quoted text) and, from the command's output,
 adds or closes items under the deepest active task. Open PR items are polled every minute with
 `gh pr view`; their status and note follow CI, review and merge, and Claude is told of each change.
 A `gh pr merge` closes its PR item at once and says so; with `--auto` the item waits instead, since
 GitHub merges only once the checks pass, and the poll closes it then.
 
-A new worktree or branch also gets cleanup tasks (`core/cleanup.ts`). Its item keeps `work`: the main
+Commits, worktrees and branches add no items. Panes saved by 0.61 hold an item per worktree or branch with
+cleanup tasks under it, which `core/cleanup.ts` closes. The item keeps `work`: the main
 checkout, the default branch, the worktree's path, the branch and its last commit. After each git or
 gh command, and on every poll, the repository is read again. Work has landed when `git cherry` finds
 every commit on the default branch (so a rebase counts), or when GitHub has a merged pull request for

@@ -1,5 +1,7 @@
 export type ItemStatus = 'active' | 'open' | 'waiting' | 'done' | 'dropped'
-export type ItemKind = 'task' | 'decision'
+// One tree holds every kind. A note has its body in description; it has no status of its own and always holds done, so
+// that nothing that looks for open work finds it.
+export type ItemKind = 'task' | 'decision' | 'note'
 export type CommentAuthor = 'person' | 'claude' | 'agent'
 export type Comment = { by: CommentAuthor; text: string }
 
@@ -19,6 +21,10 @@ export type Item = {
   ref?: string
   // the thread on the item, oldest first; absent before any comment
   comments?: Comment[]
+  // a task added after the first agent started
+  late?: true
+  // in the saved form only: the uid of the note this item lies under (core/saved.ts)
+  under?: number
   // what the item is known by while its id follows its place; absent in panes saved before ids did
   uid?: number
   // on a worktree's or branch's item: what its cleanup tasks are checked against (core/cleanup.ts)
@@ -30,7 +36,10 @@ export type Item = {
 export type Work = { root: string; base: string; hasRemote?: boolean; path?: string; branch?: string; tip?: string; landed?: string }
 
 export type NoteKind = 'note' | 'decision'
-export type Note = { id: string; kind: NoteKind; text: string }
+// A note as it is saved and posted to the view (core/saved.ts). title is absent on notes from before titles; the text's
+// first line then stands for it. uid, under, after and at hold its place in the tree: the uid of the item it lies under
+// (0 for none), the uid of the item before it, and the id it had when that was written.
+export type Note = { id: string; kind: NoteKind; text: string; title?: string; uid?: number; under?: number; after?: number; at?: string }
 
 // one rate-limit window as the session reports it
 export type UsageWindow = { kind: string; percentUsed: number; resetsAt?: string }
@@ -38,11 +47,14 @@ export type UsageWindow = { kind: string; percentUsed: number; resetsAt?: string
 // the live context window: its size, and its fill once a response reported one
 export type ContextFill = { window: number; tokens?: number; percent?: number }
 
-// notes and noteCount are absent in trees saved before notes existed
+// counters.uid is the last uid given, counters.agents is set once an agent started
 export type Tasks = {
   items: Item[]
   roots: number
   counters: Record<string, number>
+  // how many levels an item may lie below a top task; absent, MAX_DEPTH
+  maxDepth?: number
+  // in the saved form only (core/saved.ts), where the notes are a list of their own
   notes?: Note[]
   noteCount?: number
   // items the agent asked to delete, awaiting the person's confirmation in the pane

@@ -18,15 +18,16 @@ import {
   import_sessions,
   list_session_ids,
   load_session,
-  migrate_saved,
+  to_lists,
   pane_act,
   pane_text,
   guide_lines,
   shown_notes,
+  with_ids_now,
   save_session,
   with_tasks,
 } from '../../plugin/core/index.ts'
-import type { Effect, ImportOp, Op, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
+import type { Applied, Effect, ImportOp, Op, RunCommand, Saved, Tasks } from '../../plugin/core/index.ts'
 import type { Action, PaneState } from '../../plugin/core/protocol.ts'
 import type { PaneStore } from './file-store.ts'
 import { open_pane } from './open-pane.ts'
@@ -143,7 +144,7 @@ export class PaneService {
   async load(sessionId: string): Promise<Saved> {
     const found = await this.found(sessionId)
     if (found === undefined) return { ...emptySaved(), autoCompact: false }
-    return migrate_saved({
+    return {
       ...emptySaved(),
       ...found,
       folded: found.folded ?? [],
@@ -155,7 +156,7 @@ export class PaneService {
       leanMode: found.leanMode ?? false,
       resumeAt: found.resumeAt ?? 0,
       noteKind: found.noteKind ?? 'note',
-    })
+    }
   }
 
   async sessions(): Promise<SessionSummary[]> {
@@ -177,6 +178,8 @@ export class PaneService {
       sessions: sessions.some(s => s.id === sessionId) ? sessions : [{ id: sessionId, label: label_of(saved, sessionId) }, ...sessions],
       pane: {
         ...saved,
+        // the view draws the notes from a list
+        tasks: to_lists(saved.tasks),
         usage: [],
         context: { window: 0 },
         session: { id: sessionId, transcript: transcript_of(this.home, sessionId), peerName: '', peerAddress: '' },
@@ -197,28 +200,28 @@ export class PaneService {
     // the issue ops ask GitHub, so they run after the call's other ops
     const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import')
     const current = await this.load(sessionId)
-    let lines: string[] = []
+    let applied: Applied | undefined
     let next = with_tasks(
       current,
       s => {
-        const applied = apply(s, rest, HOST.defaultAuthor)
-        lines = applied.lines
+        applied = apply(s, rest, HOST.defaultAuthor)
         return applied.state
       },
       HOST,
     )
+    const { lines, written, now } = applied!
     if (ops.length > 0) {
       await save_session(this.store.panes, sessionId, { ...next, updatedAt: Date.now() })
     }
     for (const op of ops) {
-      if (op.op === 'import') lines.push(...(await this.import_issue(sessionId, op)))
-      if (op.op === 'file') lines.push(...(await run_file(this.run, await this.cwd(sessionId), op, c => this.change_with(sessionId, c))))
+      if (op.op === 'import') lines.push(...(await this.import_issue(sessionId, with_ids_now(op, now))))
+      if (op.op === 'file') lines.push(...(await run_file(this.run, await this.cwd(sessionId), with_ids_now(op, now), c => this.change_with(sessionId, c))))
     }
     if (rest.length < ops.length) next = await this.load(sessionId)
     const pending = await this.store.drainPending(sessionId)
     if (!this.guidesSeen.has(sessionId)) this.guidesSeen.set(sessionId, new Set())
     const guide = guide_lines(ops, ask.guide, this.guidesSeen.get(sessionId) as Set<string>)
-    const shown = shown_notes(ops, lines, ask.read)
+    const shown = shown_notes({ written, now }, ask.read)
     const text = [
       ...lines,
       ...(guide.length > 0 ? ['', ...guide] : []),
@@ -271,8 +274,8 @@ export class PaneService {
         })
         page.push({ type: 'submit', text: said })
       } else if (effect.type === 'importIssue') {
-        const lines = await this.import_issue(sessionId, { op: 'import', issue: effect.issue })
-        const id = lines[0]?.match(/^added (\S+)$/)?.[1]
+        const lines = await this.import_issue(sessionId, { op: 'import', issue: effect.issue, parent: '' })
+        const id = lines[0]?.match(/^added (\S+)/)?.[1]
         page.push(
           id === undefined
             ? { type: 'toast', text: lines.join('; ') }

@@ -1,4 +1,7 @@
-import type { CommentAuthor, Item, ItemStatus, Node, Note, Op, Tasks } from './types.ts'
+import { by_id_of, lineage, normal_id, rename_line, renumber } from './ids.ts'
+import { decision_item, item_title, named_task, note_item, note_title, to_tree, top_task } from './saved.ts'
+import type { AddOp, CommentAuthor, Item, ItemStatus, Node, NoteOp, Op, Tasks, UpdateOp } from './types.ts'
+import { MAX_DEPTH } from './types.ts'
 import { parse_watch } from './watch.ts'
 
 export const ICON: Record<ItemStatus, string> = {
@@ -17,112 +20,6 @@ export function short(title: string, max = TITLE_MAX): string {
   return title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
 }
 
-// Ids follow position: T.1 for the first top-level task, T.3.6.5 for the fifth child of the sixth child
-// of the third; a decision takes D in place of T (D.2.2 is the decision at the second child of the second
-// item); notes are N.1, N.2. Siblings are ordered as the items array holds them; renumber()
-// gives every item the id of its place, and rewrites the ids that pane texts mention to match
-export const PATH_ID = /^[TD]\.\d+(?:\.\d+)*$/
-export const NOTE_ID = /^N\.\d+(?:\.\d+)*$/
-// ids as texts mention them: today's (T.3.6.5, D.2.2, N.2), and the earlier T-3.6.5, t3.6.5, n2 and letter
-// forms a saved pane may hold
-const MENTION = /(?<![\w.-])([TD][.-]\d+(?:\.\d+)*|N[.-]\d+|t\d+(?:\.\d+)*|[a-z]{1,2}\d+)(?![\w]|\.\d)/g
-
-// An id as it may be written (t3.6.5, T-3.6.5, T3.6.5, d2.2, n2) in today's form (T.3.6.5, D.2.2, N.2);
-// anything else as given
-export function normal_id(id: string): string {
-  const s = id.trim()
-  const task = /^([tTdD])[.-]?(\d+(?:\.\d+)*)$/.exec(s)
-  if (task !== null) return `${task[1]!.toUpperCase()}.${task[2]}`
-  const note = /^[nN][.-]?(\d+(?:\.\d+)*)$/.exec(s)
-  if (note !== null) return `N.${note[1]}`
-  return s
-}
-
-// the next free number among a note's children
-function next_child(notes: Note[], parent: string): number {
-  let max = 0
-  for (const n of notes) {
-    const m = new RegExp(`^${parent.replace(/\./g, '\\.')}\\.(\\d+)$`).exec(n.id)
-    if (m !== null) max = Math.max(max, Number(m[1]))
-  }
-  return max + 1
-}
-
-export function rewrite_refs(text: string, renames: ReadonlyMap<string, string>): string {
-  return renames.size === 0 ? text : text.replace(MENTION, m => renames.get(m) ?? m)
-}
-
-// The ids a text names, in today's form
-export function mentions(text: string): string[] {
-  return [...text.matchAll(MENTION)].map(m => normal_id(m[1]!))
-}
-
-export function renumber(state: Tasks): { state: Tasks; renames: Map<string, string> } {
-  let uid = state.counters.uid ?? 0
-  const items = state.items.map(i => (i.uid === undefined ? { ...i, uid: ++uid } : i))
-  const known = new Set(items.map(i => i.id))
-  const renames = new Map<string, string>()
-
-  const walk = (parent: string | null, path: string): void => {
-    let k = 0
-    for (const i of items) {
-      const top = i.parent === null || !known.has(i.parent)
-      if (parent === null ? !top : i.parent !== parent) continue
-      k += 1
-      const at = path === '' ? `${k}` : `${path}.${k}`
-      const id = `${i.kind === 'decision' ? 'D' : 'T'}.${at}`
-      if (id !== i.id) renames.set(i.id, id)
-      walk(i.id, at)
-    }
-  }
-  walk(null, '')
-
-  // notes saved as n1 or N-1 become N.1
-  for (const n of state.notes ?? []) {
-    const id = normal_id(n.id)
-    if (id !== n.id) renames.set(n.id, id)
-  }
-
-  const to = (id: string) => renames.get(id) ?? id
-  const roots = items.filter(i => i.parent === null || !known.has(i.parent)).length
-  const counters = { ...state.counters, uid }
-  if (renames.size === 0) return { state: { ...state, items, roots, counters }, renames }
-
-  const text = (t: string) => rewrite_refs(t, renames)
-  return {
-    state: {
-      ...state,
-      roots,
-      counters,
-      items: items.map(i => ({
-        ...i,
-        id: to(i.id),
-        parent: i.parent === null || !known.has(i.parent) ? null : to(i.parent),
-        title: text(i.title),
-        description: text(i.description),
-        note: text(i.note),
-        ...(i.explanation === undefined ? {} : { explanation: text(i.explanation) }),
-        ...(i.comments === undefined ? {} : { comments: i.comments.map(c => ({ ...c, text: text(c.text) })) }),
-      })),
-      ...(state.notes === undefined ? {} : { notes: state.notes.map(n => ({ ...n, id: to(n.id), text: text(n.text) })) }),
-      ...(state.pendingDelete === undefined ? {} : { pendingDelete: state.pendingDelete.map(to) }),
-    },
-    renames,
-  }
-}
-
-// The renames worth telling: an item whose new id its parent's rename does not already explain
-export function rename_line(renames: ReadonlyMap<string, string>, skip: ReadonlySet<string> = new Set()): string | undefined {
-  const shown = [...renames].filter(([from, to]) => {
-    if (skip.has(from)) return false
-    const cut = from.lastIndexOf('.')
-    if (cut < 0) return true
-    const parent = renames.get(from.slice(0, cut))
-    return parent === undefined || to !== `${parent}${from.slice(cut)}`
-  })
-  return shown.length === 0 ? undefined : `renumbered ${shown.map(([f, t]) => `${f} → ${t}`).join(', ')} (with what is under them)`
-}
-
 // Moves an item to its place among its new siblings: position 1 is first; absent or past the end, last
 function place(items: Item[], item: Item, position?: number): Item[] {
   const rest = items.filter(i => i !== item && i.uid !== item.uid)
@@ -134,40 +31,190 @@ function place(items: Item[], item: Item, position?: number): Item[] {
 }
 
 function is_under(items: Item[], id: string, ancestor: string): boolean {
-  for (let at: string | null | undefined = id; at != null; at = items.find(i => i.id === at)?.parent) {
-    if (at === ancestor) return true
-  }
-  return false
+  return id === ancestor || lineage(by_id_of(items), id).some(i => i.id === ancestor)
 }
 
 export function is_closed(status: ItemStatus): boolean {
   return status === 'done' || status === 'dropped'
 }
 
+// ---------------------------------------------------------------- the rules that keep the tree ordered and shallow
+
+// The items without the notes; what lies under a note counts for the item above it
+export function without_notes(items: Item[]): Item[] {
+  if (!items.some(i => i.kind === 'note')) return items
+  const by_id = by_id_of(items)
+  const above = (id: string | null) => lineage(by_id, id).find(i => i.kind !== 'note')?.id ?? null
+  return items.filter(i => i.kind !== 'note').map(i => (above(i.parent) === i.parent ? i : { ...i, parent: above(i.parent) }))
+}
+
+// A row the plugin keeps itself, such as a pull request's or a background command's; an imported issue is work
+function is_kept_by_plugin(i: Item): boolean {
+  return i.ref !== undefined && !i.ref.startsWith('issue:')
+}
+
+// The active task that keeps this one from becoming active: one task is active at a time, its parents aside
+export function other_active(items: Item[], item: Item): Item | undefined {
+  if (item.kind !== 'task' || is_kept_by_plugin(item)) return undefined
+  return items.find(
+    i => i.kind === 'task' && i.status === 'active' && i.id !== item.id && !is_kept_by_plugin(i) && !is_under(items, i.id, item.id) && !is_under(items, item.id, i.id),
+  )
+}
+
+function active_line(id: string, other: Item): string {
+  return `${id} not set active: ${other.id} (${short(other.title)}) is active, and one task is active at a time; set that one done, waiting or open first`
+}
+
+const named = (i: Item) => `${i.id} (${short(item_title(i))})`
+
+// Why a branch of so many levels lies too deep under a parent, and where it fits
+function too_deep(items: Item[], parent: string | null, levels: number, maxDepth: number): string | undefined {
+  const path = lineage(by_id_of(items), parent).reverse()
+  const most = maxDepth + 1
+  if (path.length + levels <= most) return undefined
+  const fit = path[most - levels - 1]
+  return `items nest at most ${maxDepth} levels below a top task; it fits ${fit === undefined ? 'at the top level' : `under ${named(fit)}`}`
+}
+
+// How many levels a branch has, its notes left out; what was passed is left out below, so a circle ends
+function levels_of(items: Item[], id: string): number {
+  const rest = items.filter(i => i.id !== id)
+  return 1 + Math.max(0, ...rest.filter(i => i.parent === id && i.kind !== 'note').map(i => levels_of(rest, i.id)))
+}
+
+// An agent started: from here on a new task names its section
+export function agent_started(state: Tasks): Tasks {
+  return state.counters.agents === undefined && state.items.length > 0 ? { ...state, counters: { ...state.counters, agents: 1 } } : state
+}
+
+// ---------------------------------------------------------------- applying ops
+
+export type Applied = {
+  state: Tasks
+  lines: string[]
+  // the notes written and the decisions recorded, whose text the answer shows
+  written: string[]
+  // an id from before the call, as it is after it
+  now: (id: string) => string
+}
+
+// Why an op may not change the words of a note, or remove it. Ids follow place, so an id read before a renumbering can be
+// another note's by now; the uid says which note is meant.
+function wrong_note(items: Item[], id: string, target: Item | undefined, uid: unknown, is_rewrite: boolean): string | undefined {
+  const quoted = (i: Item) => `"${short(item_title(i))}"`
+  if (uid === undefined || uid === null) {
+    if (!is_rewrite || target === undefined) return undefined
+    return `skipped: ${id} is unchanged. Ids move, so rewriting or removing a note takes its uid too: ${id} is now ${quoted(target)}; give uid ${target.uid} if that is the one you mean`
+  }
+  if (target?.uid === Number(uid)) return undefined
+  const meant = items.find(i => i.uid === Number(uid))
+  const where = meant === undefined ? `no item has uid ${uid} any more` : `uid ${uid} is ${meant.id} ${quoted(meant)}`
+  if (target === undefined) return `skipped: no item ${id}; ${where}`
+  return `skipped: ${id} is unchanged. It is now ${quoted(target)} (uid ${target.uid}), and ${where}`
+}
+
 // Applies ops in order; answers the new state and a line per op
-export function apply(
-  state: Tasks,
-  ops: Op[],
-  defaultAuthor: CommentAuthor = 'claude',
-): { state: Tasks; lines: string[] } {
-  const first = renumber(state)
+export function apply(state: Tasks, ops: Op[], defaultAuthor: CommentAuthor = 'claude'): Applied {
+  const saved = to_tree(state)
+  const first = renumber(saved.state)
   let { items, roots, counters } = first.state
-  let notes = first.state.notes ?? []
-  let noteCount = first.state.noteCount ?? 0
   let staged = first.state.pendingDelete ?? []
+  const maxDepth = state.maxDepth ?? MAX_DEPTH
   const lines: string[] = []
-  const migrated = rename_line(first.renames)
+  const migrated = rename_line(new Map([...saved.renames, ...first.renames]))
   if (migrated !== undefined) lines.push(migrated)
+  const written = new Set<number>()
+  // the tasks another active one kept from becoming active, each with where its line is
+  let held: { uid: number; at: number }[] = []
 
   // after an op that may have moved items, gives every item the id of its place
   const settle = (skip: ReadonlySet<string> = new Set()): Map<string, string> => {
-    const done = renumber({ items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}) })
+    const done = renumber({ items, roots, counters, ...(staged.length > 0 ? { pendingDelete: staged } : {}) })
     ;({ items, roots, counters } = done.state)
-    notes = done.state.notes ?? notes
     staged = done.state.pendingDelete ?? []
     const line = rename_line(done.renames, skip)
     if (line !== undefined) lines.push(line)
     return done.renames
+  }
+
+  // each id that an op of this call answered for the item it added or moved, with the item's uid; one given out twice
+  // stands for the last
+  const given_out = new Map<string, number>()
+  const give_out = (id: string, uid: number): void => {
+    // the last is also the one found by its place
+    given_out.delete(id)
+    given_out.set(id, uid)
+  }
+
+  // puts a new item in its place and answers the id it got
+  const put = (made: Omit<Item, 'id' | 'uid'>, position: number | undefined): string => {
+    const uid = (counters.uid ?? 0) + 1
+    counters = { ...counters, uid }
+    const temp = `new:${uid}`
+    const item: Item = { id: temp, ...made, uid }
+    items = place([...items, item], item, position)
+    const id = settle(new Set([temp])).get(temp) ?? temp
+    give_out(id, uid)
+    return id
+  }
+
+  // a note, or a decision once made, under the item it belongs to
+  const add_note = (op: Omit<NoteOp, 'op'>): void => {
+    const text = String(op.text ?? '')
+    const title = op.title?.trim()
+    const note = { text, ...(title === undefined || title === '' ? {} : { title }) }
+    const label = short(title === undefined || title === '' ? text.trim() : title)
+    if (title === undefined && text.trim() === '') {
+      lines.push('skipped: a note needs text')
+      return
+    }
+
+    let parent: string | null
+    if (op.parent === undefined) {
+      // filed by the plugin, so it can lie one level under the deepest task
+      parent = (named_task(items, `${title ?? ''}\n${text}`) ?? working_item(items) ?? top_task(items))?.id ?? null
+    } else if (op.parent === '') {
+      parent = top_task(items)?.id ?? null
+    } else if (items.some(i => i.id === op.parent)) {
+      parent = op.parent
+      const deep = too_deep(items, parent, 1, maxDepth)
+      if (deep !== undefined) {
+        lines.push(`skipped note "${label}": ${deep}`)
+        return
+      }
+    } else {
+      lines.push(`skipped note "${label}": no item ${op.parent} to file it under`)
+      return
+    }
+
+    const at = lines.length
+    const id = put(op.kind === 'decision' ? decision_item(note, parent) : note_item(note, parent), op.position)
+    const made = items.find(n => n.id === id)!
+    written.add(made.uid!)
+    const above = items.find(i => i.id === made.parent)
+    lines.splice(at, 0, `added ${id}${made.kind === 'note' ? ` [note ${made.uid}]` : ''}${above === undefined ? '' : ` under ${named(above)}`}`)
+  }
+
+  const change_note = (target: Item, op: UpdateOp): void => {
+    const parent = op.parent === undefined ? target.parent : op.parent === '' ? (top_task(items)?.id ?? null) : op.parent
+    const refusal =
+      parent !== null && !items.some(i => i.id === parent)
+        ? `no item ${parent} to file it under`
+        : parent !== null && is_under(items, parent, target.id)
+          ? 'it cannot lie under itself'
+          : parent !== target.parent
+            ? too_deep(items, parent, 1, maxDepth)
+            : undefined
+    written.add(target.uid!)
+    const changed: Item = { ...target, title: op.title ?? target.title, description: op.note ?? op.description ?? target.description, ...(refusal === undefined ? { parent } : {}) }
+    const moves = changed.parent !== target.parent || op.position !== undefined
+    items = moves ? place(items, changed, op.position) : items.map(i => (i === target ? changed : i))
+    const at = lines.length
+    const now = moves ? (settle(new Set([target.id])).get(target.id) ?? target.id) : target.id
+    if (now !== target.id) give_out(now, target.uid!)
+    lines.splice(at, 0, `updated ${target.id}${now === target.id ? '' : `; moved: it is now ${now}`}${refusal === undefined ? '' : `; not moved: ${refusal}`}`)
+    if (op.status !== undefined) lines.push(`${now} is a note, which has no status`)
+    if (op.comment !== undefined) lines.push(`${now} is a note, which takes no comments: rewrite it, or comment on the item above it`)
   }
 
   // ids written the earlier way (t2.1, n3) still find their items
@@ -179,12 +226,24 @@ export function apply(
     return o as Op
   })
 
+  // The ops of one call name items by the ids from before it, whatever the ones above them moved or removed. An id that
+  // was free then is the item an op of this call gave it to, wherever that is by now
+  const before = new Map(items.map(i => [i.id, i.uid!]))
   // T.2.2 written for the decision D.2.2 (or the other way round) finds it by its place
   const place_of = (id: string): string | undefined => /^[TD]\.(\d+(?:\.\d+)*)$/.exec(id)?.[1]
+  const place_before = new Map(items.flatMap(i => (place_of(i.id) === undefined ? [] : [[place_of(i.id)!, i.uid!] as const])))
   const found = (id: string): string => {
-    if (items.some(i => i.id === id)) return id
     const at = place_of(id)
+    const at_place = () => (at === undefined ? undefined : (place_before.get(at) ?? [...given_out].reverse().find(([given]) => place_of(given) === at)?.[1]))
+    const uid = before.get(id) ?? given_out.get(id) ?? at_place()
+    if (uid !== undefined) return items.find(i => i.uid === uid)?.id ?? `${id} (removed above)`
+    if (items.some(i => i.id === id)) return id
     return (at === undefined ? undefined : items.find(i => place_of(i.id) === at)?.id) ?? id
+  }
+
+  const hold = (id: string, other: Item): void => {
+    held.push({ uid: items.find(i => i.id === id)!.uid!, at: lines.length })
+    lines.push(active_line(id, items.find(i => i.uid === other.uid) ?? other))
   }
 
   for (const raw of given) {
@@ -225,62 +284,53 @@ export function apply(
       lines.push(
         `asked the person to confirm deleting ${fresh.join(', ')}; nothing is removed until they press Delete in the pane, and their answer arrives as a message`,
       )
-    } else if (op.op === 'note') {
-      const parent = op.parent === undefined || op.parent === '' ? undefined : normal_id(op.parent)
-      if (parent !== undefined && !notes.some(n => n.id === parent)) {
-        lines.push(`skipped: no note ${parent} to file it under`)
+    } else if (op.op === 'note' || (op.op === 'add' && op.kind === 'note')) {
+      add_note(op.op === 'note' ? op : note_of(op))
+    } else if (op.op === 'remove') {
+      const target = items.find(i => i.id === op.id)
+      const wrong = wrong_note(items, op.id, target, op.uid, target?.kind === 'note')
+      if (wrong !== undefined) {
+        lines.push(wrong)
         continue
       }
-      let id: string
-      if (parent === undefined) {
-        noteCount += 1
-        id = `N.${noteCount}`
-      } else {
-        id = `${parent}.${next_child(notes, parent)}`
-      }
-      const title = op.title?.trim()
-      notes = [...notes, { id, kind: op.kind ?? 'note', text: op.text, ...(title === undefined || title === '' ? {} : { title }) }]
-      lines.push(`added ${id}`)
-    } else if (op.op === 'remove') {
-      if (!notes.some(n => n.id === op.id)) {
-        lines.push(`skipped: no note ${op.id}; op delete removes tasks, once the person confirms`)
+      if (target?.kind !== 'note') {
+        lines.push(`skipped: no note ${op.id}; op delete removes tasks and decisions, once the person confirms`)
         continue
       }
 
-      // a note goes with the notes filed under it
-      notes = notes.filter(n => n.id !== op.id && !n.id.startsWith(`${op.id}.`))
-      lines.push(`removed ${op.id}`)
-    } else if (op.op === 'update' && notes.some(n => n.id === op.id)) {
-      const text = op.note ?? op.description
-      notes = notes.map(n => (n.id !== op.id ? n : { ...n, text: text ?? n.text, ...(op.title === undefined ? {} : { title: op.title }) }))
-      // a parent moves it, with its subtree, to the end of that note's children ('' for the top level)
-      if (op.parent !== undefined) {
-        const to = op.parent === '' ? '' : normal_id(op.parent)
-        if (to !== '' && (!notes.some(n => n.id === to) || to === op.id || to.startsWith(`${op.id}.`))) {
-          lines.push(`updated ${op.id}; not moved: no note ${to} outside it to file it under`)
-          continue
-        }
-        let id: string
-        if (to === '') {
-          noteCount += 1
-          id = `N.${noteCount}`
-        } else {
-          id = `${to}.${next_child(notes, to)}`
-        }
-        const from = op.id
-        notes = notes.map(n => (n.id === from ? { ...n, id } : n.id.startsWith(`${from}.`) ? { ...n, id: id + n.id.slice(from.length) } : n))
-        lines.push(`updated ${from}; moved: it is now ${id}`)
-        continue
+      // a note goes with the notes filed under it; a decision there moves up to the item above the note
+      const gone = new Set([target.id])
+      for (let size = 0; size !== gone.size; ) {
+        size = gone.size
+        for (const i of items) if (i.kind === 'note' && i.parent !== null && gone.has(i.parent)) gone.add(i.id)
       }
-      lines.push(`updated ${op.id}`)
+      const at = lines.length
+      items = items.filter(i => !gone.has(i.id)).map(i => (i.parent !== null && gone.has(i.parent) ? { ...i, parent: target.parent } : i))
+      staged = staged.filter(id => !gone.has(id))
+      settle()
+      lines.splice(at, 0, `removed ${op.id}`)
     } else if (op.op === 'add') {
       if (typeof op.title !== 'string' || op.title.trim() === '') {
         lines.push(`skipped: an add needs a title${op.parent === undefined ? '' : ` (under ${op.parent})`}`)
         continue
       }
 
-      if (op.parent !== undefined && !items.some(i => i.id === op.parent)) {
-        lines.push(`skipped "${op.title}": no item ${op.parent}`)
+      const above = op.parent === undefined || op.parent === '' ? undefined : items.find(i => i.id === op.parent)
+      const kind = op.kind ?? (op.options !== undefined ? 'decision' : 'task')
+      // rows the plugin adds for a command carry a ref
+      const is_late = kind === 'task' && op.ref === undefined && counters.agents !== undefined && items.some(i => i.kind === 'task' && i.parent === null)
+      const refusal =
+        op.parent !== undefined && op.parent !== '' && above === undefined
+          ? `no item ${op.parent}`
+          : above?.kind === 'note' && kind === 'task'
+            ? `${above.id} is a note, which holds no tasks`
+            : is_late && op.parent === undefined
+              ? "an agent has started, so a new task names its section: give parent, the item it goes under, or '' for a section of its own"
+              : above !== undefined && op.ref === undefined
+                ? too_deep(items, above.id, 1, maxDepth)
+                : undefined
+      if (refusal !== undefined) {
+        lines.push(`skipped "${op.title}": ${refusal}`)
         continue
       }
 
@@ -288,13 +338,8 @@ export function apply(
       if (op.watch !== undefined && watched === undefined) lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, issue:owner/repo#12, or a pull request, run or issue URL)`)
       // an issue is work to do, not something to wait on
       const waits = watched !== undefined && !watched.startsWith('issue:')
-      const uid = (counters.uid ?? 0) + 1
-      counters = { ...counters, uid }
-      const temp = `new:${uid}`
-      const kind = op.kind ?? (op.options !== undefined ? 'decision' : 'task')
-      const item: Item = {
-        id: temp,
-        parent: op.parent === undefined || op.parent === '' ? null : op.parent,
+      const made: Omit<Item, 'id' | 'uid'> = {
+        parent: above?.id ?? null,
         kind,
         title: op.title,
         description: op.description ?? '',
@@ -303,17 +348,30 @@ export function apply(
         options: op.options ?? [],
         ...(op.explanation === undefined || op.explanation === '' ? {} : { explanation: op.explanation }),
         ...(watched !== undefined ? { ref: watched } : op.ref === undefined ? {} : { ref: op.ref }),
-        uid,
+        ...(is_late ? { late: true as const } : {}),
       }
-      items = place([...items, item], item, op.position)
+      const other = made.status === 'active' ? other_active([...items, { ...made, id: 'new' }], { ...made, id: 'new' }) : undefined
       const at = lines.length
-      const id = settle(new Set([temp])).get(temp) ?? temp
-      lines.splice(at, 0, `added ${id}`)
-      continue
+      const id = put(other === undefined ? made : { ...made, status: 'open' }, op.position)
+      const parent = items.find(i => i.id === id)?.parent
+      const under = items.find(i => i.id === parent)
+      lines.splice(at, 0, `added ${id}${under === undefined ? '' : ` under ${named(under)}`}`)
+      if (other !== undefined) hold(id, other)
     } else {
       const target = items.find(i => i.id === op.id)
+      const body = op.note ?? op.description
+      const is_rewrite = target?.kind === 'note' && ((op.title !== undefined && op.title !== target.title) || (body !== undefined && body !== target.description))
+      const wrong = wrong_note(items, op.id, target, op.uid, is_rewrite)
+      if (wrong !== undefined) {
+        lines.push(wrong)
+        continue
+      }
       if (target === undefined) {
         lines.push(`skipped: no item ${op.id}`)
+        continue
+      }
+      if (target.kind === 'note') {
+        change_note(target, op)
         continue
       }
 
@@ -325,6 +383,17 @@ export function apply(
       if (parent !== null && is_under(items, parent, target.id)) {
         lines.push(`skipped: ${op.id} cannot move under itself`)
         continue
+      }
+      if (parent !== target.parent) {
+        const levels = levels_of(items, target.id)
+        const above = items.find(i => i.id === parent)
+        // a branch that is too deep already may move to where it is no deeper
+        const is_deeper = (above === undefined ? 0 : depth_of(items, above)) + 1 > depth_of(items, target)
+        const deep = is_deeper ? too_deep(items, parent, levels, maxDepth) : undefined
+        if (deep !== undefined || (above?.kind === 'note' && target.kind === 'task')) {
+          lines.push(`skipped: ${op.id} not moved under ${parent}: ${deep ?? 'a note holds no tasks'}`)
+          continue
+        }
       }
 
       const watched = op.watch === undefined || op.watch === '' ? undefined : parse_watch(op.watch)
@@ -347,13 +416,32 @@ export function apply(
           : { comments: [...(target.comments ?? []), { by: op.by ?? defaultAuthor, text: op.comment }] }),
         parent,
       }
+      const other = changed.status === 'active' && target.status !== 'active' ? other_active(items.map(i => (i === target ? changed : i)), changed) : undefined
+      if (other !== undefined) changed.status = target.status
       const moves = parent !== target.parent || op.position !== undefined
       items = moves ? place(items, changed, op.position) : items.map(i => (i === target ? changed : i))
       const at = lines.length
       const now = moves ? (settle().get(op.id) ?? op.id) : op.id
+      if (now !== op.id) give_out(now, target.uid!)
       lines.splice(at, 0, now === op.id ? `updated ${op.id}` : `moved ${op.id} → ${now}`)
+      if (op.status !== undefined) held = held.filter(h => h.uid !== target.uid)
+      if (other !== undefined) hold(now, other)
     }
   }
+
+  // the call as a whole counts: a task becomes active when a later op made way for it
+  const cleared = new Set<number>()
+  for (const { uid, at } of held) {
+    const item = items.find(i => i.uid === uid)!
+    const other = other_active(items, item)
+    if (other === undefined) {
+      items = items.map(i => (i === item ? { ...i, status: 'active' } : i))
+      cleared.add(at)
+    } else {
+      lines[at] = active_line(item.id, other)
+    }
+  }
+  if (cleared.size > 0) lines.splice(0, lines.length, ...lines.filter((_, k) => !cleared.has(k)))
 
   // a parent closed while work under it is open still shows that work; say so
   const tree = tree_of(items)
@@ -367,18 +455,46 @@ export function apply(
   }
   for (const op of ops) {
     if (op.op !== 'update' || (op.status !== 'done' && op.status !== 'dropped')) continue
-    const n = find(tree, normal_id(op.id))
+    const n = find(tree, found(normal_id(op.id)))
     if (n === undefined || !rolled_from_below(n) || ['done', 'dropped'].includes(rolled(n))) continue
-    const open = n.children.flatMap(function walk(c): Node[] {
+    const open = work_under(n).flatMap(function walk(c): Node[] {
       const r = own_rolled(c)
-      return [...(r === 'done' || r === 'dropped' ? [] : [c]), ...c.children.flatMap(walk)]
+      return [...(r === 'done' || r === 'dropped' ? [] : [c]), ...work_under(c).flatMap(walk)]
     })
     lines.push(`note: ${n.id} still shows ${rolled_word(rolled(n))}: work under it is open (${open.slice(0, 5).map(c => `${c.id} ${rolled_word(own_rolled(c))}`).join(', ')})`)
   }
 
   return {
-    state: { items, roots, counters, notes, noteCount, ...(staged.length > 0 ? { pendingDelete: staged } : {}), ...(state.pendingIssues === undefined ? {} : { pendingIssues: state.pendingIssues }) },
+    state: {
+      items,
+      roots,
+      counters,
+      ...(state.maxDepth === undefined ? {} : { maxDepth: state.maxDepth }),
+      ...(staged.length > 0 ? { pendingDelete: staged } : {}),
+      ...(state.pendingIssues === undefined ? {} : { pendingIssues: state.pendingIssues }),
+    },
     lines,
+    written: items.filter(i => written.has(i.uid!)).map(i => i.id),
+    now: id => found(normal_id(id)),
+  }
+}
+
+// An op that runs after the call's other ops, with its ids as they are then
+export function with_ids_now<T extends { ids?: string[]; parent?: string }>(op: T, now: Applied['now']): T {
+  return {
+    ...op,
+    ...(Array.isArray(op.ids) ? { ids: op.ids.map(id => now(String(id))) } : {}),
+    ...(typeof op.parent === 'string' && op.parent !== '' ? { parent: now(op.parent) } : {}),
+  }
+}
+
+// An item added with kind note, as the note it is
+function note_of(op: AddOp): Omit<NoteOp, 'op'> {
+  return {
+    title: op.title,
+    text: [op.description, op.note].filter(t => t !== undefined && t.trim() !== '').join('\n\n'),
+    ...(op.parent === undefined ? {} : { parent: op.parent }),
+    ...(op.position === undefined ? {} : { position: op.position }),
   }
 }
 
@@ -386,6 +502,7 @@ export function apply(
 export function with_subtrees(items: Item[], ids: string[]): string[] {
   const keep = new Set<string>()
   const add = (id: string): void => {
+    if (keep.has(id)) return
     keep.add(id)
     for (const c of items.filter(i => i.parent === id)) add(c.id)
   }
@@ -393,12 +510,69 @@ export function with_subtrees(items: Item[], ids: string[]): string[] {
   return items.filter(i => keep.has(i.id)).map(i => i.id)
 }
 
-// The person confirmed: removes the staged items and anything added under them since
-export function confirm_delete(state: Tasks): { state: Tasks; deleted: Item[] } {
-  const gone = new Set(with_subtrees(state.items, state.pendingDelete ?? []))
+// What a request to delete names and takes along, as the person reads it. Works on the tree and on its saved form.
+export function delete_request(state: Tasks): string {
+  const path = (id: string) => id.replace(/^[TDN]\./, '')
+  const all = [...state.items.map(i => ({ id: i.id, title: item_title(i) })), ...(state.notes ?? []).map(n => ({ id: n.id, title: note_title(n) }))].sort((a, b) =>
+    path(a.id).localeCompare(path(b.id), 'en', { numeric: true }),
+  )
+  const staged = new Set(state.pendingDelete ?? [])
+  // the notes of a pane from before 0.62 are numbered apart from the items
+  const is_one_tree = state.notes === undefined || state.counters.layout !== undefined
+  const paths = new Set([...staged].map(path))
+  const is_below = (id: string): boolean => {
+    if (id.startsWith('N') && !is_one_tree) return false
+    for (let at = path(id), cut = at.lastIndexOf('.'); cut > 0; cut = at.lastIndexOf('.')) {
+      at = at.slice(0, cut)
+      if (paths.has(at)) return true
+    }
+    return false
+  }
+  const counted = (list: { id: string }[]): string => {
+    const words = (['T', 'D', 'N'] as const).flatMap((letter, k) => {
+      const n = list.filter(i => i.id.startsWith(letter)).length
+      return n === 0 ? [] : [`${n} ${['task', 'decision', 'note'][k]}${n === 1 ? '' : 's'}`]
+    })
+    return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
+  }
+
+  const asked = all.filter(i => staged.has(i.id))
+  const tops = asked.filter(i => !is_below(i.id))
+  const them = tops.length === 1 ? 'it' : 'them'
+  const under = counted(asked.filter(i => is_below(i.id)))
+  const later = counted(all.filter(i => !staged.has(i.id) && is_below(i.id)))
+  return [
+    `${tops.map(i => `${i.id} (${short(i.title, 40)})`).join(', ')}${under === '' ? '' : `, with ${under} under ${them}`}.`,
+    ...(later === '' ? [] : [`What is not part of the request stays: ${later}.`]),
+  ].join(' ')
+}
+
+// The items of the request, as the view drew them. Works on the tree and on its saved form.
+export function staged_uids(state: Tasks): number[] {
+  const staged = new Set(state.pendingDelete ?? [])
+  return [...state.items, ...(state.notes ?? [])].flatMap(i => (staged.has(i.id) && i.uid !== undefined ? [i.uid] : []))
+}
+
+// The person confirmed: removes the items the request showed (uids: those the view drew; absent, all of them). What came
+// under them since moves to the nearest item above that stays; a note with none goes under the first top-level task.
+export function confirm_delete(state: Tasks, uids?: readonly number[]): { state: Tasks; deleted: Item[] } {
+  const staged = new Set(state.pendingDelete ?? [])
+  const gone = new Set(state.items.filter(i => staged.has(i.id) && (uids === undefined || uids.includes(i.uid!))).map(i => i.id))
+  const by_id = by_id_of(state.items)
+  const left = state.items.filter(i => !gone.has(i.id))
+  const home_of = (item: Item): string | null => {
+    // a note holds no tasks
+    const above = lineage(by_id, item.parent).find(i => !gone.has(i.id) && (item.kind !== 'task' || i.kind !== 'note'))
+    return above?.id ?? (item.kind === 'note' ? (top_task(left)?.id ?? null) : null)
+  }
   const { pendingDelete: _staged, ...rest } = state
+  const waiting = [...staged].filter(id => !gone.has(id) && by_id.has(id))
   return {
-    state: renumber({ ...rest, items: state.items.filter(i => !gone.has(i.id)) }).state,
+    state: renumber({
+      ...rest,
+      items: left.map(i => (i.parent !== null && gone.has(i.parent) ? { ...i, parent: home_of(i) } : i)),
+      ...(waiting.length > 0 ? { pendingDelete: waiting } : {}),
+    }).state,
     deleted: state.items.filter(i => gone.has(i.id)),
   }
 }
@@ -413,39 +587,48 @@ export function cancel_delete(state: Tasks): { state: Tasks; kept: string[] } {
 // reads active while anything under it is
 const RANK: Record<ItemStatus, number> = { active: 4, waiting: 3, open: 2, done: 1, dropped: 0 }
 
-// A worktree's or branch's cleanup task (cleanup.ts): what is left for later, so it says nothing of how
+// A cleanup task that 0.61 added (cleanup.ts): what is left for later, so it says nothing of how
 // the work above it stands
 export function is_cleanup(i: Item): boolean {
   return /^(land|pull|rmtree|rmbranch):/.test(i.ref ?? '')
 }
 
-export function tree_of(items: Item[]): Node[] {
-  const of = (parent: string | null): Node[] =>
-    items
-      .filter(i => i.parent === parent)
-      .map(i => {
-        const children = of(i.id)
-        const busiest = children
-          .filter(c => !is_cleanup(c))
-          .map(c => c.status)
-          .filter(st => !is_closed(st))
-          .sort((a, b) => RANK[b] - RANK[a])[0]
-        const status = is_closed(i.status) || busiest === undefined ? i.status : busiest
+// The tasks and decisions under an item; what lies under one of its notes is taken in
+function work_under(n: Node): Node[] {
+  return n.children.flatMap(c => (c.kind === 'note' ? work_under(c) : [c]))
+}
 
-        return { ...i, status, children }
-      })
+export function tree_of(items: Item[]): Node[] {
+  const under = new Map<string | null, Item[]>()
+  for (const i of items) {
+    const siblings = under.get(i.parent)
+    if (siblings === undefined) under.set(i.parent, [i])
+    else siblings.push(i)
+  }
+  const of = (parent: string | null): Node[] =>
+    (under.get(parent) ?? []).map(i => {
+      const children = of(i.id)
+      const busiest = work_under({ ...i, children })
+        .filter(c => !is_cleanup(c))
+        .map(c => c.status)
+        .filter(st => !is_closed(st))
+        .sort((a, b) => RANK[b] - RANK[a])[0]
+      const status = is_closed(i.status) || busiest === undefined ? i.status : busiest
+
+      return { ...i, status, children }
+    })
 
   return of(null)
 }
 
 // The branches (items with children) that hold nothing open
-export function finished_branches(items: Item[]): Set<string> {
-  const closed = (id: string): boolean => {
-    const item = items.find(i => i.id === id)
-    return item !== undefined && is_closed(item.status) && items.filter(c => c.parent === id).every(c => closed(c.id))
-  }
-
-  return new Set(items.filter(i => items.some(c => c.parent === i.id) && closed(i.id)).map(i => i.id))
+export function finished_branches(all: Item[]): Set<string> {
+  const items = without_notes(all)
+  const by_id = by_id_of(items)
+  const parents = new Set(items.map(i => i.parent))
+  // an open item holds every branch above it open
+  const open = new Set(items.filter(i => !is_closed(i.status)).flatMap(i => lineage(by_id, i.id).map(a => a.id)))
+  return new Set(items.filter(i => parents.has(i.id) && !open.has(i.id)).map(i => i.id))
 }
 
 // Returns newly folded ids when auto-close is on
@@ -468,19 +651,14 @@ export function auto_unfold_ids(beforeItems: Item[], afterItems: Item[], current
     return old === undefined || is_closed(old.status) || (i.status === 'active' && old.status !== 'active')
   })
   if (fresh.length === 0) return currentFolded
-  const by_id = new Map(afterItems.map(i => [i.id, i]))
-  const open = new Set<string>()
-  for (const item of fresh) {
-    for (let at = item.parent == null ? undefined : by_id.get(item.parent); at !== undefined; at = at.parent == null ? undefined : by_id.get(at.parent)) open.add(at.id)
-  }
+  const by_id = by_id_of(afterItems)
+  const open = new Set(fresh.flatMap(i => lineage(by_id, i.parent).map(a => a.id)))
   return open.size === 0 ? currentFolded : currentFolded.filter(id => !open.has(id))
 }
 
 // 1 for a top-level item, 2 for its child, and so on
 export function depth_of(items: Item[], item: Item): number {
-  let depth = 1
-  for (let at: string | null | undefined = item.parent; at != null; at = items.find(i => i.id === at)?.parent) depth++
-  return depth
+  return 1 + lineage(by_id_of(items), item.parent).length
 }
 
 // The tasks closed by a change at the depth auto-compact watches
@@ -493,11 +671,12 @@ export function closed_at(before: Item[], after: Item[], depth: number): Item[] 
 
 // The deepest task being worked on now, which a subagent's work belongs under
 export function working_item(items: Item[]): Item | undefined {
-  const depth = (item: Item): number => {
-    const parent = items.find(i => i.id === item.parent)
-    return parent === undefined ? 0 : 1 + depth(parent)
-  }
-  return items.filter(i => i.kind === 'task' && i.status === 'active').sort((a, b) => depth(b) - depth(a))[0]
+  return items.filter(i => i.kind === 'task' && i.status === 'active').sort((a, b) => depth_of(items, b) - depth_of(items, a))[0]
+}
+
+// Where an agent's note goes: the deepest task being worked on, or the nearest one above it that a note still fits under
+export function note_home(items: Item[], maxDepth: number = MAX_DEPTH): Item | undefined {
+  return lineage(by_id_of(items), working_item(items)?.id).find(i => too_deep(items, i.id, 1, maxDepth) === undefined)
 }
 
 export function by_ref(items: Item[], ref: string): Item | undefined {
@@ -506,19 +685,25 @@ export function by_ref(items: Item[], ref: string): Item | undefined {
 
 // A branch with nothing left open
 export function is_finished(n: Node): boolean {
-  return is_closed(n.status) && n.children.every(is_finished)
+  return is_closed(n.status) && work_under(n).every(is_finished)
 }
 
 // Counts leaves only: a parent's status is its children's, counted once there
 export function count(nodes: Node[], status: ItemStatus): number {
   return nodes.reduce(
-    (n, t) => n + (t.children.length === 0 ? (t.status === status ? 1 : 0) : count(t.children, status)),
+    (n, t) => {
+      const under = work_under(t)
+      return n + (under.length > 0 ? count(under, status) : t.kind !== 'note' && t.status === status ? 1 : 0)
+    },
     0,
   )
 }
 
 export function branches(nodes: Node[]): Node[] {
-  return nodes.flatMap(n => (n.children.length > 0 ? [n, ...branches(n.children)] : []))
+  return nodes.flatMap(n => {
+    const under = work_under(n)
+    return under.length === 0 ? [] : [...(n.kind === 'note' ? [] : [n]), ...branches(under)]
+  })
 }
 
 export function descendants(n: Node): number {
@@ -537,7 +722,7 @@ function own_rolled(n: Item): Rolled {
 
 export function rolled(n: Node): Rolled {
   let best = own_rolled(n)
-  for (const c of n.children) {
+  for (const c of work_under(n)) {
     const r = rolled(c)
     if (ROLL_RANK.indexOf(r) < ROLL_RANK.indexOf(best)) best = r
   }
@@ -569,58 +754,50 @@ export function thread(n: Item, depth: number): string[] {
   })
 }
 
-export function outline(nodes: Node[], depth = 0): string[] {
-  return nodes.flatMap(n => [
-    `${'  '.repeat(depth)}${n.id} [${n.kind === 'decision' ? 'decision, ' : ''}${n.status}${rolled_from_below(n) ? `; shows ${rolled_word(rolled(n))} from below` : ''}] ${n.title}${n.note === '' ? '' : ` (${n.note})`}`,
-    ...thread(n, depth),
-    ...outline(n.children, depth + 1),
-  ])
+// Which items show in full: 'all' for every note and settled decision, or the ids of the items asked for
+export type Bodies = 'all' | ReadonlySet<string>
+
+function shows_body(n: Item, bodies: Bodies): boolean {
+  return bodies === 'all' ? n.kind === 'note' || (n.kind === 'decision' && is_closed(n.status)) : bodies.has(n.id)
 }
 
-// The pane as the model reads it: the outline, the notes, then any deletion awaiting the person
-export type NoteNode = { note: Note; children: NoteNode[] }
-
-// The notes as their tree, each level in id order (N.2 before N.10)
-export function note_tree(notes: Note[]): NoteNode[] {
-  const nodes = new Map(notes.map(n => [n.id, { note: n, children: [] as NoteNode[] }]))
-  const roots: NoteNode[] = []
-  for (const node of nodes.values()) {
-    const parent = node.note.id.split('.').slice(0, -1).join('.')
-    const under = parent === 'N' ? undefined : nodes.get(parent)
-    ;(under?.children ?? roots).push(node)
-  }
-  const num = (id: string) => Number(id.split('.').pop())
-  const order = (list: NoteNode[]): NoteNode[] => list.sort((a, b) => num(a.note.id) - num(b.note.id)).map(n => ({ ...n, children: order(n.children) }))
-  return order(roots)
+function body_lines(text: string, depth: number): string[] {
+  const indent = '  '.repeat(depth + 1)
+  return text.trim() === '' ? [] : text.trim().split(/\r?\n/).map(line => (line === '' ? '' : indent + line))
 }
 
-// a note's title, or for a note from before titles the start of its text
-export function note_title(n: Note): string {
-  if (n.title !== undefined && n.title.trim() !== '') return n.title
-  const line = n.text.split('\n').find(l => l.trim() !== '')?.trim() ?? ''
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+function note_lines(n: Item, depth: number, bodies: Bodies): string[] {
+  const head = `${'  '.repeat(depth)}${n.id} [note ${n.uid}] `
+  if (!shows_body(n, bodies)) return [head + item_title(n)]
+  if (n.title !== '') return [head + n.title, ...body_lines(n.description, depth)]
+  const [first = '', ...rest] = n.description.trim().split(/\r?\n/)
+  return [head + first, ...body_lines(rest.join('\n'), depth)]
 }
 
-// bodies: 'all' shows every note in full; a set shows those notes in full and the rest by title
-export type NoteBodies = 'all' | ReadonlySet<string>
-
-function note_lines(nodes: NoteNode[], bodies: NoteBodies, depth = 0): string[] {
-  return nodes.flatMap(({ note: n, children }) => {
-    const full = bodies === 'all' || bodies.has(n.id)
-    const head = `${'  '.repeat(depth)}${n.id} [${n.kind}] `
-    const line = full ? (n.title === undefined ? n.text : `${n.title}: ${n.text}`) : note_title(n)
-    return [head + line, ...note_lines(children, bodies, depth + 1)]
-  })
+function work_lines(n: Node, depth: number, bodies: Bodies): string[] {
+  const marks = [
+    ...(rolled_from_below(n) ? [`shows ${rolled_word(rolled(n))} from below`] : []),
+    ...(n.late === true ? ['added later'] : []),
+  ]
+  const head = `${'  '.repeat(depth)}${n.id} [${n.kind === 'decision' ? 'decision, ' : ''}${[n.status, ...marks].join('; ')}] ${n.title}${n.note === '' ? '' : ` (${n.note})`}`
+  const full = shows_body(n, bodies)
+  return [head, ...(full ? [...body_lines(n.description, depth), ...body_lines(n.explanation ?? '', depth)] : []), ...thread(n, depth)]
 }
 
-export function pane_text(state: Tasks, bodies: NoteBodies = 'all'): string[] {
-  const notes = note_lines(note_tree(state.notes ?? []), bodies)
+export function outline(nodes: Node[], depth = 0, bodies: Bodies = new Set<string>()): string[] {
+  return nodes.flatMap(n => [...(n.kind === 'note' ? note_lines(n, depth, bodies) : work_lines(n, depth, bodies)), ...outline(n.children, depth + 1, bodies)])
+}
+
+// The pane as the model reads it: the tree, then what awaits the person
+export function pane_text(state: Tasks, bodies: Bodies = 'all'): string[] {
+  const { items } = to_tree(state).state
+  const has_titles = bodies !== 'all' && items.some(i => i.kind === 'note' && !bodies.has(i.id))
   const staged = state.pendingDelete ?? []
   const offer = state.pendingIssues
 
   return [
-    ...outline(tree_of(state.items)),
-    ...(notes.length > 0 ? ['', bodies === 'all' ? 'Notes:' : 'Notes (by title; read: [ids] shows a body):', ...notes] : []),
+    ...outline(tree_of(items), 0, bodies),
+    ...(has_titles ? ['', 'Notes show by title; read: [ids] shows a body.'] : []),
     ...(staged.length > 0 ? ['', `Awaiting the person's confirmation to delete: ${staged.join(', ')}`] : []),
     ...(offer === undefined ? [] : ['', `Awaiting the person's pick of items to file as issues on ${offer.repo}`]),
   ]
