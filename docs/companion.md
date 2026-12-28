@@ -100,6 +100,8 @@ Actions:
 | `bar` | `name`: `sync`, `summarize`, `proceed`, `handoff`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
 | `compact` | | Compact now |
 | `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `maxDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
+| `enforcement` | `on` | Turns enforcement on or off for the machine |
+| `unlock` | `session` | Unlocks the session; ignored, with a toast, when the session has changed to another conversation since |
 | `confirmDelete` | `uids?` | Delete, on Claude's request to delete items. `uids` are the items of the request as it was drawn; what was added to it since goes on waiting |
 | `keepDelete` | | Keep, on that request |
 | `tickIssue` | `uid, on` | Ticks an item offered as a GitHub issue |

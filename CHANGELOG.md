@@ -4,6 +4,25 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.65.0
+
+- **Enforcement, off unless you turn it on.** With it on, Claude's main session in every conversation on this machine is
+  refused when it edits a file or runs a command itself, with a line that names the role an agent does that work in.
+  Reading, starting agents, messages, the pane, questions, the web and skills stay as they are, and agents' own calls are
+  not touched. Turn it on in the pane's Session card, with `/enforcement on`, or in `/config`.
+- **Unlock this session** lets the main session edit and run commands again, from the next call until the session ends.
+  The pane, the VS Code view and `/enforcement unlock` offer it. While it holds, every view says *Unlocked since* with the
+  time, and the Session card keeps the times of all unlocks. Claude cannot unlock a session or turn enforcement off through its task tool, a
+  prompt it schedules, another session's message or the pane's saved file.
+- **A guard that breaks does not lock you out.** It refuses the call it failed on and tells you. After three failures in a
+  row it is switched off for that session, and every view and `/enforcement` say what goes through. Turning enforcement off
+  and on again puts it back to work.
+- **When the setting cannot be read, a session goes on with what it last knew**, and tells you once.
+- **The pane, the VS Code view and the commands are there when the session refuses the tasks tool.** The start stopped at the
+  refusal before, for example under a managed `allowedMcpServers`. You are told why the tool is missing, and that
+  `/reload-plugins` can bring it back.
+- **At the top of the VS Code view, something new above the cards no longer scrolls out of sight.**
+
 ## 0.64.0
 
 - **The plugin's own pane is one tree too**, in the terminal and wherever else it is drawn. Notes and decisions stand

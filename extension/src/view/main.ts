@@ -10,6 +10,7 @@ import { by_id_of, lineage } from '../../../plugin/core/ids.ts'
 import { item_title } from '../../../plugin/core/saved.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
 import { mcp_status_label, sort_servers } from '../../../plugin/core/mcp.ts'
+import { can_unlock, enforcement_lines, unlocks_text } from '../../../plugin/core/guards.ts'
 import { check_label } from '../../../plugin/core/debug.ts'
 import { offered, ref_url, related_notes, tick_issue } from '../../../plugin/core/issues.ts'
 import { is_polled } from '../../../plugin/core/watch.ts'
@@ -1011,9 +1012,51 @@ function mcp_card(pane: PaneState): HTMLElement[] {
   return [card(pane, 'mcp', 'MCP servers', tools, rows.length === 0 ? h('p', { class: 'muted' }, 'No MCP servers seen in this session.') : rows)]
 }
 
+// ---------------------------------------------------------------- enforcement
+
+// These wait for the plugin's answer instead of showing at once: a settings lock can refuse them
+function enforcement_switch(is_on: boolean): HTMLElement {
+  return button(
+    is_on ? 'Turn off' : 'Turn on',
+    () => send({ type: 'enforcement', on: !is_on }),
+    'secondary',
+    `${is_on ? 'Let every main session' : 'Refuse every main session'} on this machine ${is_on ? 'edit and run commands again' : 'its own edit and shell calls, so that agents do such work'}`,
+  )
+}
+
+// While enforcement is on: how this session stands, the unlock, and the guards that are switched off
+function enforcement_strip(pane: PaneState, now: number): HTMLElement[] {
+  const enforcement = pane.enforcement
+  if (enforcement === undefined || !enforcement.is_on) return []
+  const lines = enforcement_lines(enforcement, now)
+  const session = pane.session?.id
+  return [
+    h(
+      'section',
+      { class: `enforcement${lines.some(line => line.kind !== 'refusing') ? ' lifted' : ''}`, 'aria-label': 'Enforcement' },
+      lines.map(line => h('p', { class: line.kind === 'refusing' ? undefined : line.kind }, line.text)),
+      h(
+        'div',
+        { class: 'bar-buttons' },
+        can_unlock(enforcement) && session !== undefined && button('Unlock this session', () => send({ type: 'unlock', session }), 'secondary', 'Let this session edit and run commands itself until it ends'),
+        enforcement_switch(true),
+      ),
+    ),
+  ]
+}
+
+function enforcement_rows(pane: PaneState, now: number): HTMLElement[] {
+  if (pane.enforcement === undefined) return []
+  const times = unlocks_text(pane.unlocks ?? [], now)
+  return [
+    ...(pane.enforcement.is_on ? [] : [h('div', { class: 'session-row id-row' }, h('span', { class: 'label' }, 'Enforcement'), h('span', { class: 'value plain' }, 'off'), enforcement_switch(false))]),
+    ...(times === '' ? [] : [h('div', { class: 'session-row' }, h('span', { class: 'label' }, 'Unlocked at'), h('span', {}, times))]),
+  ]
+}
+
 // Where usage has its own card (Claude Code), the ids get a Session card of their own
-function ids_card(pane: PaneState): HTMLElement[] {
-  const rows = id_rows(pane)
+function ids_card(pane: PaneState, now: number): HTMLElement[] {
+  const rows = [...id_rows(pane), ...enforcement_rows(pane, now)]
   return rows.length > 0 ? [card(pane, 'session', 'Session', undefined, rows)] : []
 }
 
@@ -1200,7 +1243,7 @@ function draw(): void {
     return
   }
 
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), ...waiting_on_you(m.pane), tasks_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
+  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), ...enforcement_strip(m.pane, m.now), ...waiting_on_you(m.pane), tasks_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane, m.now)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
 
   if (focus_name !== undefined) {
     const again = focus_again(root, focus_name, focus_line?.dataset.line, focus_place)
@@ -1209,7 +1252,8 @@ function draw(): void {
   if (is_same_conversation) root.querySelector('.waiting-on-you ul')?.scrollTo(0, strip_scroll)
   row_presses.drawn(new Set([...root.querySelectorAll<HTMLElement>('[data-row]')].map(el => el.dataset.row ?? '')), Date.now())
   window.scrollTo(0, scroll)
-  hold_anchor(anchor)
+  // at the top of the page the reader stays there, so what comes above the cards is seen
+  if (scroll > 0) hold_anchor(anchor)
   void draw_diagrams()
   keep_resume(m.pane)
 }

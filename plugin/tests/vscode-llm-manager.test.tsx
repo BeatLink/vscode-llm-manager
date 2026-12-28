@@ -48,6 +48,8 @@ type Disk = {
   // awaited by the engine's reads and writes, so a test can hold one up
   wait?: (call: string, path: string) => Promise<void> | undefined
   has_sync: boolean
+  // the enforcement setting, as the settings menu lists it
+  is_enforced?: boolean
   // answers a git command; without it git is not found
   git?: (command: string) => { stdout: string; exitCode?: number }
 }
@@ -134,6 +136,7 @@ function refusal(disk: Disk, call: string, path: string): { deny: string } | und
 function use_disk(on: any, disk: Disk): void {
   const encoder = new TextEncoder()
   const size_of = (text: string) => encoder.encode(text).length
+  on('config.list', () => ({ value: [{ key: 'vscode-llm-manager.enforcement', value: disk.is_enforced === true }] }) as never)
   on('fs.exists', (_: unknown, e: { path: string }) => ({ value: disk.files[e.path] !== undefined || names_in(disk, e.path).length > 0 }))
   on('fs.stat', (_: unknown, e: { path: string }) => ({
     value: { kind: 'file', size: size_of(take(disk, e.path)), mtimeMs: disk.times[e.path] ?? 0, isLink: false, version: disk.times[e.path] ?? 0 },
@@ -231,7 +234,7 @@ test('the pane bar keeps Sync tasks, Summarize, Proceed, Finalize and Delete, an
   on('tool.register', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true } as never)
-  expect(commands).toEqual(['delete', 'sweep', 'pane'])
+  expect(commands).toEqual(['delete', 'sweep', 'pane', 'enforcement'])
 
   for (const surface of ['vscode', 'terminal', 'desktop', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -2179,6 +2182,35 @@ function vscode_window(on: any, disk: Disk): { posted: Saved[]; send: (actions: 
 }
 
 const posted_title = (pane: Saved | undefined) => pane?.tasks.items[0]?.title
+
+test('the VS Code view turns enforcement on and unlocks the conversation it shows, no other', async ($, on) => {
+  const disk = pane_a_and_b()
+  const { clock } = starts(on, 'A', disk)
+  const { posted, send, end } = vscode_window(on, disk)
+  on('config.set', (_: unknown, e: { value: unknown }) => ((disk.is_enforced = e.value === true), { value: disk.is_enforced }) as never)
+  on('tool.call', () => ({ result: {}, text: 'ran' }) as never)
+  const is_refused = async () => ((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)) as { deny?: string }).deny !== undefined
+  const click = async (action: unknown) => {
+    send([action])
+    await let_run()
+    await clock.advance(200)
+    await let_run()
+    return (posted.at(-1) as any).enforcement
+  }
+  await $.session.start(START)
+  await clock.advance(1)
+  await let_run()
+  expect((posted.at(-1) as any).enforcement).toEqual({ is_on: false, guards_off: [] })
+
+  expect(await click({ type: 'enforcement', on: true })).toEqual({ is_on: true, guards_off: [] })
+  expect(await is_refused()).toBe(true)
+  expect(await click({ type: 'unlock', session: 'B' })).toEqual({ is_on: true, guards_off: [] })
+  expect(await is_refused()).toBe(true)
+  expect(await click({ type: 'unlock', session: 'A' })).toEqual({ is_on: true, unlocked_at: expect.any(Number), guards_off: [] })
+  expect(await is_refused()).toBe(false)
+  expect((posted.at(-1) as any).unlocks).toHaveLength(1)
+  await end()
+})
 
 test('a click on the drawn pane reaches the VS Code view by itself, also while its prompt waits', async ($, on) => {
   const disk = pane_a_and_b()

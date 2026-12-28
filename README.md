@@ -29,6 +29,8 @@ summarize, carry on or wrap up.
   costs context until you switch it on in the pane's MCP servers card; star the ones that should
   start on. Switch one off mid-session and its tools leave the session. A usage question also offers
   switching them all off and compacting.
+- **Enforcement, if you want it.** Turned on, Claude's main session hands edits and commands to agents instead of doing
+  them itself; one press unlocks a session. It is off until you turn it on.
 - **One-click actions:** Sync tasks, Summarize, Proceed, Hand off, Finalize and Delete.
 - **It survives restarts.** The pane is saved with the conversation and comes back when you resume it.
 
@@ -60,6 +62,9 @@ summarize, carry on or wrap up.
 
 3. Restart Claude Code (or run `/reload-plugins`). The Conversation pane opens on its own in every
    session.
+
+If a message says that the tasks tool is not available, run `/reload-plugins` once. Should it name `allowedMcpServers`,
+and the reload not help, your organization's managed settings have to allow the plugin.
 
 To install from a local copy instead, point the marketplace at the folder that holds
 `.claude-plugin/marketplace.json`: `/plugin marketplace add /path/to/the/folder`.
@@ -319,6 +324,46 @@ prefix>` another one. A log of each delete is kept in `~/.local/state/claude-del
 `/sweep` lists the scratchpads, session environments and file histories left by sessions whose
 conversation is gone (no transcript in a project or in the trash, no running session, untouched for a
 day); `/sweep remove` removes them in the background and logs what it freed to the same log.
+
+### Enforcement
+
+Enforcement keeps the main session to planning and talking with you, and leaves changes to agents. It is **off** until you
+turn it on, and it is one setting for all sessions on the machine; an open session follows it from its next tool call.
+
+With it on, each edit or shell call of the main session is refused, and Claude is told which role such work belongs to:
+
+- **Refused:** `Edit`, `Write`, `NotebookEdit`, `Bash` (also in the background), `PowerShell`, a `Monitor` that runs a
+  command, and tools of MCP servers whose name says that they write files or run commands (`write_file`, `executeCode`,
+  `run_command`).
+- **Not refused:** reading and searching, starting and messaging agents, the pane, questions, the web, skills, and
+  everything an agent does.
+
+It is a guard, not a wall. These get through:
+
+- what an agent does, and an MCP tool whose name does not say what it does;
+- `EnterWorktree` and `ExitWorktree`, which make and remove a git worktree, and `SavePlugin`, which sends a plugin's folder to
+  your organization and can add its manifest;
+- the `!` commands in a skill's own text.
+
+A `claude -p` run is a main session too: with enforcement on its edits and commands are refused, and it has no unlock of its own.
+Turn enforcement off for scripts that rely on such runs.
+
+| | In the pane or the VS Code view | Typed | By hand |
+|---|---|---|---|
+| Turn it on | **Turn on** in the Session card | `/enforcement on`, or `/config` | `"enforcement": true` |
+| Turn it off | **Turn off**, at the top | `/enforcement off`, or `/config` | `"enforcement": false` |
+| Unlock one session | **Unlock this session**, at the top | `/enforcement unlock` | |
+
+By hand means in `~/.claude/settings.json`, under `pluginConfigs`, `vscode-llm-manager@vscode-llm-manager`, `options`. That
+works without the pane, also when the plugin itself is broken.
+
+An unlock holds from the next call until the session ends, through a compaction and `/reload-plugins`. A
+conversation that you resume later, or that you leave with `/clear` or `/resume`, is locked again. The views say *Unlocked since* and the
+time, and the Session card lists when the conversation was unlocked. Only you can do these: a press, or your own typing.
+
+If the check itself fails, it refuses that call and shows a notice. After three failures in a row it is switched off for that
+session, and the pane and `/enforcement` say what goes through. Turning enforcement off and on again puts it back to work. When the
+setting cannot be read, a session goes on with what it last knew, and tells you once.
 
 ### Session
 
