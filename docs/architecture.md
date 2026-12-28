@@ -67,8 +67,8 @@ conversation is deleted.
   is saved when it differs from what was last loaded or saved.
 - **A problem is shown** as a toast, once until saving works again. The next change tries again, and
   so does the end of the session.
-- **A click in the drawn pane saves by itself.** The `state.set` hook that saves every other change does
-  not hear what a button's own handler writes. The end of the session saves whatever is still unsaved.
+- **A click in the drawn pane saves by itself**, and posts the pane to the VS Code view. The `state.set` hook
+  that does both for every other change does not hear what a button's own handler writes. The end of the session saves whatever is still unsaved.
 
 **One turn at a time.** Loading a pane, changing its tasks and notes, and writing a pane file happen only
 inside `in_turn()`, which runs one after the other. All state reads of one engine dispatch answer from one

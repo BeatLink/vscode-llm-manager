@@ -22,9 +22,10 @@ body.vscode-high-contrast {
   --yellow-ink: #facc15;
 }
 
+/* clip, not hidden: a hidden overflow would make the body the box that .waiting-on-you sticks to */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -106,23 +107,9 @@ select:focus-visible {
 .card > .body {
   padding: 0 8px 8px;
 }
-.card h3 {
-  font-size: 0.85em;
-  font-weight: 600;
-  color: var(--muted);
-  margin: 8px 0 2px;
-}
 .fold {
   width: 14px;
   color: var(--muted);
-}
-.card h3.block .fold {
-  width: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: inherit;
-  color: inherit;
 }
 .tools {
   display: flex;
@@ -193,7 +180,6 @@ select:focus-visible {
   color: inherit;
 }
 
-
 /* the title and ▶ ✓ ✕ as one split button, coloured by where the item stands */
 .chip-group {
   flex: 0 1 auto;
@@ -242,8 +228,6 @@ select:focus-visible {
 /* ---------------------------------------------------------------- the tree, drawn with borders */
 
 ul.tree,
-ul.flat,
-ul.notes,
 ul.thread {
   list-style: none;
   margin: 0;
@@ -256,6 +240,8 @@ ul.tree ul.tree {
 }
 ul.tree ul.tree > li {
   position: relative;
+  /* holds the margin under its details, so the rail runs on through it */
+  display: flow-root;
   padding-left: var(--indent);
 }
 /* the branch: down from the top to the row's middle, then across */
@@ -334,35 +320,6 @@ ul.tree ul.tree > li > .row > .leaf {
 .said {
   white-space: pre-wrap;
   overflow-wrap: break-word;
-}
-
-/* ---------------------------------------------------------------- notes */
-
-ul.notes li {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 2px 8px;
-  padding: 4px 0;
-  border-top: 1px solid var(--border);
-}
-ul.notes li:first-child {
-  border-top: 0;
-}
-ul.notes .id {
-  color: var(--muted);
-  font-family: var(--vscode-editor-font-family);
-  font-size: 0.9em;
-}
-ul.notes .note-body {
-  min-width: 0;
-}
-ul.notes .badge {
-  display: inline-block;
-  font-size: 0.8em;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0 6px;
-  color: var(--muted);
 }
 
 /* ---------------------------------------------------------------- usage */
@@ -660,12 +617,6 @@ select:focus {
   text-decoration: underline;
 }
 
-ul.notes .act {
-  align-self: start;
-}
-ul.notes .id {
-  align-self: start;
-}
 .note-add {
   display: flex;
   gap: 4px;
@@ -703,9 +654,6 @@ ul.notes .id {
   margin: 0 0 8px;
 }
 
-.details-title {
-  font-weight: 600;
-}
 .details-note {
   color: var(--muted);
   font-size: 0.92em;
@@ -737,20 +685,9 @@ ul.notes .id {
   margin-bottom: 6px;
 }
 
-ul.notes .act {
-  color: var(--muted);
-  width: 1.6em;
-  border-radius: 3px;
-}
-ul.notes .act:hover {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground);
-}
-
 /* status and id are the chip's first segments */
 .chip-group > .icon,
-.chip-group > .id,
-.chip-group > .kind {
+.chip-group > .id {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -771,19 +708,6 @@ ul.notes .act:hover {
 .chip-group > .id:hover {
   background: color-mix(in srgb, currentColor 14%, transparent);
   text-decoration: none;
-}
-.chip-group > .kind {
-  font-size: 0.85em;
-}
-ul.notes li {
-  display: block;
-}
-ul.notes .chip-group {
-  margin-bottom: 4px;
-}
-ul.notes .chip-group > .act {
-  width: 1.9em;
-  border-radius: 0;
 }
 
 /* ---------------------------------------------------------------- icons */
@@ -836,14 +760,11 @@ ul.notes .chip-group > .act {
   border: 1px solid var(--chip-edge);
 }
 /* only the status segment carries the colour; the id, title and actions stay on the light ground */
-.chip-group > .icon,
-.chip-group.t-note > .kind,
-.chip-group.t-note-decision > .kind {
+.chip-group > .icon {
   background: var(--chip-fill);
 }
 .chip-group > .icon,
-.chip-group > .id,
-.chip-group > .kind {
+.chip-group > .id {
   border-right: 1px solid var(--chip-edge);
 }
 .chip-group > .act {
@@ -884,15 +805,11 @@ ul.notes .chip-group > .act {
 .chip-group.t-staged {
   --chip-hue: var(--vscode-charts-red, var(--vscode-errorForeground, #dc2626));
 }
-.chip-group.t-note-decision {
-  --chip-hue: var(--yellow);
-}
 /* the open row: its status segment in the full colour, the icon white; the edge does not change */
 .row.open .chip-group > .icon {
   background: var(--chip-hue);
   color: #fff;
 }
-
 
 /* a row runs the full width: its chip stretches, the title takes the room, so ▶ ✓ ✕ line up on the right */
 .row > .chip-group {
@@ -984,7 +901,7 @@ ul.tree ul.tree > li > .row > .leaf {
 }
 
 /* an expanded row is the header of its details card: a faint fill and the hairline frame, open at the
-   bottom where the details continue it; the details drop their own copy of the title */
+   bottom where the details continue it */
 .row.open > .chip-group {
   border: 1px solid var(--hairline);
   border-bottom: 0;
@@ -1000,9 +917,6 @@ ul.tree ul.tree > li > .row > .leaf {
   margin-top: calc((22px - var(--row)) / 2);
   border-radius: 0 0 4px 4px;
 }
-.row.open + .details > .details-title {
-  display: none;
-}
 
 /* room inside an expanded card: the description, note, thread and reply box each get space */
 .details {
@@ -1014,9 +928,6 @@ ul.tree ul.tree > li > .row > .leaf {
 .details > .reply,
 .details > form {
   margin-top: 14px;
-}
-.row.open + .details > .details-title + * {
-  margin-top: 0;
 }
 
 /* ---------------------------------------------------------------- linked entry boxes: the text box and
@@ -1176,7 +1087,7 @@ details.filter[open] > summary::after {
   height: 14px;
 }
 /* too narrow for the words: icon and number, the word in the tooltip */
-@container (max-width: 560px) {
+@container (max-width: 780px) {
   .card > header > .counts .badge .word {
     display: none;
   }
@@ -1275,12 +1186,7 @@ details.filter[open] > summary::after {
   height: 13px;
 }
 
-/* notes: the tree's rows, with their own icons */
 .s-note { color: var(--muted); }
-.s-note-decision { color: var(--vscode-charts-purple, #9333ea); }
-.notes-tree {
-  margin-bottom: 6px;
-}
 
 .hint {
   color: var(--muted);
@@ -1294,4 +1200,221 @@ details.filter[open] > summary::after {
   box-shadow: 0 0 0 1px currentColor;
   padding: 1px;
   box-sizing: content-box;
+}
+
+/* ---------------------------------------------------------------- the kinds of line: a note is muted and has a page
+   for an icon, an open decision stands in a yellow frame */
+.chip-group.t-note {
+  --chip-icon: var(--muted);
+}
+.row.k-note > .chip-group > .title {
+  color: var(--muted);
+}
+.row.k-note.open > .chip-group > .title {
+  color: inherit;
+}
+.row.k-decision > .chip-group > .icon .mdi {
+  width: 16px;
+  height: 16px;
+}
+.row.asking > .chip-group,
+.row.asking.open > .chip-group {
+  border: 1px solid var(--yellow);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--yellow) 9%, var(--vscode-editor-background, #fff));
+}
+/* a framed row's frame stands out to the left, so its icon stays in line with the rows around it */
+.row.open > .chip-group,
+.row.asking > .chip-group {
+  margin-left: -5px;
+  padding-left: 4px;
+}
+.row.open + .details {
+  margin-left: 15px;
+}
+.row.asking.open > .chip-group {
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+}
+.row.asking > .chip-group > .title {
+  font-weight: 600;
+}
+
+/* an open row shows its whole title, over more lines where it needs them; its icon, id and buttons stay on the first */
+.row.open {
+  align-items: flex-start;
+  box-sizing: border-box;
+  height: auto;
+  padding: 5px 0;
+}
+.row.open > .chev {
+  height: 22px;
+}
+ul.tree .row.open > .leaf,
+ul.tree ul.tree > li > .row.open > .leaf {
+  margin-top: 10px;
+}
+.row.open > .chip-group {
+  align-items: flex-start;
+  height: auto;
+  min-height: 22px;
+}
+.row.open > .chip-group > .icon,
+.row.open > .chip-group > .id,
+.row.open > .chip-group > .act {
+  height: 21px;
+}
+.row.open > .chip-group > .title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.row.open > .chip-group > .late {
+  margin-top: 2px;
+}
+
+/* beside a decision's title: its answer, or what there is to choose from */
+.row > .chip-group > .answer {
+  flex: 0 1 auto;
+  max-width: 45%;
+  padding-right: 6px;
+}
+.row > .chip-group > .late {
+  flex: 0 0 auto;
+  margin: 0 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.8em;
+  line-height: 15px;
+}
+
+/* ---------------------------------------------------------------- the Tasks card at a narrow width, and its two boxes */
+.tasks-head .tools {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.tasks-head .ghost {
+  white-space: nowrap;
+}
+@container (max-width: 300px) {
+  .card > header > .counts .badge {
+    gap: 2px;
+    padding: 2px 1px;
+  }
+  .card > header > .counts .mdi {
+    width: 12px;
+    height: 12px;
+  }
+}
+.note-add {
+  margin-top: 6px;
+}
+.note-add select {
+  flex: 0 0 auto;
+}
+.note-add .entry {
+  min-width: 0;
+}
+/* a narrow view: a question's title comes before its choices, and the token count goes on a line of its own */
+@media (max-width: 380px) {
+  .usage .when.split {
+    flex-wrap: wrap;
+  }
+  .row.asking > .chip-group > .answer {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- the kind filter */
+.kind-filter.on {
+  border-color: var(--vscode-focusBorder);
+  font-weight: 600;
+}
+.filtered .ghost {
+  margin-left: -5px;
+}
+.filtered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 2px 0 4px;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+/* an item above a match says where the match belongs */
+.row.context > .chip-group > .title,
+.row.context > .chip-group > .answer {
+  color: var(--muted);
+  font-size: 0.9em;
+  font-style: italic;
+}
+.row.context > .chip-group > .icon {
+  opacity: 0.6;
+}
+.filtered-tree .row.k-note:not(.context) > .chip-group > .title {
+  color: inherit;
+}
+
+/* ---------------------------------------------------------------- what waits on the person, in view while the page scrolls */
+.waiting-on-you {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--yellow);
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--yellow) 12%, var(--vscode-editor-background, #fff));
+}
+.waiting-on-you h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 2px;
+  font-size: 1em;
+  font-weight: 600;
+}
+.waiting-on-you h2 .mdi {
+  color: var(--yellow-ink);
+}
+.waiting-on-you ul {
+  list-style: none;
+  max-height: 6.6em;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+.waiting-on-you button {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 3px;
+  text-align: left;
+}
+.waiting-on-you button:hover {
+  background: color-mix(in srgb, var(--yellow) 18%, transparent);
+}
+.waiting-on-you button:focus-visible {
+  outline-offset: -1px;
+}
+.waiting-on-you .id {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.8em;
+}
+.waiting-on-you .question {
+  min-width: 0;
+  color: var(--vscode-textLink-foreground);
+  overflow-wrap: anywhere;
+}
+/* a line reached by the keyboard stops below what sticks to the top */
+html:has(.waiting-on-you) {
+  scroll-padding-top: 8em;
 }

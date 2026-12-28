@@ -23,6 +23,7 @@ import {
   USAGE_OPTIONS,
   apply,
   as_drawn,
+  drawn_item,
   auto_fold_ids,
   auto_unfold_ids,
   awaits_decision,
@@ -144,7 +145,7 @@ import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_ext
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
 import { MAX_DEPTH } from '../core/types.ts'
-import type { Applied, ContextFill, Effect, Note, NoteNode, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UsageWindow } from '../core/index.ts'
+import type { Applied, ContextFill, Effect, Note, NoteNode, Opened, Part, Fact, Item, ItemStatus, Node, NoteKind, Op, PrView, PaneFolder, Saved, Step, EarlierStore, Tasks, UpdateOp, UsageWindow } from '../core/index.ts'
 
 const HOST = CLAUDE_CODE_HOST
 const CAPS = HOST.capabilities
@@ -381,9 +382,10 @@ function set_in(list: string[], id: string, on: boolean): string[] {
   return on ? (list.includes(id) ? list : [...list, id]) : list.filter(x => x !== id)
 }
 
-// Runs what a click on the drawn pane does, then saves: the state.set hook does not hear what is changed there
+// Runs what a click on the drawn pane does, then shows it in the VS Code view and saves it: the state.set hook does not hear what is changed there
 async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promise<T> {
   const done = await click()
+  push_state($)
   await save_soon($)
   return done
 }
@@ -393,7 +395,7 @@ async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promi
 async function act($: EngineInterface, action: Action): Promise<void> {
   // an answer to a usage question also sets what the plugin does at the limit
   if (action.type === 'answer') {
-    const it = (await read($, tasks)).items.find(i => i.id === action.id)
+    const it = drawn_item((await read($, tasks)).items, action)
     if (it !== undefined && CAPS.usageBars && (it.ref?.startsWith('usage:') === true || it.ref?.startsWith('reset:') === true)) {
       await answer($, it, action.text)
       return
@@ -972,7 +974,8 @@ async function write_tasks($: EngineInterface, change: (state: Tasks) => Tasks):
     await bring_in_or_throw($)
     await change_in_turn($, change)
   })
-  // a click can wait long for its prompt to be taken, so its change is saved before
+  // a click can wait long for its prompt to be taken, so its change is shown in the view and saved before
+  push_state($)
   await save_soon($)
 }
 
@@ -1384,7 +1387,7 @@ function watch_reset($: EngineInterface, key: string, w: UsageWindow, now: numbe
           ],
           HOST.defaultAuthor,
         )
-        id = applied.lines[0]?.replace('added ', '') ?? ''
+        id = added_id(applied.lines)
         return applied.state
       })
 
@@ -1448,7 +1451,7 @@ async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): 
         ],
         HOST.defaultAuthor,
       )
-      id = applied.lines[0]?.replace('added ', '') ?? ''
+      id = added_id(applied.lines)
       return applied.state
     })
 
@@ -1467,36 +1470,43 @@ async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): 
 
 // ---------------------------------------------------------------- person's actions
 
-async function mark($: EngineInterface, id: string, status: ItemStatus): Promise<void> {
-  const state = await read($, tasks)
-  const item = state.items.find(i => i.id === id)
-
-  await write_tasks($, s => apply(s, [{ op: 'update', id, status }], HOST.defaultAuthor).state)
-  await tell($, `The person marked ${id} (${item?.title ?? ''}) ${status} in the conversation pane.`)
+// Changes the item that was drawn, wherever it is by now, and answers it as it was before; undefined once it is gone
+async function change_drawn($: EngineInterface, drawn: Item, change: Omit<UpdateOp, 'op' | 'id'>): Promise<{ item: Item; items: Item[] } | undefined> {
+  let found: { item: Item; items: Item[] } | undefined
+  await write_tasks($, s => {
+    const item = drawn_item(s.items, drawn)
+    if (item === undefined) return s
+    found = { item, items: s.items }
+    return apply(s, [{ op: 'update', id: item.id, ...change }], HOST.defaultAuthor).state
+  })
+  return found
 }
 
-async function run_task($: EngineInterface, item: Item): Promise<void> {
-  const text = start_text((await read($, tasks)).items, item)
-  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, status: 'active' }], HOST.defaultAuthor).state)
-  await $.prompt.submit({ text })
+async function mark($: EngineInterface, drawn: Item, status: ItemStatus): Promise<void> {
+  const found = await change_drawn($, drawn, { status })
+  if (found !== undefined) await tell($, `The person marked ${found.item.id} (${found.item.title}) ${status} in the conversation pane.`)
 }
 
-async function answer($: EngineInterface, item: Item, text: string): Promise<void> {
+async function run_task($: EngineInterface, drawn: Item): Promise<void> {
+  const found = await change_drawn($, drawn, { status: 'active' })
+  if (found !== undefined) await $.prompt.submit({ text: start_text(found.items, found.item) })
+}
+
+async function answer($: EngineInterface, drawn: Item, text: string): Promise<void> {
   const reply = text.trim()
 
   if (reply === '') {
     return
   }
 
-  if (item.kind === 'decision') {
-    await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, status: 'done', note: reply }], HOST.defaultAuthor).state)
-  }
+  if (drawn.kind === 'decision') await change_drawn($, drawn, { status: 'done', note: reply })
+  const found = await change_drawn($, drawn, { comment: reply, by: 'person' })
+  if (found === undefined) return
+  const { item } = found
 
   if (CAPS.usageBars && (item.ref?.startsWith('usage:') === true || item.ref?.startsWith('reset:') === true)) {
     await store_answer($, item.ref, reply)
   }
-
-  await write_tasks($, s => apply(s, [{ op: 'update', id: item.id, comment: reply, by: 'person' }], HOST.defaultAuthor).state)
 
   const said = CAPS.usageBars && item.ref?.startsWith('usage:') === true ? await usage_reply($, item, reply) : reply
   await $.prompt.submit({ text: `${item.id} (${item.title}): ${said}` })
@@ -1549,7 +1559,7 @@ async function remove_note($: EngineInterface, id: string, uid: number | undefin
   // the note that was drawn, wherever it is by now; pressed twice, it is gone the second time
   let told = ''
   await write_tasks($, s => {
-    const note = s.items.find(i => (uid === undefined ? i.id === id : i.uid === uid))
+    const note = drawn_item(s.items, { id, ...(uid === undefined ? {} : { uid }) })
     if (note?.kind !== 'note') return s
     const after = apply(s, [{ op: 'remove', id: note.id, uid: note.uid }], HOST.defaultAuthor).state
     told = removed_text(note.id, s.items, after.items)
@@ -2405,19 +2415,19 @@ export const register: Register = on => {
               </Box>
                 </>
             )}
-            {shut.has(n.id) && <Text dimColor>{`  +${descendants(n)}`}</Text>}
+            {shut.has(n.id) && n.children.length > 0 && <Text dimColor>{`  +${descendants(n)}`}</Text>}
             {controls && (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1} marginLeft={2}>
                 {linky
                   ? acts(`acts-${n.id}`, [
                       { label: '▶', act: `run/${n.id}`, run: () => run_task($, n) },
-                      { label: '✓', act: `done/${n.id}`, run: () => mark($, n.id, 'done') },
-                      { label: '✕', act: `drop/${n.id}`, run: () => mark($, n.id, 'dropped') },
+                      { label: '✓', act: `done/${n.id}`, run: () => mark($, n, 'done') },
+                      { label: '✕', act: `drop/${n.id}`, run: () => mark($, n, 'dropped') },
                     ])
                   : [
                       <Button key={`run-${n.id}`} plain dimColor label="▶" onPress={() => run_task($, n)} />,
-                      <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n.id, 'done')} />,
-                      <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n.id, 'dropped')} />,
+                      <Button key={`done-${n.id}`} plain dimColor label="✓" onPress={() => mark($, n, 'done')} />,
+                      <Button key={`drop-${n.id}`} plain dimColor label="✕" onPress={() => mark($, n, 'dropped')} />,
                     ]}
               </Box>
             )}

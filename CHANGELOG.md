@@ -4,6 +4,26 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.63.0
+
+- **Tasks, notes and decisions are one tree in the VS Code view.** A note or a decision stands under its task, and
+  the separate Notes and Decisions cards are gone. A note has a page for an icon, an open decision a yellow frame,
+  and a settled one scales, with its answer beside its title. Everything the cards could do is on the rows.
+- **Decisions that wait on you stand in a strip above the tree.** It stays in view while you scroll, and leads to the
+  question whatever is folded or filtered.
+- **A filter for notes and decisions**: everything, only notes, only open decisions, or only decisions, each under the
+  tasks they belong to.
+- **An item added after the first agent started says so** in its row: *added later*.
+- **Collapse all, Expand open and Smart expand fold a task that holds only notes** too.
+- **The keyboard keeps its place** in the view when the pane changes.
+- **A click counts for the item it was made on**, also when it waited and the ids moved since.
+- **A double press on a row's button takes one item**, not the next one too.
+- **What you typed stays with its conversation.** It showed in another one's box before.
+- **A narrow view is easier to read**: an open row shows its whole title, and the counts and boxes fit at 300 px.
+- **A click in the plugin's own pane reaches the VS Code view at once**, not with the next change.
+- The view shows everything with a plugin of 0.61 or 0.62, and the 0.62 view does with this plugin. Antigravity
+  draws the same view, so it has the one tree as well.
+
 ## 0.62.0
 
 - **A note belongs to an item of the task tree**, and its id says which: `N.2.1` lies under task `T.2`. Claude

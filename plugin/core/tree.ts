@@ -34,6 +34,12 @@ function is_under(items: Item[], id: string, ancestor: string): boolean {
   return id === ancestor || lineage(by_id_of(items), id).some(i => i.id === ancestor)
 }
 
+// The item a click names: the one that was drawn, wherever it is by now, and none once it is gone. Without a uid, the
+// one at that id.
+export function drawn_item<T extends { id: string; uid?: number }>(items: readonly T[], drawn: { id: string; uid?: number }): T | undefined {
+  return items.find(i => (drawn.uid === undefined ? i.id === drawn.id : i.uid === drawn.uid))
+}
+
 export function is_closed(status: ItemStatus): boolean {
   return status === 'done' || status === 'dropped'
 }
@@ -631,12 +637,20 @@ export function finished_branches(all: Item[]): Set<string> {
   return new Set(items.filter(i => parents.has(i.id) && !open.has(i.id)).map(i => i.id))
 }
 
+// The items that a change closed and that have nothing but notes under them
+function closed_over_notes(before: Item[], after: Item[]): string[] {
+  const was_closed = new Set(before.filter(i => is_closed(i.status)).map(i => i.id))
+  const over_notes = new Set(after.filter(i => i.kind === 'note').map(i => i.parent))
+  const over_work = new Set(without_notes(after).map(i => i.parent))
+  return after.filter(i => i.kind !== 'note' && is_closed(i.status) && !was_closed.has(i.id) && over_notes.has(i.id) && !over_work.has(i.id)).map(i => i.id)
+}
+
 // Returns newly folded ids when auto-close is on
 export function auto_fold_ids(beforeItems: Item[], afterItems: Item[], currentFolded: string[], enabled: boolean): string[] {
   if (!enabled) return currentFolded
   const before = finished_branches(beforeItems)
   const after = finished_branches(afterItems)
-  const fresh = [...after].filter(id => !before.has(id))
+  const fresh = [...[...after].filter(id => !before.has(id)), ...closed_over_notes(beforeItems, afterItems)]
   return fresh.length > 0 ? [...new Set([...currentFolded, ...fresh])] : currentFolded
 }
 
@@ -704,6 +718,18 @@ export function branches(nodes: Node[]): Node[] {
     const under = work_under(n)
     return under.length === 0 ? [] : [...(n.kind === 'note' ? [] : [n]), ...branches(under)]
   })
+}
+
+// Every item with something under it, notes counted
+export function foldable(nodes: Node[]): Node[] {
+  return nodes.flatMap(n => (n.children.length === 0 ? [] : [n, ...foldable(n.children)]))
+}
+
+// What Expand all, Collapse all and Expand open fold: nothing, all, or what is finished. A note is never unfinished, so
+// Expand open leaves the ones under open work as they are to be read: unfolded.
+export function folded_by(nodes: Node[], mode: 'expand' | 'collapse' | 'open'): Node[] {
+  if (mode === 'expand') return []
+  return mode === 'collapse' ? foldable(nodes) : foldable(nodes).filter(n => n.kind !== 'note' && is_finished(n))
 }
 
 export function descendants(n: Node): number {

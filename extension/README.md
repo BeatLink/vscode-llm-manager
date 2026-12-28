@@ -5,7 +5,7 @@ tree for your conversation: what it is doing, what is done, what waits on you. T
 tree beside the conversation, with the decisions Claude needs from you, its notes, and how much
 context and usage you have left. You can answer, comment and steer from it.
 
-![The LLM Manager view beside a Claude Code conversation](https://raw.githubusercontent.com/BeatLink/vscode-llm-manager/main/docs/images/vscode-view.png)
+![The LLM Manager view in VSCodium's sidebar](https://raw.githubusercontent.com/BeatLink/vscode-llm-manager/main/docs/images/vscode-view.png)
 
 ## You need the plugin too
 
@@ -25,12 +25,14 @@ Then run `/reload-plugins`. If the plugin is missing, the view says so and offer
 
 - **Tasks.** Every request becomes a task, its steps nest under it, and each row shows its status:
   active, waiting, open, done or dropped. A parent shows the most pressing status under it, so it
-  never reads done while work below is open. Badges count each status; a filter picks which show.
-- **Decisions.** When Claude needs you to choose, the question opens on its own with Claude's full
+  never reads done while work below is open. Badges count each status.
+- **Decisions**, in the tree under their task. When Claude needs you to choose, the question opens on its own with Claude's full
   reasoning, often a diagram or a before/after screenshot, a button per option and a box for your
   own words. Your answer goes straight to Claude, even while it is busy: the click shows at once and
-  reaches Claude when its current step ends.
-- **Notes.** Findings, with titles. Each note's id is its place in the task tree: N.2.1 lies under task T.2.
+  reaches Claude when its current step ends. A strip above the tree names every open question and stays in view.
+- **Notes**, in the tree too. Findings, with titles; a click opens the text. N.2.1 lies under task T.2.
+- **Filters.** Everything, only notes, only open decisions or only decisions, each shown with the tasks they
+  belong to; and which statuses of work to show.
 - **Work that waits.** Pull requests, CI on pushes and releases, and commands left running in the
   background appear as tasks that close on their own, from what GitHub or the exit code says.
 - **Usage.** Your context and your session and weekly limits, coloured as they near the point where

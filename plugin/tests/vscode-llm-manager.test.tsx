@@ -17,6 +17,8 @@ import { segment_of, settings_of, should_hold, tool_segment, with_tools, without
 import { ago, check_label, debug_add, debug_line, debug_path, poll_stalled } from '../core/debug.ts'
 import { ask_about_copies, delete_session, import_sessions, is_session_id, list_session_ids, load_session, make_room, open_session, remove_dead_drafts, save_session } from '../core/store.ts'
 import type { EarlierStore, Files, PaneFolder } from '../core/store.ts'
+import { EMPTY_TASKS, emptySaved } from '../core/types.ts'
+import type { Op, Saved } from '../core/types.ts'
 
 const PANE = {
   plugin: 'vscode-llm-manager',
@@ -2146,24 +2148,21 @@ test('a /clear or a /branch goes on with the pane, whose first click works; one 
   await ui.unmount()
 })
 
-test('clicks from the VS Code view for the conversation that was left are refused together', async ($, on) => {
-  const disk = pane_a_and_b()
+// A VS Code window with the extension: what the plugin posts to its view, and clicks sent from there
+function vscode_window(on: any, disk: Disk): { posted: Saved[]; send: (actions: unknown[]) => void; end: () => Promise<void> } {
   disk.files['/run/u/vscode-llm-manager/77.json'] = JSON.stringify({ v: PROTOCOL, pid: 77, folders: ['/'], extensionVersion: '0.62.0' })
-  let session = 'A'
-  const { toasts, clock } = starts(on, () => session, disk)
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'XDG_RUNTIME_DIR' ? '/run/u' : undefined }))
   on('process.hookEnv', () => ({ value: {} }))
   on('session.cwd', () => ({ value: '/' }))
   on('session.surfaces', () => ({ value: ['terminal'] }))
-  const posted: string[] = []
+  const posted: Saved[] = []
   const polls: ((actions: unknown[] | undefined) => void)[] = []
-  const send = (actions: unknown[]) => polls.at(-1)?.(actions)
   let sent = 0
   on('http.fetch', async (_: unknown, e: any) => {
     const path = String(e.url).replace('http://vscode-llm-manager', '')
     let body: unknown = {}
     if (path === '/hello') body = { v: PROTOCOL, extensionVersion: '0.62.0' }
-    if (path === '/state') posted.push(JSON.parse(e.body ?? e.init?.body).pane.tasks.items[0].title)
+    if (path === '/state') posted.push(JSON.parse(e.body ?? e.init?.body).pane)
     if (path.startsWith('/actions')) {
       const actions = await new Promise<unknown[] | undefined>(resolve => polls.push(resolve))
       if (actions === undefined) return { value: { ok: false, status: 500, headers: {}, text: '' } } as never
@@ -2171,10 +2170,58 @@ test('clicks from the VS Code view for the conversation that was left are refuse
     }
     return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify(body) } } as never
   })
+  // the links end with the test
+  const end = async () => {
+    for (const poll of polls) poll(undefined)
+    await let_run()
+  }
+  return { posted, send: actions => polls.at(-1)?.(actions), end }
+}
+
+const posted_title = (pane: Saved | undefined) => pane?.tasks.items[0]?.title
+
+test('a click on the drawn pane reaches the VS Code view by itself, also while its prompt waits', async ($, on) => {
+  const disk = pane_a_and_b()
+  const { clock } = starts(on, 'A', disk)
+  const { posted, end } = vscode_window(on, disk)
+  let take_prompt: () => void = () => undefined
+  on('prompt.submit', async (_: unknown, e: { text: string }) => {
+    await new Promise<void>(resolve => (take_prompt = resolve))
+    return { text: e.text } as never
+  })
   await $.session.start(START)
   await clock.advance(1)
   await let_run()
-  expect(posted).toEqual(['Of A'])
+  expect(posted).toHaveLength(1)
+  const settle = async () => {
+    await let_run()
+    await clock.advance(200)
+    await let_run()
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'details-T.1', ...link_to('details/T.1') })
+  await settle()
+  expect(posted.at(-1)?.expanded).toEqual(['T.1'])
+
+  const started = ui.press({ key: 'acts-T.1', ...link_to('run/T.1') })
+  await settle()
+  expect(posted.at(-1)?.tasks.items[0]?.status).toBe('active')
+  take_prompt()
+  await started
+  await ui.unmount()
+  await end()
+})
+
+test('clicks from the VS Code view for the conversation that was left are refused together', async ($, on) => {
+  const disk = pane_a_and_b()
+  let session = 'A'
+  const { toasts, clock } = starts(on, () => session, disk)
+  const { posted, send, end } = vscode_window(on, disk)
+  await $.session.start(START)
+  await clock.advance(1)
+  await let_run()
+  expect(posted.map(posted_title)).toEqual(['Of A'])
 
   session = 'B'
   send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1.1' }, { type: 'drop', id: 'T.1' }])
@@ -2190,14 +2237,12 @@ test('clicks from the VS Code view for the conversation that was left are refuse
     await clock.advance(wait)
     await let_run()
   }
-  expect(posted.at(-1)).toBe('Of B')
+  expect(posted_title(posted.at(-1))).toBe('Of B')
   send([{ type: 'done', id: 'T.1' }, { type: 'removeNote', id: 'N.1.1' }])
   await let_run()
   expect(status_in(disk.files[pane_file('B')])).toBe('done')
   expect(note_titles_in(disk.files[pane_file('B')])).toEqual([])
-  // the links end with the test
-  for (const end of polls) end(undefined)
-  await let_run()
+  await end()
 })
 
 test('after a reload from 0.61.1, which did not say whether the file was read, the file is kept and asked about', async ($, on) => {
@@ -2676,6 +2721,79 @@ test('the tree controls wrap onto more lines in a narrow pane', async ($, on) =>
     expect(await ui.find({ key: 'toggle-done' })).toBeDefined()
     await ui.unmount()
   }
+})
+
+test('Collapse all in the view folds a task that holds only notes, and Expand open folds it once it is done', () => {
+  const tasks = [[{ op: 'add', title: 'Shipped', status: 'done' }, { op: 'add', title: 'Live' }], [{ op: 'note', parent: 'T.1', text: 'One' }, { op: 'note', parent: 'T.2', text: 'Two' }]].reduce((state, ops) => apply(state, ops as Op[]).state, EMPTY_TASKS)
+  const pane = { ...emptySaved(), tasks }
+  const folded = (mode: 'expand' | 'collapse' | 'open') => pane_act(pane, { type: 'foldAll', section: 'tasks', mode }, CLAUDE_CODE_HOST).saved.folded
+  expect(folded('collapse')).toEqual(['T.1', 'T.2'])
+  expect(folded('open')).toEqual(['T.1'])
+  expect(folded('expand')).toEqual([])
+})
+
+test('Expand open leaves notes under open work unfolded', () => {
+  const tasks = [[{ op: 'add', title: 'Live' }], [{ op: 'note', parent: 'T.1', text: 'One' }], [{ op: 'note', parent: 'N.1.1', text: 'More' }]].reduce((state, ops) => apply(state, ops as Op[]).state, EMPTY_TASKS)
+  expect(pane_act({ ...emptySaved(), tasks }, { type: 'foldAll', section: 'tasks', mode: 'open' }, CLAUDE_CODE_HOST).saved.folded).toEqual([])
+})
+
+test('a click that waited counts for the item it was made on, and for none once that is gone', () => {
+  const drawn = apply(EMPTY_TASKS, [{ op: 'add', title: 'One' }, { op: 'add', title: 'Two' }, { op: 'add', kind: 'decision', title: 'Which?', options: ['a'] }]).state
+  const now = apply(drawn, [{ op: 'add', title: 'First', position: 1 }]).state
+  const press = (action: Parameters<typeof pane_act>[1], tasks = now) => pane_act({ ...emptySaved(), tasks }, action, CLAUDE_CODE_HOST)
+  const states = (pane: Saved) => pane.tasks.items.map(item => `${item.id} ${item.title} ${item.status}`)
+
+  expect(states(press({ type: 'done', id: 'T.2', uid: 2 }).saved)).toEqual(['T.1 First open', 'T.2 One open', 'T.3 Two done', 'D.4 Which? waiting'])
+  expect(states(press({ type: 'drop', id: 'T.1', uid: 1 }).saved)[1]).toBe('T.2 One dropped')
+  expect(press({ type: 'run', id: 'T.1', uid: 1 }).effects).toEqual([{ type: 'submit', text: expect.stringMatching(/^T.2 \(One\)/) }])
+  expect(press({ type: 'comment', id: 'T.1', uid: 1, text: 'Hm' }).effects).toEqual([{ type: 'submit', text: 'T.2 (One): Hm' }])
+  expect(press({ type: 'answer', id: 'D.3', uid: 3, text: 'a' }).effects).toEqual([{ type: 'submit', text: 'D.4 (Which?): a' }])
+  expect(press({ type: 'expand', id: 'T.1', uid: 1, on: true }).saved.expanded).toEqual(['T.2'])
+
+  // an earlier view sends no uid: the pane it was posted gives it, and without one the id counts
+  expect(as_drawn({ type: 'done', id: 'T.2' }, to_lists(drawn))).toEqual({ type: 'done', id: 'T.2', uid: 2 })
+  expect(states(press({ type: 'done', id: 'T.2' }).saved)[1]).toBe('T.2 One done')
+
+  const gone = confirm_delete({ ...now, pendingDelete: ['T.2'] }).state
+  for (const action of [{ type: 'done' }, { type: 'run' }, { type: 'comment', text: 'Hm' }]) {
+    const pressed = press({ ...action, id: 'T.1', uid: 1 } as Parameters<typeof pane_act>[1], gone)
+    expect(pressed.saved.tasks).toBe(gone)
+    expect(pressed.effects).toEqual([])
+  }
+})
+
+test('a click on the drawn pane that waits counts for the item it was made on', async ($, on) => {
+  const disk = new_disk({ [pane_file('A')]: JSON.stringify(pane_with('One')) })
+  starts(on, 'A', disk)
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }) as never)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  // a save holds up the move and the click, in this order
+  const held_up = hold_up()
+  disk.wait = call => (call === 'write' ? held_up.done : undefined)
+  const saved = run($, [{ op: 'note', parent: 'T.1', text: 'Saves slowly' }])
+  await let_run()
+  const moved = run($, [{ op: 'add', title: 'First', position: 1 }])
+  await let_run()
+  const pressed = ui.press({ key: 'acts-T.1', ...link_to('done/T.1') })
+  await let_run()
+  held_up.open()
+  await Promise.all([saved, moved, pressed])
+  const shown = await run($, [])
+  expect(shown).toMatch(/T.1 \[open\] First/)
+  expect(shown).toMatch(/T.2 \[done\] One/)
+  await ui.unmount()
+})
+
+test('smart expand folds a task with only notes when it is done, and a note added later leaves folds alone', () => {
+  const step = (pane: Saved, ops: Op[]) => with_tasks(pane, state => apply(state, ops).state, CLAUDE_CODE_HOST)
+  let pane = step(emptySaved(), [{ op: 'add', title: 'Live', status: 'active' }])
+  pane = step(pane, [{ op: 'note', parent: 'T.1', text: 'A finding' }])
+  expect(pane.folded).toEqual([])
+  pane = step(pane, [{ op: 'update', id: 'T.1', status: 'done' }])
+  expect(pane.folded).toEqual(['T.1'])
+  pane = step({ ...pane, folded: [] }, [{ op: 'note', parent: 'T.1', text: 'Another' }])
+  expect(pane.folded).toEqual([])
 })
 
 test('Expand open folds finished branches and opens the ones with work left', async ($, on) => {

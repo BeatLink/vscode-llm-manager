@@ -87,16 +87,16 @@ Actions:
 
 | `type` | Fields | The plugin does |
 |---|---|---|
-| `answer` | `id, text` | What a decision's option or the reply box does: settles a decision, sends the words to Claude |
-| `comment` | `id, text` | A task's comment box: records the person's words and sends them to Claude |
-| `run`, `done`, `drop` | `id` | ▶, ✓, ✕ on a row |
-| `fold`, `expand` | `id, on` | Shows or hides a row's children (`fold`) or its details (`expand`); `on` says which way, so a repeated click can't flip it back |
-| `foldAll` | `section`: `tasks` or `decisions`; `mode`: `expand`, `collapse` or `open` | Expand all, Collapse all, Expand open, per section |
-| `shut` | `section, on` | Shuts or opens a card (Tasks, Decisions, Notes, Usage) |
+| `answer` | `id, uid?, text` | What a decision's option or the reply box does: settles a decision, sends the words to Claude |
+| `comment` | `id, uid?, text` | A task's comment box: records the person's words and sends them to Claude |
+| `run`, `done`, `drop` | `id, uid?` | ▶, ✓, ✕ on a row |
+| `fold`, `expand` | `id, uid?, on` | Shows or hides a row's children (`fold`) or its details (`expand`); `on` says which way, so a repeated click can't flip it back |
+| `foldAll` | `section`: `tasks` or `decisions`; `mode`: `expand`, `collapse` or `open` | Expand all, Collapse all, Expand open: of the tree's branches, or of the details of decisions while the filter shows those |
+| `shut` | `section, on` | Shuts or opens a card (Tasks, Usage, Session, MCP servers) |
 | `addTask` | `text` | The New task box; an issue's URL, `owner/repo#12` or `#12` is imported |
 | `addNote` | `text, kind?` | The Add a note box, as a note or a decision |
-| `removeNote` | `id, uid?` | A note's ✕. `uid` is the note's own number, so the note that was drawn is removed, wherever it is by then |
-| `ref` | `id` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
+| `removeNote` | `id, uid?` | A note's bin. |
+| `ref` | `id, uid?` | Pressing an id: puts `<id> (<title>) ` into the prompt box |
 | `bar` | `name`: `sync`, `summarize`, `proceed`, `handoff`, `finalize`, `delete` | The top bar's buttons; the view asks before `delete` |
 | `compact` | | Compact now |
 | `setting` | `key, value`: `autoCompact`, `autoClose`, `showDone` (true/false); `compactDepth`, `maxDepth`, `threshold`, `weeklyThreshold` (numbers from the pane's own choices); `noteKind` | The pane's settings; a value outside the choices is ignored |
@@ -105,6 +105,10 @@ Actions:
 | `tickIssue` | `uid, on` | Ticks an item offered as a GitHub issue |
 | `fileIssues` | `repo` | Files the ticked items; ignored when the offer is now for another repository |
 | `keepIssues` | | Files none and drops the offer |
+
+`uid` is the item's own number, which never changes, while an id can be another item's by the time a waiting click is
+taken. The click counts for the item that was drawn, wherever it is by then, and for none once that is gone. The plugin
+adds the `uid` to a click that has none, from the pane it posted last.
 
 Links in the view (files and web addresses) are opened by the extension itself and never reach the
 plugin.
@@ -162,9 +166,25 @@ so a tab's label matches a listed title whole or by that cut form.
 - File links open through `vscode.open` at the line: markdown links to paths and bare absolute or
   `~/` paths, found by the plugin's own `file_refs` and resolved against the session's working
   directory; web links open in the browser.
-- Tasks and decisions fold the same way: each row has its ▸/▾, and each section's header has Expand all,
-  Collapse all and Expand open, each acting once. On Tasks, Smart expand (✓ when on; setting
-  `autoClose`) is the standing behaviour: while the agent works, a branch folds when it finishes, a
+- Tasks, decisions and notes are one tree, in the Tasks card. `src/view/lines.ts` builds it from the posted
+  items and the list of notes, and keeps the ids that were posted, since a click names an item by the id its
+  plugin knows. A note from a plugin before 0.62 holds no place, so it is drawn where 0.62 would file it. An item
+  whose parent is missing stands at the top.
+- Three kinds of row are told apart by their icon and by the letter of the id: a task has a status icon, a note
+  a page and a muted title, a decision a filled diamond with a question mark while it is open and scales once it is
+  settled. An open decision has a yellow frame. Beside a decision's title stands its answer, or, while it is open
+  and its details are closed, what there is to choose from (left out in a view under 380 px).
+- A note's row opens its text and any comments; its button is a bin, not the ✕ that drops a task, because it
+  removes the note at once. An open row shows its whole title, over more lines where needed. An item added after the
+  first agent started carries the mark *added later*.
+- **Open decisions stand above all cards**, in a yellow strip that names each one and stays at the top while the
+  page scrolls. It does not depend on the tree: folds, both filters and a shut Tasks card leave it as it is. A press
+  opens the card, the branches above the decision and its details, takes a filter off that hides it, and puts the
+  focus on it.
+- Each row has its ▸/▾, and the header has Expand all, Collapse all and Expand open, each acting once. They fold
+  every item with something under it, a task with only notes too; Expand open folds what is finished and no notes. A plugin before 0.63 leaves those out, so the
+  view sends it a `fold` for each. Smart expand (✓ when on; setting
+  `autoClose`) is the standing behaviour: while the agent works, a branch folds when it finishes (a task with only notes when it is done), a
   folded branch opens when new work lands under it (an item added, started or reopened there), and a
   new decision opens. It acts only on those changes: a fold or open row the person set stays until one
   comes, and it never opens or closes a task's details. Off, the tree stays as the person leaves it. Fold state lives in the plugin, so
@@ -174,16 +194,28 @@ so a tab's label matches a listed title whole or by that cut form.
   the ones the plugin has taken but not yet answered with a pane whose `taken` covers them, for up to
   3 s), so a pane that comes in between doesn't undo the click.
 - A status filter (a dropdown of checkboxes: active, open, waiting, done, dropped) picks which rows the
-  task tree shows; a row whose status is filtered out still shows while anything under it is shown. It
+  tree shows; a row whose status is filtered out still shows while work under it is shown. A note has no status and
+  shows where the item it lies under does. An open decision always shows. It
   is saved with the conversation (setting `hidden`); the plugin pane's Hide done follows it.
+- A kind filter beside it shows everything, only notes, only open decisions, or only decisions. A match stands under
+  the items it belongs to, which are greyed, in italics and without an arrow: they are always unfolded, and only a note's own fold counts there.
+  Their icon and buttons go by the whole item, not by what the filter shows of it. The status filter
+  does not apply meanwhile. The page keeps this filter itself, for the conversation shown and while the view is
+  hidden; another conversation starts with everything. A plugin of an earlier version would ignore it as a setting.
+- A redraw keeps the focus where it was: on the same control of the same item, or on the item's title when the
+  control is gone, or on the line that came in its place. Controls are known by the item's `uid`, since ids move. The
+  strip of open decisions keeps its scroll place. What is typed and not sent is kept for its conversation and item.
+- After a press that takes a row away (the bin, ✓ or ✕), a second one on the same spot counts for no other row for
+  0.7 seconds, and as long after the redraw that moved the rows (`src/view/memory.ts`). Presses by keyboard are not held
+  back: the focus goes to a title.
 - Auto-compact (on/off and its depth) sits in the Usage card under the context bar it frees.
 - The Tasks header is two lines. The first holds the title, with Expand all, Collapse all, Expand open,
-  Smart expand and the status filter right-aligned after it. The second holds the counts as linked badges, full width
+  Smart expand and the two filters right-aligned after it. The second holds the counts as linked badges, full width
   and of equal width: Active, Pending decision (open decisions), Waiting (on CI, a review or another outside event), Open and
   Done.
 - Each tree row reads: fold arrow (or the tree's line), the bare status icon (Material Design, 14px: a dot
-  for open, an hourglass for waiting, a check for done, a cross for dropped, a question mark for an open
-  decision, a running figure for work in progress), the full id, smaller and lighter than the title (T.1.3.2, D.2.2; a click puts it in the
+  for open, an hourglass for waiting, a check for done, a cross for dropped, a ringed question mark for a task with an open
+  decision under it, a running figure for work in progress), the full id, smaller and lighter than the title (T.1.3.2, D.2.2; a click puts it in the
   prompt), then the title. ▶ ✓ ✕ show on hover at the right.
   Titles are all one weight. A folded branch shows `+N`.
 - The icon's colour carries the state: blue for open and active work, yellow for anything waiting on

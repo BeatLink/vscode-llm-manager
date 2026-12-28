@@ -5,7 +5,7 @@ task tree, the decisions waiting on you, notes, and how much of your context and
 can steer the work from the pane too: answer decisions, comment on tasks, add tasks, and ask Claude to
 summarize, carry on or wrap up.
 
-![The pane beside a Claude Code conversation in a VS Code editor tab](docs/images/window.png)
+![The pane as a view in VSCodium's right-hand sidebar](docs/images/vscode-view.png)
 
 ## What you get
 
@@ -13,8 +13,8 @@ summarize, carry on or wrap up.
   the steps under it as it works, and marks each one active, waiting, done or dropped as things
   happen. Commit hashes, PR numbers and blockers appear beside the tasks they belong to.
 - **Decisions you answer with one click.** When Claude needs you to choose, the question appears in
-  the Decisions section with its full reasoning, often with a diagram or before/after screenshot, a
-  button per option and a box to answer in your own words. Answered decisions stay listed with what
+  the pane with its full reasoning, often with a diagram or before/after screenshot, a
+  button per option and a box to answer in your own words. Answered decisions stay where they were asked, with what
   you picked.
 - **Sibling sessions.** Claude can open a new session in its own tab and hand it tasks and notes:
   the prompt is filled in for you to send, the tasks move to the new session's pane, and the new
@@ -135,7 +135,7 @@ sample conversation, to try it in a browser.
 
 ### Tasks
 
-<img src="docs/images/overview.png" alt="The task tree and an open decision" width="440" align="right">
+<img src="docs/images/overview.png" alt="The one tree, with tasks, notes and an open decision" width="440" align="right">
 
 Each request you make becomes a top-level task, and the steps Claude takes nest under it. Every item
 has an id that reads as its place in the tree: `T.1` is the first task, `T.3.2` the second step of the
@@ -148,7 +148,9 @@ tree, so when an item is moved or deleted the ids after it shift, and Claude is 
 | ● (blue) | active, being worked on |
 | ○ | open |
 | ◐ | waiting, on you or on CI |
-| ? | an open decision |
+| ? (in the VS Code view, a filled diamond with a ?) | an open decision |
+| scales (VS Code view) | a settled decision |
+| a page (VS Code view) | a note |
 | ✓ | done |
 | ✕ | dropped |
 
@@ -171,7 +173,7 @@ Under the tree, **New task** adds a top-level task and tells Claude. The tree's 
 - **Auto-compact** (on by default): compacts the conversation after a turn that closes a task at the
   level you pick, so long sessions stay lean while the pane keeps the whole tree.
 - **Smart expand** (on by default): while Claude works, folds a branch away once everything in it is
-  done and opens a decision as soon as it is asked. Turn it off and the tree stays as you leave it.
+  done, with its notes, and opens a decision as soon as it is asked. Turn it off and the tree stays as you leave it.
 - **Collapse all / Expand all**, **Expand open** (once: open only the branches with work left) and
   **Hide done / Show done**.
 - **Nest … levels** (4 to start with): how deep items may lie below a top task. An item that Claude puts
@@ -180,7 +182,7 @@ Under the tree, **New task** adds a top-level task and tells Claude. The tree's 
 Three rules keep the tree in order. One task is active at a time, apart from the tasks above it: press ▶
 while another one is active, and Claude is asked to close that one first. Nothing nests deeper than the
 level you set. And once Claude has started an agent, each new task has to name the section it belongs to,
-and is marked as added later.
+and is marked *added later* in its row.
 
 Click a title and its details open in a bordered box under the row: its description (here with
 before/after screenshots), its note, its comments, and a box to comment on it.
@@ -226,36 +228,41 @@ is logged to `~/.claude/plugins/logs/vscode-llm-manager/<session id>.log` (and t
 Each change arrives in the conversation as a message, so Claude picks up where the work left off.
 Antigravity follows git, pull requests and CI the same way; it has no background commands to watch.
 
-### Decisions
+### Decisions and notes
 
-Every decision Claude puts to you is listed in the **Decisions** section, open ones first. An open
-decision shows Claude's full explanation (what it found, what each option means, what it recommends),
-a button per option, and a box to answer in your own words. Your answer goes straight to Claude.
+Tasks, decisions and notes are one tree in the VS Code view (and in Antigravity, which draws the same view):
+a decision or a note stands under the task it belongs to.
 
-Answered decisions stay in the list with ✓ and what you chose (or ✕ if dropped). Click one's title to
-see its options again, with your pick marked, and the reasoning behind it. Click the **Open** or
-**Settled** heading to fold that whole block away; the pane remembers it.
+**An open decision** opens by itself when it is asked (with *Smart expand* on), in a yellow frame. It shows
+Claude's full explanation (what it found, what each option means, what it recommends), a button per option,
+and a box to answer in your own words. Your answer goes straight to Claude. A yellow strip above the tree
+names every open decision and stays in view while you scroll; press one there to go to it, whatever is folded
+or filtered.
 
-<img src="docs/images/decision-settled.png" alt="A settled decision with its options, the pick marked" width="440">
+**A settled decision** keeps its place, with your answer beside its title (or crossed out if dropped). Click the
+title to see its options again, with your pick marked, and the reasoning behind it.
 
-### Notes
+<img src="docs/images/decision-settled.png" alt="A settled decision in the tree, with its options, the pick marked" width="440">
 
-Notes hold what isn't a task, such as a finding. Each one belongs to an item of the task tree, and its id
-says which: `N.2.1` lies under `T.2`. A note about the whole session lies under the first task. The Notes
-section lists them all: an icon, an id and a title, and a click on the title opens the note's text. Add
-your own from the box under the list (its first line is the title): it goes under the task it names, or
-else the active one. Remove any with ✕, with the notes under it.
+**A note** holds what isn't a task, such as a finding. It shows its title; a click opens its text. Add your own
+from the box under the tree (its first line is the title): it goes under the task it names, or else the
+active one. The bin on its row removes it, with the notes under it. A decision that was made without a question in
+the pane is a decision too, not a note. Claude records it, or you do by choosing *Decision* in the box.
 
-A decision that was made without a question in the pane is a decision too, not a note. Claude records it, or you
-do by choosing *Decision* in the box, and it stands in the Decisions section as settled.
+**The filter** in the tree's header shows everything, only notes, only open decisions, or only decisions, settled
+ones too. What it finds stands under the tasks it belongs to, which are greyed. *Show* beside it picks which statuses of
+work to show; a note shows where its task does, and an open decision always.
+
+<img src="docs/images/notes.png" alt="The filter on notes: each under its task, one opened to its text" width="440">
+
+The plugin's own pane, in the terminal and in editors without the extension, lists decisions and notes in
+sections of their own under the task tree, with the same buttons.
 
 **Panes from before 0.62** get their notes filed in the tree when they are opened. A note goes under the
 task it names if it names exactly one, and else under the first task; notes under notes stay there. A
 recorded decision becomes the answer of the open question it names, or a settled decision of its own.
 Nothing is dropped, and the file as it was is kept beside the new one as
 `<session id>.before-line-items.json`.
-
-<img src="docs/images/notes.png" alt="Notes: two findings, one opened to its text" width="440">
 
 ### Pictures, diagrams and links
 
