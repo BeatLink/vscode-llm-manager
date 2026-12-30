@@ -81,7 +81,7 @@ export function restored_pane_message(state: Tasks): string {
     '# Conversation pane, restored after a restart',
     'This is the state the person sees; keep updating it with the tasks tool.',
     '',
-    ...pane_text(state),
+    ...pane_text(state, new Set<string>(), { foldDone: true }),
   ].join('\n')
 }
 
@@ -100,14 +100,15 @@ export const COMPACT_KEEP =
 export const COMPACT_AFTER_TASK = `A task just finished. ${COMPACT_KEEP}`
 export const COMPACT_ASKED = `The person asked to compact. ${COMPACT_KEEP}`
 
-// After any compaction, the plugin's or the host's own, the pane is handed back whole
+// After any compaction, the plugin's or the host's own, the working-set pane is handed back
+// (closed subtrees folded and notes by title so compaction stays lean; read: [ids] loads any note body)
 export function compacted_pane_message(state: Tasks): string {
   return [
     '# Conversation pane, after a compaction',
     'The conversation was compacted. Its summary may have dropped things; the pane below dropped nothing. Work from it: the tasks say what is open,',
-    'the notes hold what was found and decided. Read a file again before relying on what it said, and keep saving what you learn as notes.',
+    'the notes hold what was found and decided (call read: [ids] for a note body). Read a file again before relying on what it said, and keep saving what you learn as notes.',
     '',
-    ...pane_text(state),
+    ...pane_text(state, new Set<string>(), { foldDone: true }),
   ].join('\n')
 }
 
@@ -226,7 +227,11 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
     items: { type: 'string', enum: [...GUIDE_TOPICS] },
     description: 'topics whose details to return',
   }
-  properties.read = { type: 'array', items: { type: 'string' }, description: 'ids of notes and decisions whose bodies to return' }
+  properties.read = { type: 'array', items: { type: 'string' }, description: 'ids of notes, decisions or folded tasks whose bodies or subtrees to return' }
+  properties.includeDone = {
+    type: 'boolean',
+    description: 'include all finished tasks and their closed subtrees in full instead of folding them',
+  }
   if (includeSessionId) {
     properties.sessionId = {
       type: 'string',

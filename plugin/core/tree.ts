@@ -810,19 +810,69 @@ function work_lines(n: Node, depth: number, bodies: Bodies): string[] {
   return [head, ...(full ? [...body_lines(n.description, depth), ...body_lines(n.explanation ?? '', depth)] : []), ...thread(n, depth)]
 }
 
-export function outline(nodes: Node[], depth = 0, bodies: Bodies = new Set<string>()): string[] {
-  return nodes.flatMap(n => [...(n.kind === 'note' ? note_lines(n, depth, bodies) : work_lines(n, depth, bodies)), ...outline(n.children, depth + 1, bodies)])
+// Options for projecting the pane into LLM context without shrinking what the UI stores
+export type PaneTextOptions = {
+  // Collapse closed ([done]/[dropped]) subtrees and older closed sibling runs to compact summaries
+  foldDone?: boolean
+  // How many most-recent finished sibling tasks stay visible as 1-line summaries when foldDone is on
+  keepRecentDone?: number
+}
+
+function is_requested(n: Node, bodies: Bodies): boolean {
+  return bodies !== 'all' && (bodies.has(n.id) || n.children.some(c => is_requested(c, bodies)))
+}
+
+function is_foldable_done(n: Node, bodies: Bodies): boolean {
+  return n.kind === 'task' && is_finished(n) && !is_requested(n, bodies)
+}
+
+function folded_work_line(n: Node, depth: number): string {
+  const head = work_lines(n, depth, new Set<string>())[0]!
+  const childCount = descendants(n)
+  return childCount > 0 ? `${head} [+${childCount} folded]` : head
+}
+
+export function outline(nodes: Node[], depth = 0, bodies: Bodies = new Set<string>(), options?: PaneTextOptions): string[] {
+  if (options?.foldDone !== true) {
+    return nodes.flatMap(n => [...(n.kind === 'note' ? note_lines(n, depth, bodies) : work_lines(n, depth, bodies)), ...outline(n.children, depth + 1, bodies)])
+  }
+
+  const keep = Math.max(0, options.keepRecentDone ?? 2)
+  const doneIndices = nodes.map((n, index) => (is_foldable_done(n, bodies) ? index : -1)).filter(index => index >= 0)
+  const hiddenCount = doneIndices.length >= keep + 2 ? doneIndices.length - keep : 0
+  const hiddenSet = new Set(doneIndices.slice(0, hiddenCount))
+  const firstHidden = hiddenCount > 0 ? doneIndices[0]! : -1
+  const hiddenNodes = hiddenCount > 0 ? doneIndices.slice(0, hiddenCount).map(index => nodes[index]!) : []
+
+  const lines: string[] = []
+  for (const [index, n] of nodes.entries()) {
+    if (hiddenSet.has(index)) {
+      if (index === firstHidden) {
+        const first = hiddenNodes[0]!
+        const last = hiddenNodes[hiddenNodes.length - 1]!
+        const totalItems = hiddenNodes.reduce((sum, item) => sum + 1 + descendants(item), 0)
+        lines.push(`${'  '.repeat(depth)}… ${hiddenNodes.length} earlier finished tasks (${first.id}–${last.id}, ${totalItems} items; includeDone: true or read: [id] to expand)`)
+      }
+      continue
+    }
+    if (is_foldable_done(n, bodies)) {
+      lines.push(folded_work_line(n, depth))
+      continue
+    }
+    lines.push(...(n.kind === 'note' ? note_lines(n, depth, bodies) : work_lines(n, depth, bodies)), ...outline(n.children, depth + 1, bodies, options))
+  }
+  return lines
 }
 
 // The pane as the model reads it: the tree, then what awaits the person
-export function pane_text(state: Tasks, bodies: Bodies = 'all'): string[] {
+export function pane_text(state: Tasks, bodies: Bodies = 'all', options?: PaneTextOptions): string[] {
   const { items } = to_tree(state).state
   const has_titles = bodies !== 'all' && items.some(i => i.kind === 'note' && !bodies.has(i.id))
   const staged = state.pendingDelete ?? []
   const offer = state.pendingIssues
 
   return [
-    ...outline(tree_of(items), 0, bodies),
+    ...outline(tree_of(items), 0, bodies, options),
     ...(has_titles ? ['', 'Notes show by title; read: [ids] shows a body.'] : []),
     ...(staged.length > 0 ? ['', `Awaiting the person's confirmation to delete: ${staged.join(', ')}`] : []),
     ...(offer === undefined ? [] : ['', `Awaiting the person's pick of items to file as issues on ${offer.repo}`]),

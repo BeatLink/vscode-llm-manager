@@ -2279,7 +2279,7 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.run', { tool: `mcp__vscode-llm-manager__${TOOL}` }, async ($, e) => {
-    const input = e as unknown as { ops?: Op[]; guide?: unknown; read?: unknown }
+    const input = e as unknown as { ops?: Op[]; guide?: unknown; read?: unknown; includeDone?: unknown }
     const ops = (input.ops ?? []) as Op[]
     void ensure_polling($, 'tasks call')
     const refusal = await restore_or_refuse($)
@@ -2303,7 +2303,8 @@ export const register: Register = (on, options) => {
 
     const guide = guide_lines(ops, input.guide, await guides_seen($))
     const shown = shown_notes({ written, now }, input.read)
-    const text = [...lines, ...(guide.length > 0 ? ['', ...guide] : []), '', ...pane_text(await read($, tasks), shown)].join('\n')
+    const includeDone = input.includeDone === true
+    const text = [...lines, ...(guide.length > 0 ? ['', ...guide] : []), '', ...pane_text(await read($, tasks), shown, { foldDone: !includeDone })].join('\n')
 
     return { result: text, text } as never
   })
@@ -3161,12 +3162,13 @@ export const register: Register = (on, options) => {
   if (CAPS.gitToolHooks) {
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
       const ran = await next(e)
+      const isSubagent = (e as { agentId?: string }).agentId !== undefined
 
-      // a command left running in the background gets a task that closes when it ends
+      // a command left running in the background gets a task that closes when it ends (main session only: subagents add no rows)
       const bg = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
-      const isTracked = ran.deny === undefined && ((bg !== undefined && bg !== '') || /\b(git|gh)\b/.test(e.command))
+      const isTracked = ran.deny === undefined && ((!isSubagent && bg !== undefined && bg !== '') || /\b(git|gh)\b/.test(e.command))
       if (!isTracked || (await restore_or_refuse($)) !== undefined) return ran
-      if (ran.deny === undefined && bg !== undefined && bg !== '') {
+      if (!isSubagent && ran.deny === undefined && bg !== undefined && bg !== '') {
         const said = ((e as { description?: string }).description ?? '').trim()
         const label = said !== '' ? said : `Run ${e.command.split('\n')[0]!.slice(0, 70)}`
         await write_tasks($, s => {
@@ -3185,10 +3187,10 @@ export const register: Register = (on, options) => {
         const facts = await facts_of($, steps, home)
         const hasFailed = ran.isError === true
         const before = await read($, tasks)
-        const after = track(before, steps, output, facts, hasFailed)
+        const after = track(before, steps, output, facts, hasFailed, { settleOnly: isSubagent })
 
         if (JSON.stringify(after) !== JSON.stringify(before)) {
-          await write_tasks($, s => track(s, steps, output, facts, hasFailed))
+          await write_tasks($, s => track(s, steps, output, facts, hasFailed, { settleOnly: isSubagent }))
           // a pull request this command merged is said in the conversation, as a poll's merge is
           for (const item of after.items) {
             const was = before.items.find(i => i.id === item.id)
