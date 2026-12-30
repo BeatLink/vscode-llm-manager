@@ -11,7 +11,7 @@ import type { Draft } from './issues.ts'
 import { HANDOFF_PROMPT, PROCEED_PROMPT, SUMMARIZE_PROMPT, SYNC_PROMPT, finalize_rules } from './rules.ts'
 import { rename_line } from './ids.ts'
 import { item_title, to_tree } from './saved.ts'
-import { apply, auto_fold_ids, auto_unfold_ids, cancel_delete, closed_at, confirm_delete, drawn_item, folded_by, is_closed, other_active, short, staged_uids, tree_of } from './tree.ts'
+import { DEFAULT_COMPACT_DEPTH, apply, auto_fold_ids, auto_unfold_ids, cancel_delete, closed_at, confirm_delete, drawn_item, folded_by, is_closed, other_active, short, staged_uids, tree_of } from './tree.ts'
 import type { Item, ItemStatus, NoteKind, Saved, Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
 import { RESUME_PROMPT, lean_message, pause_prompt } from './usage.ts'
@@ -79,7 +79,7 @@ export function with_tasks(saved: Saved, change: (state: Tasks) => Tasks, host: 
   let next = follow({ ...saved, tasks }, renames)
 
   const compacts = host.capabilities.autoCompact || host.capabilities.compactReminder
-  if (compacts && (next.autoCompact ?? false) && closed_at(start, tasks.items, next.compactDepth ?? 1).length > 0) {
+  if (compacts && (next.autoCompact ?? false) && closed_at(start, tasks.items, next.compactDepth ?? DEFAULT_COMPACT_DEPTH).length > 0) {
     next = { ...next, compactDue: true }
   }
   if (next.autoClose ?? true) {

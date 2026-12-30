@@ -670,16 +670,19 @@ export function auto_unfold_ids(beforeItems: Item[], afterItems: Item[], current
   return open.size === 0 ? currentFolded : currentFolded.filter(id => !open.has(id))
 }
 
+// Default auto-compact depth: 2 watches both Level-1 sections and Level-2 atomic tasks
+export const DEFAULT_COMPACT_DEPTH = 2
+
 // 1 for a top-level item, 2 for its child, and so on
 export function depth_of(items: Item[], item: Item): number {
   return 1 + lineage(by_id_of(items), item.parent).length
 }
 
-// The tasks closed by a change at the depth auto-compact watches
+// The tasks closed by a change at or above the depth auto-compact watches
 export function closed_at(before: Item[], after: Item[], depth: number): Item[] {
   const was = new Set(before.filter(i => is_closed(i.status)).map(i => i.id))
   return after.filter(
-    i => i.kind === 'task' && is_closed(i.status) && !was.has(i.id) && (depth === 0 || depth_of(after, i) === depth),
+    i => i.kind === 'task' && is_closed(i.status) && !was.has(i.id) && (depth === 0 || depth_of(after, i) <= depth),
   )
 }
 

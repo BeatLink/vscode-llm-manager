@@ -3253,10 +3253,10 @@ test('auto-compact compacts after a turn in which a task at the chosen depth clo
     { op: 'add', title: 'Other' },
   ])
 
-  // on by default, at top level
+  // on by default, up to level 2 (atomic tasks)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect((await ui.find({ key: 'auto-compact' }))?.props.label).toBe('Auto-compact: on')
-  expect((await ui.find({ key: 'compact-depth' }))?.props.value).toBe('1')
+  expect((await ui.find({ key: 'compact-depth' }))?.props.value).toBe('2')
   await ui.unmount()
 
   // closing T.1.1 and then its parent a closes a top-level task
