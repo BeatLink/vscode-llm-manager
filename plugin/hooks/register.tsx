@@ -1831,6 +1831,15 @@ async function sweep_leftovers($: EngineInterface, args: string): Promise<string
   return (ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'swept' : 'not swept')
 }
 
+// /trash lists, restores, or empties trashed conversations (scripts/delete-conversation.py --trash)
+async function manage_trash($: EngineInterface, args: string): Promise<string> {
+  const parts = args.trim().split(/\s+/).filter(Boolean)
+  const ran = await $.process
+    .run(['python3', `${$.plugin.root}/scripts/delete-conversation.py`, '--trash', ...parts], { timeoutMs: 60_000 })
+    .catch((e: unknown) => ({ exitCode: 1, stdout: '', stderr: e instanceof Error ? e.message : String(e) }))
+  return (ran.stdout || ran.stderr).trim() || (ran.exitCode === 0 ? 'done' : 'failed')
+}
+
 async function delete_conversation($: EngineInterface): Promise<void> {
   await update($, askDelete, () => false)
   $.ui.toast(await delete_session($, ''))
@@ -2194,6 +2203,11 @@ export const register: Register = (on, options) => {
         description: 'List the scratchpads, session environments and file histories left by conversations that are gone; /sweep remove removes them',
         argumentHint: '[remove]',
       })
+      await $.command.register({
+        name: 'trash',
+        description: 'List, restore, or empty deleted conversations in the trash',
+        argumentHint: '[list | restore <id> | empty [confirm]]',
+      })
     }
     await $.command.register({
       name: 'pane',
@@ -2271,6 +2285,7 @@ export const register: Register = (on, options) => {
   if (CAPS.deleteConversation) {
     on('command.run', { command: 'delete' }, async ($, e) => ({ text: await delete_session($, e.args) }))
     on('command.run', { command: 'sweep' }, async ($, e) => ({ text: await sweep_leftovers($, e.args) }))
+    on('command.run', { command: 'trash' }, async ($, e) => ({ text: await manage_trash($, e.args) }))
   }
 
   if (CAPS.autoCompact) {
