@@ -26,6 +26,16 @@ after approval. The brief is
 - X-Dev is retired. Its notifications are kept, in a small form.
 - The store size fault ([#20](https://github.com/BeatLink/vscode-llm-manager/issues/20)) is fixed first.
 
+### Amendments (2026-12-30 post-mortem redesign)
+
+After a forensic audit of three X-Tech-Laboratories sessions that burned 660M raw tokens (133.7M Opus-input-equivalent), the owner settled four architectural amendments that supersede conflicting details below:
+
+- **Strictly one-shot disposable subagents:** Once a subagent reports (`SubagentHandback` / `agent.report`), the plugin marks its `agentId` sealed and `tool.call` hard-refuses `SendMessage` targeting it. Every stage and every fix round spawns a fresh `Agent` (~12–18k cold start), eliminating 5-minute subagent cache-TTL expirations and preventing `SendMessage` from bypassing `agent.spawn` hooks.
+- **Digression Firewall:** An active atomic task's branch is frozen strictly to its planned acceptance criteria (adjacent fixes inline only when they directly block that task's build or tests). Out-of-scope discoveries go in an `Out-of-scope discoveries` report section and are parked immediately as GitHub issues, sibling handoffs, or queued `late` pane tasks.
+- **0-token `check.py` gate, 4 lanes, and 2-round cap:** Deterministic `~/.claude/scripts/check.py` (with `ui-shot.py` 2x2 composite contact sheets) acquires the machine-wide `flock` *between* builder and checker — never inside a live subagent turn — and gates `typecheck`, tests/coverage, lint, expected-files scope, and secret hygiene before `checker` spawns. Lanes are `research` (Sonnet; Opus only with stated judgement reason), `micro` (docs or `<=30` LOC localized low-risk fix: Sonnet builder & checker), `standard` (Opus builder & thin-context Opus checker), and `full`. Maximum **2 build↔check rounds** per atomic task before escalating a `decision` item to the owner.
+- **Working-Set `pane_text()` projection & Task-Boundary `/compact`:** The VS Code UI keeps full history until a section settles, but `pane_text()` returned to the model collapses `[done]`/`[dropped]` subtrees to 1-line summaries and `compacted_pane_message()` projects titles-only (never `bodies = 'all'`). Task-Boundary compaction triggers automatically via `/compact` (`$.command.run`, replacing broken `$.session.compact()`) when any **Level-2 atomic task** closes with coordinator context `> 60k`, backed by a `180k` `autoCompactWindow` ceiling (`PreCompact` save at `150k`, `idleCompaction: false`).
+- **Cumulative + OIE token accounting & circuit breakers:** Track cumulative raw tokens and Opus-input-equivalent (OIE) weight per run/session instead of `latest input + all output`; enforce per-subagent soft/hard turn and token budgets and per-session quota delta alerts.
+
 ### Words used here
 
 - **Coordinator:** the main session. It talks to the owner and hands work to agents.
@@ -389,14 +399,18 @@ that. Today the script matches the repository's name first, and the folder only 
 The stage order is data: a small JSON file beside `packs/index.json`, shown and edited in the view.
 Its name is left to the build.
 
-| Lane | Stages | For |
-| --- | --- | --- |
-| full | research, build, check, land | work that changes something |
-| short | build, check, land | a small change |
-| research only | research | a question; it ends in a note |
-| check only | check | an existing branch or pull request |
+| Lane | Stages | Models | For |
+| --- | --- | --- | --- |
+| research | research | researcher: Sonnet (Opus only with stated judgement reason) | a question; ends in a note |
+| micro | start-work.py, build, check.py, check, land | builder: Sonnet; checker: Sonnet | docs, rule/config tweaks, or `<=30` LOC localized low-risk fix |
+| standard | start-work.py, build, check.py, check, land | builder: Opus; checker: Opus (thin diff-only context after `check.py`) | normal feature or bugfix |
+| full | research, start-work.py, build, check.py, check, land | researcher: Sonnet/Opus; builder: Opus; checker: Opus | cross-cutting design, new module, migration, security/sync |
+| check only | check.py, check | checker: Opus | an existing branch or pull request |
 
-Host work uses the full or the short lane.
+Host work uses the `full` or `standard` lane.
+
+- `check.py` (0 tokens, holding the heavy-job `flock`) gates every build before `checker` spawns: if deterministic checks fail, the task bounces straight back to a fresh `builder` without spending a checker run.
+- A failed check sends the task back to build as a **brand-new disposable `builder` run** (never `SendMessage`-resuming the previous run). Maximum **2 build↔check fix rounds** per atomic task; if round 2 still fails, the plugin blocks round 3 and creates a `decision` item for the owner.
 
 - Check is never skipped for agent work that changes something. An edit the owner makes by hand,
   also through the view, is the owner's own change and does not pass the check stage.
@@ -481,6 +495,7 @@ Every report has these parts. The hook checks them at the agent's report.
 | Evidence | Output, log line or link for each claim |
 | Not checked | What was left unchecked |
 | Questions for the owner | Decisions the agent did not take |
+| Out-of-scope discoveries | Unrelated bugs, cleanups or ideas spotted outside this task's acceptance criteria (`repo`, `path:line`, evidence); never fixed on this branch and never blocks landing |
 | Landing message (builder only) | The text for the commit and the pull request, and the path of the file the builder wrote it to |
 | Files changed (builder only) | The list of files changed, and the path of the file the builder wrote it to |
 | Verdict (checker only) | Pass, or numbered findings |
@@ -843,7 +858,8 @@ settings, which adds the instructions and can block (tested live), and runs the 
 - The save turn is skipped when there has been no tool call or owner message since the last save.
 - The plugin marks the compactions it runs itself, so it does not cancel them. To a hook they look
   like a typed `/compact` (tested live).
-- After a compaction the pane is handed back, as it is today (read: `plugin/hooks/register.tsx`).
+- **Working-Set `pane_text()` projection vs. full UI history:** The VS Code extension UI retains every `[done]` and `[dropped]` task until a finished section is cleared by the owner, auto-folded by default. The text projected to the LLM by `pane_text()` collapses closed sections and `[done]`/`[dropped]` atomic tasks to single-line summaries (hiding their child run notes and steps unless explicitly queried via `read: [ids]` or `includeDone`), and `compacted_pane_message()` projects note titles only rather than dumping all note bodies (`bodies = 'all'`).
+- **Task-Boundary Compaction (primary) + 180k ceiling (safety net):** When any Level-2 atomic task closes (`done`) and coordinator context exceeds `60k`, the plugin triggers `/compact` through `$.command.run` (never `$.session.compact()`, which fails in headless editor sessions) and re-injects the folded Working-Set pane. `autoCompactWindow: 180000` (`idleCompaction: false`) acts as the hard safety ceiling, with a pre-compaction pane save triggered at `150k` (`~83%` of ceiling).
 
 **Open:** the owner reports that in the editor the pane's compaction failed with the text
 "session.compact not available in a headless session yet", while a typed `/compact` in the same
@@ -1126,6 +1142,16 @@ needs the owner's agreement.
   compaction: a `PreCompact` command hook that adds the compaction instructions and can block.
 
 ## 10. Build issues to open after approval
+
+**Status & re-sequenced rollout order (updated 2026-12-30):**
+- **Landed (v0.61.1 – v0.65.0):** Issues 1–6 (`#20`, `#23`, `#24`, `#25`, `#26`, `#27`).
+- **Immediate Token-Safety Priorities (next, ahead of remaining issues):**
+  - **Priority C1 (amends `#24` / `#30`):** Working-Set `pane_text()` folding (collapse `[done]`/`[dropped]` subtrees in LLM output, titles-only in `compacted_pane_message`) + stop subagent `Bash` commands from auto-adding `PR`/`CI`/`Run` rows into the tree.
+  - **Priority C2 (amends `#28` / `#30`):** Seal completed subagent IDs on `agent.report` and hard-refuse `SendMessage` to sealed subagents; record automatic run notes with cumulative raw + OIE token accounting; enforce per-run budget warnings/caps and the 2-round build↔check circuit breaker.
+  - **Priority C3 (amends `#22` / `#40`):** Replace `$.session.compact()` with `/compact` command execution; trigger Task-Boundary `/compact` when a Level-2 atomic task closes with coordinator context `> 60k`; add 150k ceiling pre-compaction save.
+- **Subsequent priorities:** `#29` + `#31` + `#34` + `#38` (Task Packet, 4 lanes with 0-token `check.py` gate & external `flock`, 0-token `land.py` runner), then `#32`, `#33`, `#35`, `#36`, `#37`, `#39`, `#41`.
+
+Original issue breakdown (issues 1–6 landed; issues 7–20 amended as above):
 
 In order. Each is small enough for one builder run and one checker run. "The plugin suite" is
 `claude plugin test plugin` with `claude plugin validate plugin`. "The extension checks" are
