@@ -47,8 +47,14 @@ function toast(text: string): void {
   }, 2600)
 }
 
-// Words that were not sent, kept over the pane until they are put away
+// Words that were not sent, stacked over the pane until each is put away
 function keep(text: string, said: string): void {
+  let stack = document.getElementById('undelivered-stack')
+  if (stack === null) {
+    stack = document.createElement('div')
+    stack.id = 'undelivered-stack'
+    document.body.append(stack)
+  }
   const notice = document.createElement('section')
   notice.className = 'undelivered'
   const why = document.createElement('p')
@@ -72,8 +78,12 @@ function keep(text: string, said: string): void {
       toast('Your text is selected: copy it with the keyboard.')
     },
   )
-  notice.append(why, words, button('Copy', () => void copy()), button('Put away', () => notice.remove()))
-  document.body.append(notice)
+  const dismiss = () => {
+    notice.remove()
+    if (stack !== null && stack.childElementCount === 0) stack.remove()
+  }
+  notice.append(why, words, button('Copy', () => void copy()), button('Put away', dismiss))
+  stack.append(notice)
 }
 
 function snapshot_of(x: unknown): Snapshot | undefined {

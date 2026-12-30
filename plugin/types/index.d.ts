@@ -122,7 +122,9 @@ declare module 'claude-code' {
       guardFailures: Record<string, number>
       // the conversation the pane in memory belongs to, the digests of the file texts it knows, and of the pane as last loaded or saved
       // unread: no conversation's pane was loaded, since the file could not be read, and memory holds only what was added meanwhile
-      held: { session: string; known: string[]; memory: string; unread: boolean }
+      held: { session: string; known: string[]; memory: string; unread: boolean; loading?: boolean }
+      // words the person wrote for an item that was gone when the prompt box could not be filled; kept until copied or put away
+      undelivered: Array<{ id: string; text: string; said: string }>
     }
   }
 }

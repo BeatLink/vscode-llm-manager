@@ -16,8 +16,12 @@ export const DECISION_ICON = '?'
 
 export const TITLE_MAX = 64
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 export function short(title: string, max = TITLE_MAX): string {
-  return title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
+  const parts = Array.from(GRAPHEMES.segment(title), s => s.segment)
+  if (parts.length <= max) return title
+  return `${parts.slice(0, Math.max(0, max - 1)).join('').trimEnd()}…`
 }
 
 // Moves an item to its place among its new siblings: position 1 is first; absent or past the end, last

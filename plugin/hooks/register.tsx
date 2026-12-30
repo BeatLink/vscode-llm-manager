@@ -237,8 +237,10 @@ const mcpSettings = atom({ plugin: 'vscode-llm-manager', key: 'mcpSettings' } as
 const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as const, {} as Record<string, WatchCheck>)
 // whose pane is in memory and what of it is in its file; it outlives a reload of the plugin, as the pane does
 const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false, loading: false })
+// words the person wrote for an item that was gone when the prompt box could not be filled; kept until copied or put away
+const undelivered = atom({ plugin: 'vscode-llm-manager', key: 'undelivered' } as const, [] as Array<{ id: string; text: string; said: string }>)
 // the atoms the saved pane leaves out: a write to one saves nothing
-const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', ...ENFORCEMENT_UNSAVED])
+const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', 'undelivered', ...ENFORCEMENT_UNSAVED])
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
@@ -574,11 +576,19 @@ async function run_effects($: EngineInterface, effects: Effect[]): Promise<void>
   }
 }
 
-// Puts words that were not sent into the prompt box, or into the message itself where there is no box to fill
+// Puts words that were not sent into the prompt box, or keeps them in the pane until copied or put away
+let nextUndelivered = 0
+
 async function give_back($: EngineInterface, text: string, said: string): Promise<void> {
   const { text: draft } = await $.prompt.read().catch(() => ({ text: '' }))
   const { isFilled } = await $.prompt.fill({ text: draft.trim() === '' ? text : `\n${text}`, mode: 'append' }).catch(() => ({ isFilled: false }))
-  $.ui.toast(isFilled ? `${said} It is in the prompt box.` : `${said} You wrote: ${text}`, { timeoutMs: isFilled ? 10_000 : 60_000 })
+  if (isFilled) {
+    $.ui.toast(`${said} It is in the prompt box.`, { timeoutMs: 10_000 })
+    return
+  }
+  const id = String(++nextUndelivered)
+  await update($, undelivered, list => [...list, { id, text, said }])
+  $.ui.toast(`${said} You wrote: ${text}`, { timeoutMs: 60_000 })
 }
 
 // gh, for core/issues.ts
@@ -1636,12 +1646,13 @@ async function take_usage($: EngineInterface, windows: readonly UsageWindow[]): 
 
 // A press that takes a row away brings the next one to its place, where the second half of a double press would hit it
 const row_presses = new RowPresses()
-// A press here tells no pointer, so a row's place in the tree stands for it; the answers of all questions count as one place
-const ANSWER_PLACE = -1
 
-async function is_meant($: EngineInterface, drawn: Item, place: number, away: boolean): Promise<boolean> {
-  const press = { item: String(drawn.uid), at: await $.clock.now().catch(() => Date.now()), x: 0, y: place * 100 }
-  if (!row_presses.accepts(press)) return false
+async function is_meant($: EngineInterface, drawn: Item, place: number, away: boolean, column = 0): Promise<boolean> {
+  const press = { item: String(drawn.uid), at: await $.clock.now().catch(() => Date.now()), x: column * 100, y: place * 100 }
+  if (!row_presses.accepts(press)) {
+    $.ui.toast('Ignored a quick second press on a row that just moved here; press again if you meant it.')
+    return false
+  }
   if (away) row_presses.takes_away(press)
   return true
 }
@@ -1768,16 +1779,19 @@ async function go_to($: EngineInterface, drawn: Item): Promise<void> {
 async function delete_tasks($: EngineInterface, uids: number[]): Promise<void> {
   let deleted: Item[] = []
   let told = ''
-  // before the rest renumbers into the ids that go
-  const { items } = await read($, tasks)
-  const gone = new Set(items.filter(i => uids.includes(i.uid!)).map(i => i.id))
-  await update($, expanded, list => list.filter(id => !gone.has(id)))
-  await update($, folded, list => list.filter(id => !gone.has(id)))
-  await write_tasks($, s => {
-    const done = confirm_delete(s, uids)
-    deleted = done.deleted
-    told = deleted_text(deleted, s.items, done.state.items)
-    return done.state
+  await in_turn($, async () => {
+    await bring_in_or_throw($)
+    // before the rest renumbers into the ids that go
+    const { items } = await read($, tasks)
+    const gone = new Set(items.filter(i => uids.includes(i.uid!)).map(i => i.id))
+    await update($, expanded, list => list.filter(id => !gone.has(id)))
+    await update($, folded, list => list.filter(id => !gone.has(id)))
+    await change_in_turn($, s => {
+      const done = confirm_delete(s, uids)
+      deleted = done.deleted
+      told = deleted_text(deleted, s.items, done.state.items)
+      return done.state
+    })
   })
   if (deleted.length > 0) {
     await tell($, told)
@@ -2036,8 +2050,6 @@ async function claim_handoff($: EngineInterface, token: string): Promise<string>
   dbg($, 'handoff', `${token}: claimed from session ${h.from}`)
   return handoff_context(h, await read($, tasks), ids, h.prompt.trim().length > PREFILL_MAX)
 }
-
-// ---------------------------------------------------------------- hooks
 
 // ---------------------------------------------------------------- the tasks tool
 
@@ -2543,9 +2555,9 @@ export const register: Register = (on, options) => {
       return <Image key={`media-${at}`} source={{ file: got.png, format: 'png' }} columns={columns} rows={rows} alt={label} />
     }
 
+    const refer_to = (n: Item) => $.prompt.fill({ text: `${n.id} (${item_title(n)}) `, mode: 'insert' })
     // A pane text as markdown, its pictures and diagrams drawn apart (see core/media.ts); a path to a
     // picture is drawn as the picture, any other file gets a button that opens it
-    const refer_to = (n: Item) => $.prompt.fill({ text: `${n.id} (${item_title(n)}) `, mode: 'insert' })
     const rich = (key: string, text: string, dim = false) =>
       parts(text).map((p, k) => {
         const at = `${key}-${k}`
@@ -2648,7 +2660,7 @@ export const register: Register = (on, options) => {
       staged.includes(n.id) ? 'error' : is_closed(n.status) ? undefined : awaits_decision(n) ? 'warning' : 'suggestion'
 
     const uid_of = (item: Item) => String(item.uid ?? item.id)
-    const reply_box = (item: Item) => (
+    const reply_box = (item: Item, place: number) => (
       <Box key={`reply-${uid_of(item)}`} flexDirection="column" gap={1}>
         {item.options.length > 0 && (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -2657,7 +2669,7 @@ export const register: Register = (on, options) => {
                 key={`pick-${uid_of(item)}-${i}`}
                 variant={i === 0 ? 'primary' : 'secondary'}
                 label={o}
-                onPress={async () => ((await is_meant($, item, ANSWER_PLACE, true)) ? answer($, item, o) : undefined)}
+                onPress={async () => ((await is_meant($, item, place, true, 1)) ? answer($, item, o) : undefined)}
               />
             ))}
           </Box>
@@ -2707,7 +2719,7 @@ export const register: Register = (on, options) => {
     )
 
     // What a row opens to
-    const details = (n: Node): RenderChildren => {
+    const details = (n: Node, place: number): RenderChildren => {
       const title = item_title(n)
       if (n.kind === 'note') {
         return [
@@ -2728,7 +2740,7 @@ export const register: Register = (on, options) => {
         ...(ref_url(n.ref) === undefined ? [] : rich(`ref-${n.id}`, `[${n.ref}](${ref_url(n.ref)})`, true)),
         ...(n.explanation === undefined || n.explanation.trim() === '' ? [] : rich(`explain-${n.id}`, n.explanation)),
         ...thread(n),
-        !is_closed(n.status) && reply_box(n),
+        !is_closed(n.status) && reply_box(n, place),
       ]
     }
 
@@ -2867,7 +2879,11 @@ export const register: Register = (on, options) => {
         const folded_more = folding === 'folded' ? `  +${more}` : ''
         // the title and the answer get what the row leaves them, so they never run under the controls
         const controls_width = controls.length === 0 ? 0 : 2 * controls.length + 1
-        const room = Math.max(LEAST_TITLE, tree_width - STEP * (guide.length + 1) - 3 - n.id.length - 1 - folded_more.length - controls_width)
+        const raw_room = tree_width - STEP * (guide.length + 1) - 3 - n.id.length - 1 - folded_more.length - controls_width
+        const wrap_title = raw_room < LEAST_TITLE
+        const room = wrap_title
+          ? Math.max(LEAST_TITLE, tree_width - STEP * (body.length + 1) - 1)
+          : Math.max(LEAST_TITLE, raw_room)
         const late = n.late === true && room >= 40 ? '  added later' : ''
         const answered = isOpen ? '' : answer_words(n)
         const title = item_title(n)
@@ -2877,6 +2893,25 @@ export const register: Register = (on, options) => {
         const words = answered === '' || beside < 6 ? '' : short(answered, beside)
         const press = async ({ away, run }: RowAct) => ((await is_meant($, n, place, away)) ? run() : undefined)
         const leaf = folding === 'none'
+        const title_min = Math.min(Array.from(label).length, LEAST_TITLE)
+        const title_control = linky ? (
+          <Markdown
+            key={`details-${n.id}`}
+            text={(() => {
+              const link = `[${md_escape(label)}](${ACT}/details/${n.id})`
+              return n.status === 'dropped' ? `~~${link}~~` : lasts.length === 0 ? `**${link}**` : link
+            })()}
+            dimColor={isDim}
+            pressableLinks={[`${ACT}/details/${n.id}`]}
+            onLinkPress={() => toggle(n.id)}
+          />
+        ) : (
+          <Button key={`details-${n.id}`} plain dimColor={isDim} label={label} onPress={() => toggle(n.id)}>
+            <Text bold={lasts.length === 0} color={is_context ? undefined : title_color(n)} dimColor={isDim} strikethrough={n.status === 'dropped'} wrap="truncate-end">
+              {label}
+            </Text>
+          </Button>
+        )
 
         return [
           <Box key={`row-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
@@ -2899,18 +2934,11 @@ export const register: Register = (on, options) => {
                     { label: n.id, act: `ref/${n.id}`, run: () => refer_to(n) },
                   ])}
                 </Box>
-                <Box flexShrink={1} minWidth={0} overflow="hidden">
-                  <Markdown
-                    key={`details-${n.id}`}
-                    text={(() => {
-                      const link = `[${md_escape(label)}](${ACT}/details/${n.id})`
-                      return n.status === 'dropped' ? `~~${link}~~` : lasts.length === 0 ? `**${link}**` : link
-                    })()}
-                    dimColor={isDim}
-                    pressableLinks={[`${ACT}/details/${n.id}`]}
-                    onLinkPress={() => toggle(n.id)}
-                  />
-                </Box>
+                {!wrap_title && (
+                  <Box flexShrink={1} minWidth={title_min} overflow="hidden">
+                    {title_control}
+                  </Box>
+                )}
               </Box>
             ) : (
               // the drawing makes a column of a fragment, so the row's parts stand in a Box of their own
@@ -2918,21 +2946,19 @@ export const register: Register = (on, options) => {
                 <Box flexShrink={0} marginRight={1}>
                   <Button key={`ref-${n.id}`} plain dimColor label={n.id} onPress={() => refer_to(n)} />
                 </Box>
-                <Box flexShrink={1} minWidth={0} overflow="hidden">
-                  <Button key={`details-${n.id}`} plain dimColor={isDim} label={label} onPress={() => toggle(n.id)}>
-                    <Text bold={lasts.length === 0} color={is_context ? undefined : title_color(n)} dimColor={isDim} strikethrough={n.status === 'dropped'} wrap="truncate-end">
-                      {label}
-                    </Text>
-                  </Button>
-                </Box>
+                {!wrap_title && (
+                  <Box flexShrink={1} minWidth={title_min} overflow="hidden">
+                    {title_control}
+                  </Box>
+                )}
               </Box>
             )}
-            {words !== '' && (
+            {!wrap_title && words !== '' && (
               <Box key={`answer-${n.id}`} flexShrink={1} minWidth={0} marginLeft={1} overflow="hidden">
                 <Text dimColor wrap="truncate-end">{words}</Text>
               </Box>
             )}
-            {late !== '' && <Text dimColor>{late}</Text>}
+            {!wrap_title && late !== '' && <Text dimColor>{late}</Text>}
             {folded_more !== '' && <Text dimColor>{folded_more}</Text>}
             {controls.length > 0 && (
               <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} gap={1} marginLeft={2}>
@@ -2942,6 +2968,22 @@ export const register: Register = (on, options) => {
               </Box>
             )}
           </Box>,
+          ...(wrap_title
+            ? [
+                <Box key={`row-title-${n.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
+                  {rail(`title-guide-${n.id}`, body)}
+                  <Box width={STEP} flexShrink={0} />
+                  <Box flexShrink={1} minWidth={title_min} overflow="hidden">
+                    {title_control}
+                  </Box>
+                  {words !== '' && (
+                    <Box key={`answer-${n.id}`} flexShrink={1} minWidth={0} marginLeft={1} overflow="hidden">
+                      <Text dimColor wrap="truncate-end">{words}</Text>
+                    </Box>
+                  )}
+                </Box>,
+              ]
+            : []),
           ...(isOpen
             ? [
                 // indented to the row's title column; the border, not a guide line, marks it as the row's
@@ -2958,7 +3000,7 @@ export const register: Register = (on, options) => {
                     borderStyle="round"
                     borderColor={is_open_decision(n) ? 'warning' : HALON.border}
                   >
-                    {details(n)}
+                    {details(n, place)}
                   </Box>
                 </Box>,
               ]
@@ -3012,12 +3054,35 @@ export const register: Register = (on, options) => {
     ) : undefined
     const unlock_times = unlocks_text(await unlocks_made($), now)
 
+    const kept_words = await read($, undelivered)
+    const undelivered_strip =
+      kept_words.length > 0 ? (
+        <Box key="undelivered-list" flexDirection="column" gap={1}>
+          {kept_words.map(entry => (
+            <Box key={`undelivered-${entry.id}`} flexDirection="column" gap={1} borderStyle="round" borderColor="warning" backgroundColor={HALON.card} paddingX={2} paddingY={1}>
+              <Text color="warning">{entry.said}</Text>
+              <Text>{entry.text}</Text>
+              <Box flexDirection="row" gap={1}>
+                <Button key={`undelivered-copy-${entry.id}`} variant="secondary" label="Copy" onPress={() => copy_text($, entry.text, 'your text')} />
+                <Button
+                  key={`undelivered-dismiss-${entry.id}`}
+                  variant="secondary"
+                  label="Put away"
+                  onPress={() => update($, undelivered, list => list.filter(x => x.id !== entry.id))}
+                />
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      ) : undefined
+
     if (e.surface === 'vscode' && link.linked && !here) {
       return (
         <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
           <Text>This conversation's pane is in the LLM Manager view, in the right-hand sidebar.</Text>
           {mismatch}
           {enforcement_strip}
+          {undelivered_strip}
           <Box flexDirection="row" gap={1}>
             <Button key="show-here" variant="secondary" label="Show it here too" onPress={async () => (await update($, showHere, () => true), await place_pane($))} />
           </Box>
@@ -3040,6 +3105,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
         {offer}
         {mismatch}
+        {undelivered_strip}
         {e.surface === 'vscode' && link.linked && here && (
           <Box key="companion-here" flexDirection="row" gap={1} alignItems="center">
             <Text dimColor>Also in the LLM Manager view.</Text>
