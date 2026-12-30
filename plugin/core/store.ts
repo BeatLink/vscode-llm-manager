@@ -97,7 +97,8 @@ async function with_draft<T>(files: Files, path: string, text: string, place: (d
     await files.write(draft, text)
     return await place(draft)
   } catch (error) {
-    await files.remove(draft).catch(() => undefined)
+    // non-blocking cleanup so a hung filesystem does not stall the error path a second time
+    void files.remove(draft).catch(() => undefined)
     throw error
   }
 }
