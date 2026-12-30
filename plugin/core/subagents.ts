@@ -31,6 +31,7 @@ export type ActiveSubagent = {
   model: string
   taskId?: string
   noteUid?: number
+  worktreeTop?: string
   startedAt: number
   toolCalls: number
   rawTokens: number

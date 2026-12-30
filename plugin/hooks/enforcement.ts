@@ -37,6 +37,10 @@ export function load_enforcement(options: Readonly<Record<string, unknown>>): vo
   lastEnforced = options.enforcement === true
 }
 
+export function is_enforcement_on(): boolean {
+  return lastEnforced
+}
+
 // How long one answer is waited for, so a call never hangs on the settings
 const ANSWER_WAIT_MS = 2_000
 
