@@ -358,6 +358,11 @@ export function apply(state: Tasks, ops: Op[], defaultAuthor: CommentAuthor = 'c
         options: op.options ?? [],
         ...(op.explanation === undefined || op.explanation === '' ? {} : { explanation: op.explanation }),
         ...(watched !== undefined ? { ref: watched } : op.ref === undefined ? {} : { ref: op.ref }),
+        ...(op.repository === undefined || op.repository.trim() === '' ? {} : { repository: op.repository.trim() }),
+        ...(op.issue === undefined || op.issue.trim() === '' ? {} : { issue: op.issue.trim() }),
+        ...(op.ruleSections === undefined || op.ruleSections.length === 0
+          ? {}
+          : { ruleSections: op.ruleSections.map(s => s.trim()).filter(Boolean) }),
         ...(is_late ? { late: true as const } : {}),
       }
       const other = made.status === 'active' ? other_active([...items, { ...made, id: 'new' }], { ...made, id: 'new' }) : undefined
@@ -411,10 +416,19 @@ export function apply(state: Tasks, ops: Op[], defaultAuthor: CommentAuthor = 'c
         lines.push(`not watched: ${op.watch} (give pr:owner/repo#12, run:owner/repo/<id>, ci:owner/repo@<sha or tag>, issue:owner/repo#12, or a pull request, run or issue URL)`)
       }
       const waits = watched !== undefined && !watched.startsWith('issue:')
-      const { ref: _old, ...rest } = target
+      const { ref: _old, repository: _oldRepo, issue: _oldIssue, ruleSections: _oldSections, ...rest } = target
+      const nextRepo = op.repository === undefined ? target.repository : op.repository.trim() === '' ? undefined : op.repository.trim()
+      const nextIssue = op.issue === undefined ? target.issue : op.issue.trim() === '' ? undefined : op.issue.trim()
+      const nextSections =
+        op.ruleSections === undefined
+          ? target.ruleSections
+          : op.ruleSections.map(s => s.trim()).filter(Boolean)
       const changed: Item = {
-        ...(op.watch === '' ? rest : target),
-        ...(watched === undefined ? {} : { ref: watched }),
+        ...rest,
+        ...(op.watch === '' ? {} : watched !== undefined ? { ref: watched } : target.ref === undefined ? {} : { ref: target.ref }),
+        ...(nextRepo === undefined ? {} : { repository: nextRepo }),
+        ...(nextIssue === undefined ? {} : { issue: nextIssue }),
+        ...(nextSections === undefined || nextSections.length === 0 ? {} : { ruleSections: nextSections }),
         title: op.title ?? target.title,
         description: op.description ?? target.description,
         status: op.status ?? (waits && !is_closed(target.status) ? 'waiting' : target.status),
