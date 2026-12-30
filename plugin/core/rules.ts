@@ -187,7 +187,13 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
             description: `delete: items to delete (guide: delete); file: items to offer as issues${handoff ? '; handoff: tasks and notes to hand over' : ''}`,
           },
           repo: { type: 'string', description: 'file: owner/repo (guide: issues)' },
-          issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues)' },
+          repository: { type: 'string', description: "add/update: repository path or owner/repo for this task and its agents; '' clears" },
+          issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues); add/update: linked issue' },
+          ruleSections: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'add/update: rule pack sections to deliver to agents running on this task (e.g. ["code", "tests"])',
+          },
           parent: {
             type: 'string',
             description: "add: the item that triggered it; note: the item it belongs to, '' for the whole session; update: move under it, '' for top level",

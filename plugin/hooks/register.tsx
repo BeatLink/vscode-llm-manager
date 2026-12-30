@@ -172,15 +172,22 @@ import {
   prefill,
   sibling_url,
   stale_handoffs,
+  first_line_task_id,
+  format_delivered_rules,
   is_branch_move_command,
   judge_shell_command,
   judge_write_path,
   parent_dir_of,
+  parse_start_work_output,
   role_of,
   shell_command_of,
   spawn_refusal,
+  task_repository,
+  task_rule_sections,
+  top_task,
   work_of,
   worktree_from_prompt,
+  worktree_slug,
   write_target_path,
 } from '../core/index.ts'
 import type { FileOp, Guard, GuardedCall, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
@@ -472,6 +479,35 @@ async function has_role_files($: EngineInterface): Promise<boolean> {
     $.fs.exists(`${home}/.claude/scripts/land.py`).catch(() => false),
   ])
   return hasLander && hasLandScript
+}
+
+const lastCoordinatorRepo = new Map<string, string>()
+
+async function resolve_agent_rules($: EngineInterface, role: string, repoPath: string, sections: readonly string[]): Promise<string> {
+  const home = await home_of($).catch(() => '')
+  if (home === '') return ''
+  const script = `${home}/.claude/scripts/agent_rules.py`
+  if (!(await $.fs.exists(script).catch(() => false))) return ''
+  const ran = await $.process.run(['python3', '-I', script, role, repoPath, ...sections], { timeoutMs: 5_000 }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return ''
+  return ran.stdout.trim()
+}
+
+async function mark_rules_delivered($: EngineInterface, sid: string): Promise<void> {
+  if (sid === '') return
+  const home = await home_of($).catch(() => '')
+  if (home === '') return
+  await $.fs.write(`${home}/.claude/state/rules-delivered/${sid}`, '1\n').catch(() => undefined)
+}
+
+async function prepare_builder_worktree($: EngineInterface, repoPath: string, taskId: string, title: string): Promise<string | undefined> {
+  const home = await home_of($).catch(() => '')
+  if (home === '') return undefined
+  const script = `${home}/.claude/scripts/start-work.py`
+  if (!(await $.fs.exists(script).catch(() => false))) return undefined
+  const ran = await $.process.run(['python3', '-I', script, repoPath, worktree_slug(taskId, title)], { timeoutMs: 15_000 }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return undefined
+  return parse_start_work_output(ran.stdout).worktree
 }
 
 async function git_top_level($: EngineInterface, dir: string): Promise<string | undefined> {
@@ -2538,7 +2574,26 @@ export const register: Register = (on, options) => {
     const guide = guide_lines(ops, input.guide, await guides_seen($))
     const shown = shown_notes({ written, now }, input.read)
     const includeDone = input.includeDone === true
-    const text = [...lines, ...(guide.length > 0 ? ['', ...guide] : []), '', ...pane_text(await read($, tasks), shown, { foldDone: !includeDone })].join('\n')
+    const afterState = await read($, tasks)
+    // Deliver the coordinator's rule pack once whenever the top task's repository is set or changes (#29)
+    let coordPack = ''
+    const topRepo = top_task(afterState.items)?.repository
+    if (topRepo !== undefined && topRepo !== '') {
+      const sid = await $.session.id().catch(() => '')
+      const key = sid || 'default'
+      if (lastCoordinatorRepo.get(key) !== topRepo) {
+        lastCoordinatorRepo.set(key, topRepo)
+        const packText = await resolve_agent_rules($, 'coordinator', topRepo, [])
+        if (packText !== '') coordPack = format_delivered_rules(packText)
+      }
+    }
+    const text = [
+      ...lines,
+      ...(guide.length > 0 ? ['', ...guide] : []),
+      ...(coordPack !== '' ? ['', coordPack] : []),
+      '',
+      ...pane_text(afterState, shown, { foldDone: !includeDone }),
+    ].join('\n')
 
     return { result: text, text } as never
   })
@@ -2554,16 +2609,24 @@ export const register: Register = (on, options) => {
       const role = typeof e.subagentType === 'string' ? e.subagentType : 'agent'
       const rawPrompt = typeof e.prompt === 'string' ? e.prompt : ''
 
-      // Role-only starts and Fable refusal when enforcement is on (#28)
+      // Role-only starts, Fable refusal (#28), and first-line task ID requirement (#29) when enforcement is on
       await refresh_enforcement($).catch(() => undefined)
-      if (is_enforcement_on()) {
+      const enforced = is_enforcement_on()
+      const roleFilesPresent = enforced ? await has_role_files($) : false
+      if (enforced) {
         const requestedModel = typeof (e as { model?: unknown }).model === 'string' ? String((e as { model?: unknown }).model) : undefined
-        const roleFilesPresent = await has_role_files($)
         const roleRefusal = spawn_refusal(role, requestedModel, roleFilesPresent)
         if (roleRefusal !== undefined) return { deny: roleRefusal } as never
+        if (roleFilesPresent && state.items.length > 0) {
+          const firstTask = first_line_task_id(rawPrompt)
+          if (firstTask === undefined || !state.items.some(i => i.id === firstTask)) {
+            return { deny: 'Refused: name a valid task id on the first line of the agent prompt (e.g. "Task: T.1.1").' } as never
+          }
+        }
       }
 
-      const promptTask = task_id_from_prompt(rawPrompt)
+      const firstTask = first_line_task_id(rawPrompt)
+      const promptTask = firstTask ?? task_id_from_prompt(rawPrompt)
       const resolvedTask = (promptTask !== undefined && state.items.some(i => i.id === promptTask) ? promptTask : undefined) ?? working_item(state.items)?.id
 
       // 2-round build↔check circuit breaker: refuse another builder run while its decision waits on the owner
@@ -2572,8 +2635,32 @@ export const register: Register = (on, options) => {
         if (breaker !== undefined) return { deny: builder_blocked_text(resolvedTask, breaker.id) } as never
       }
 
+      // Resolve task repository, rule sections, optional builder worktree via start-work.py, and deliver rules (#29)
+      const taskItem = resolvedTask === undefined ? undefined : state.items.find(i => i.id === resolvedTask)
+      const repoPath = task_repository(state.items, resolvedTask) ?? ((await $.session.cwd().catch(() => '')) || undefined)
+      const sections = task_rule_sections(state.items, resolvedTask)
+      let worktreeTop = worktree_from_prompt(rawPrompt)
+      let promptBody = rawPrompt
+      if (role === 'builder' && worktreeTop === undefined && repoPath !== undefined && resolvedTask !== undefined) {
+        const prepared = await prepare_builder_worktree($, repoPath, resolvedTask, taskItem?.title ?? resolvedTask)
+        if (prepared !== undefined && prepared !== '') {
+          worktreeTop = prepared
+          const [firstLine = '', ...restLines] = rawPrompt.split('\n')
+          promptBody = [firstLine, `Worktree: ${prepared}`, ...restLines].join('\n')
+        }
+      }
+      let rulesBlock = ''
+      if (repoPath !== undefined) {
+        const rulesText = await resolve_agent_rules($, role, repoPath, sections)
+        if (rulesText !== '') {
+          rulesBlock = format_delivered_rules(rulesText)
+          await mark_rules_delivered($, sid)
+        }
+      }
+
       if (agent_started(state) !== state) await write_tasks($, agent_started).catch(error => dbg($, 'agent', `the start was not noted: ${reason_of(error)}`))
-      const spawned = await next({ ...e, prompt: `${subagent_brief(state)}\n\n${rawPrompt}` })
+      const finalPrompt = [subagent_brief(state), promptBody, ...(rulesBlock === '' ? [] : [rulesBlock])].join('\n\n')
+      const spawned = await next({ ...e, prompt: finalPrompt })
       const out = spawned as { agentId?: string; id?: string; model?: string } | undefined
       const spawnedId = typeof out?.agentId === 'string' && out.agentId !== '' ? out.agentId : typeof out?.id === 'string' && out.id !== '' ? out.id : ''
       if (spawnedId !== '') {
@@ -2598,7 +2685,7 @@ export const register: Register = (on, options) => {
           model,
           taskId: resolvedTask,
           noteUid,
-          worktreeTop: worktree_from_prompt(rawPrompt),
+          worktreeTop,
           startedAt: now,
           toolCalls: 0,
           rawTokens: 0,

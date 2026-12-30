@@ -150,6 +150,80 @@ export function worktree_from_prompt(prompt: string): string | undefined {
   return match?.[1]
 }
 
+// ---------------------------------------------------------------- rule delivery & task metadata (#29)
+
+export const DELIVERED_RULES_HEADER = '## Rules for this run (delivered by the session manager)'
+
+export function format_delivered_rules(rulesText: string): string {
+  const trimmed = rulesText.trim()
+  if (trimmed === '') return ''
+  return `${DELIVERED_RULES_HEADER}\n\n${trimmed}`
+}
+
+// Reads the task id named on the first non-empty line of an agent's prompt (e.g. "Task: T.2.1" or "T.2.1: ...").
+export function first_line_task_id(prompt: string): string | undefined {
+  const firstLine = prompt
+    .split('\n')
+    .map(line => line.trim())
+    .find(line => line !== '')
+  if (firstLine === undefined) return undefined
+  const match = firstLine.match(/^(?:task\s*[:#-]\s*)?([TD]\.\d+(?:\.\d+)*)\b/i)
+  return match?.[1]?.toUpperCase()
+}
+
+// Parses `WORKTREE=<path>` from start-work.py stdout.
+export function parse_start_work_output(stdout: string): { worktree?: string; branch?: string; base?: string; status?: string } {
+  const out: { worktree?: string; branch?: string; base?: string; status?: string } = {}
+  for (const line of stdout.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('WORKTREE=')) out.worktree = trimmed.slice('WORKTREE='.length).trim()
+    else if (trimmed.startsWith('BRANCH=')) out.branch = trimmed.slice('BRANCH='.length).trim()
+    else if (trimmed.startsWith('BASE=')) out.base = trimmed.slice('BASE='.length).trim()
+    else if (trimmed.startsWith('STATUS=')) out.status = trimmed.slice('STATUS='.length).trim()
+  }
+  return out
+}
+
+// Walks from taskId up through ancestors to find the nearest configured repository.
+export function task_repository(items: readonly { id: string; parent: string | null; repository?: string }[], taskId: string | undefined): string | undefined {
+  let cursor = taskId
+  const seen = new Set<string>()
+  while (cursor !== undefined && cursor !== null && !seen.has(cursor)) {
+    seen.add(cursor)
+    const item = items.find(i => i.id === cursor)
+    if (item === undefined) break
+    if (typeof item.repository === 'string' && item.repository.trim() !== '') return item.repository.trim()
+    cursor = item.parent ?? undefined
+  }
+  return undefined
+}
+
+// Walks from taskId up through ancestors to find the nearest non-empty ruleSections list.
+export function task_rule_sections(items: readonly { id: string; parent: string | null; ruleSections?: string[] }[], taskId: string | undefined): string[] {
+  let cursor = taskId
+  const seen = new Set<string>()
+  while (cursor !== undefined && cursor !== null && !seen.has(cursor)) {
+    seen.add(cursor)
+    const item = items.find(i => i.id === cursor)
+    if (item === undefined) break
+    if (Array.isArray(item.ruleSections) && item.ruleSections.length > 0) return item.ruleSections
+    cursor = item.parent ?? undefined
+  }
+  return []
+}
+
+// Builds a safe git worktree slug from a task id and title (matches start-work.py SLUG_PATTERN).
+export function worktree_slug(taskId: string, title: string): string {
+  const cleanId = taskId.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  const cleanTitle = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+  const slug = cleanTitle === '' ? cleanId : `${cleanId}-${cleanTitle}`
+  return slug.replace(/^-+|-+$/g, '').slice(0, 63) || 'task'
+}
+
 // ---------------------------------------------------------------- write order (section 1)
 
 export type WriteContext = {

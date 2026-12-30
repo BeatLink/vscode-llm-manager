@@ -29,6 +29,12 @@ export type Item = {
   uid?: number
   // on a worktree's or branch's item: what its cleanup tasks are checked against (core/cleanup.ts)
   work?: Work
+  // repository path or owner/repo this task operates on (inherited by descendants if omitted)
+  repository?: string
+  // linked GitHub issue (e.g. "owner/repo#29" or "#29")
+  issue?: string
+  // rule pack sections to deliver to agents running for this task (e.g. ["code", "tests"])
+  ruleSections?: string[]
 }
 
 // root: the repository's main checkout; base: its default branch; tip: the branch's last commit seen
@@ -80,6 +86,12 @@ export type AddOp = {
   ref?: string
   // something outside for the plugin to watch and report in the item's status (see watch.ts)
   watch?: string
+  // repository path or owner/repo for this task and its agents
+  repository?: string
+  // linked GitHub issue
+  issue?: string
+  // rule pack sections for agents running on this task
+  ruleSections?: string[]
   // its place among its siblings, 1 for first; absent, last
   position?: number
 }
@@ -99,6 +111,12 @@ export type UpdateOp = {
   by?: CommentAuthor
   // something outside for the plugin to watch (see watch.ts); '' stops watching
   watch?: string
+  // repository path or owner/repo; '' clears it
+  repository?: string
+  // linked GitHub issue; '' clears it
+  issue?: string
+  // rule pack sections for agents; [] clears them
+  ruleSections?: string[]
   // move it under this item, or to the top level with ''
   parent?: string
   // its place among its siblings, 1 for first
