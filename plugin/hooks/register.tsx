@@ -74,10 +74,18 @@ import {
   open_session,
   added_id,
   agent_started,
+  builder_blocked_text,
+  checker_verdict,
+  circuit_breaker_decision,
+  has_open_circuit_breaker,
   migrate,
   moved_notes_message,
+  run_note_body,
+  run_note_title,
   start_text,
+  task_id_from_prompt,
   to_lists,
+  working_item,
   pane_text,
   guide_lines,
   shown_notes,
@@ -164,6 +172,17 @@ import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksSt
 import type { McpServer, McpSettings, McpStatus, TypedFrom, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
 import { ENFORCEMENT_UNSAVED, config_command_failed, config_set_failed, end_enforcement, enforcement_pane, guard_failed, load_enforcement, in_time, load_unlocks, refresh_enforcement, run_guard, set_enforcement, setting_changed, unlock, unlocks_made } from './enforcement.ts'
+import {
+  check_resume,
+  check_send_message,
+  clear_session_subagents,
+  count_subagent_tool_call,
+  record_checker_outcome,
+  record_subagent_tokens,
+  register_subagent,
+  seal_subagent,
+} from './subagent-lifecycle.ts'
+import type { TokenUsage } from '../core/subagents.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
@@ -2021,6 +2040,27 @@ export const register: Register = (on, options) => {
     guard_failed(MAIN_SESSION_GUARD, $, e, next),
   )
 
+  // Disposable one-shot subagent guards: refuse SendMessage to sealed subagents, seal on SubagentHandback,
+  // and enforce the per-subagent tool-call budget.
+  on('tool.call', async ($, e, next) => {
+    const sid = await $.session.id().catch(() => '')
+    const call = e as unknown as Record<string, unknown> & { tool: string; agentId?: string }
+    if (call.tool === 'SendMessage') {
+      const refusal = check_send_message(sid, call)
+      if (refusal !== undefined) return { deny: refusal }
+    }
+    if (call.agentId === undefined) return next(e)
+    if (call.tool === 'SubagentHandback') {
+      const done = await next(e)
+      const now = await $.clock.now().catch(() => Date.now())
+      seal_subagent(sid, call.agentId, now)
+      return done
+    }
+    const overBudget = count_subagent_tool_call(sid, call.agentId, call.tool)
+    if (overBudget !== undefined) return { deny: overBudget }
+    return next(e)
+  }).catch((_$, e, next) => next(e))
+
   // the setting is the person's to change: another plugin or a prompt that nobody typed does not. This plugin changes it
   // only for the person's press
   on('config.set', { key: ENFORCEMENT_KEY }, async ($, e, next) => {
@@ -2273,7 +2313,10 @@ export const register: Register = (on, options) => {
     await save_at_end($, e.sessionId)
     dbg($, 'end', `session ${e.sessionId}`)
     // switching the plugin off ends no session
-    if (e.reason !== 'unload') await end_enforcement($).catch(error => dbg($, 'guard', `not ended: ${reason_of(error)}`))
+    if (e.reason !== 'unload') {
+      await end_enforcement($).catch(error => dbg($, 'guard', `not ended: ${reason_of(error)}`))
+      clear_session_subagents(e.sessionId)
+    }
     await bridge_bye($, e.sessionId)
     return next(e)
   })
@@ -2311,11 +2354,115 @@ export const register: Register = (on, options) => {
 
   if (CAPS.subagentBriefing) {
     on('agent.spawn', async ($, e, next) => {
+      const sid = await $.session.id().catch(() => '')
+      const resumeRefusal = check_resume(sid, typeof e.resume === 'string' ? e.resume : undefined)
+      if (resumeRefusal !== undefined) return { deny: resumeRefusal } as never
       if (e.fork || e.resume !== undefined) return next(e)
+
       const state = await read($, tasks)
+      const role = typeof e.subagentType === 'string' ? e.subagentType : 'agent'
+      const rawPrompt = typeof e.prompt === 'string' ? e.prompt : ''
+      const promptTask = task_id_from_prompt(rawPrompt)
+      const resolvedTask = (promptTask !== undefined && state.items.some(i => i.id === promptTask) ? promptTask : undefined) ?? working_item(state.items)?.id
+
+      // 2-round build↔check circuit breaker: refuse another builder run while its decision waits on the owner
+      if (role === 'builder' && resolvedTask !== undefined) {
+        const breaker = has_open_circuit_breaker(state.items, resolvedTask)
+        if (breaker !== undefined) return { deny: builder_blocked_text(resolvedTask, breaker.id) } as never
+      }
+
       if (agent_started(state) !== state) await write_tasks($, agent_started).catch(error => dbg($, 'agent', `the start was not noted: ${reason_of(error)}`))
-      return next({ ...e, prompt: `${subagent_brief(state)}\n\n${e.prompt}` })
-    })
+      const spawned = await next({ ...e, prompt: `${subagent_brief(state)}\n\n${rawPrompt}` })
+      const out = spawned as { agentId?: string; id?: string; model?: string } | undefined
+      const spawnedId = typeof out?.agentId === 'string' && out.agentId !== '' ? out.agentId : typeof out?.id === 'string' && out.id !== '' ? out.id : ''
+      if (spawnedId !== '') {
+        const rawModel = typeof out?.model === 'string' && out.model !== '' ? out.model : typeof (e as { model?: unknown }).model === 'string' ? String((e as { model?: unknown }).model) : ''
+        const model = rawModel || 'unknown'
+        const now = await $.clock.now().catch(() => Date.now())
+        let noteUid: number | undefined
+        if (resolvedTask !== undefined) {
+          const title = run_note_title(role, model, 'running')
+          const body = run_note_body(role, model, 'running', '', 0, 0, 0)
+          await write_tasks($, s => {
+            if (!s.items.some(i => i.id === resolvedTask)) return s
+            const applied = apply(s, [{ op: 'note', parent: resolvedTask, title, text: body }], HOST.defaultAuthor)
+            const createdId = [...applied.written][0]
+            noteUid = applied.state.items.find(i => i.id === createdId)?.uid
+            return applied.state
+          }).catch(error => dbg($, 'agent', `run note not created: ${reason_of(error)}`))
+        }
+        register_subagent(sid, {
+          agentId: spawnedId,
+          role,
+          model,
+          taskId: resolvedTask,
+          noteUid,
+          startedAt: now,
+          toolCalls: 0,
+          rawTokens: 0,
+          oieTokens: 0,
+        })
+      }
+      return spawned
+    }).catch((_$, e, next) => next(e))
+
+    on('agent.report' as never, async ($, e: any, next: any) => {
+      const sid = await $.session.id().catch(() => '')
+      const now = await $.clock.now().catch(() => Date.now())
+      const agentId = typeof e?.agentId === 'string' ? e.agentId : ''
+      const fallbackRole = typeof e?.subagentType === 'string' ? e.subagentType : 'agent'
+      const run = agentId !== '' ? seal_subagent(sid, agentId, now, fallbackRole) : undefined
+      const role = run?.role ?? fallbackRole
+      let model = run?.model ?? (typeof e?.model === 'string' ? e.model : 'unknown')
+      const status = typeof e?.status === 'string' ? e.status : 'completed'
+      const report = typeof e?.text === 'string' ? e.text : ''
+      let usage = e?.usage !== undefined && typeof e.usage === 'object' ? (e.usage as TokenUsage) : undefined
+      let fallbackRaw = typeof e?.tokens === 'number' ? e.tokens : undefined
+      if (agentId !== '' && (usage === undefined && fallbackRaw === undefined || model === 'unknown')) {
+        const listed = await $.agent.list().catch(() => [])
+        const entry = Array.isArray(listed) ? listed.find((a: any) => a?.agentId === agentId || a?.id === agentId) : undefined
+        if (entry !== undefined) {
+          if (model === 'unknown' && typeof entry.model === 'string') model = entry.model
+          if (usage === undefined && (entry as any).usage !== undefined && typeof (entry as any).usage === 'object') usage = (entry as any).usage as TokenUsage
+          if (fallbackRaw === undefined && typeof (entry as any).tokens === 'number') fallbackRaw = (entry as any).tokens
+        }
+      }
+      const { raw, oie } = record_subagent_tokens(sid, model, usage, fallbackRaw)
+      const verdict = role === 'checker' ? checker_verdict(report) : 'unknown'
+      const stateLabel = role === 'checker' && verdict !== 'unknown' ? verdict : status
+      const title = run_note_title(role, model, stateLabel, raw, oie)
+      const body = run_note_body(role, model, stateLabel, report, run?.toolCalls ?? 0, raw, oie)
+
+      let noteId: string | undefined
+      const taskId = run?.taskId
+      if (run?.noteUid !== undefined || taskId !== undefined) {
+        await write_tasks($, s => {
+          const existing = run?.noteUid !== undefined ? s.items.find(i => i.uid === run.noteUid) : undefined
+          if (existing !== undefined) {
+            noteId = existing.id
+            return apply(s, [{ op: 'update', id: existing.id, uid: existing.uid, title, note: body }], HOST.defaultAuthor).state
+          }
+          if (taskId !== undefined && s.items.some(i => i.id === taskId)) {
+            const applied = apply(s, [{ op: 'note', parent: taskId, title, text: body }], HOST.defaultAuthor)
+            noteId = [...applied.written][0]
+            return applied.state
+          }
+          return s
+        }).catch(error => dbg($, 'agent', `run note not updated: ${reason_of(error)}`))
+      }
+
+      if (role === 'checker' && taskId !== undefined) {
+        const outcome = record_checker_outcome(sid, taskId, verdict, noteId)
+        if (outcome.tripped) {
+          await write_tasks($, s => {
+            if (!s.items.some(i => i.id === taskId) || has_open_circuit_breaker(s.items, taskId) !== undefined) return s
+            return apply(s, [circuit_breaker_decision(taskId, outcome.count, outcome.noteIds)], HOST.defaultAuthor).state
+          }).catch(error => dbg($, 'agent', `circuit breaker decision not added: ${reason_of(error)}`))
+        }
+      }
+
+      return next({ ...e, text: report })
+    }).catch((_$, e: any, next: any) => next(e))
   }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
