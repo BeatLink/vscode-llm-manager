@@ -178,7 +178,7 @@ export class PaneService {
   // the guide leaves each session has been shown
   private guidesSeen = new Map<string, Set<string>>()
 
-  async tasks(ops: Op[], explicit?: string, ask: { guide?: unknown; read?: unknown } = {}): Promise<{ text: string; snapshot: Snapshot }> {
+  async tasks(ops: Op[], explicit?: string, ask: { guide?: unknown; read?: unknown; includeDone?: unknown } = {}): Promise<{ text: string; snapshot: Snapshot }> {
     const sessionId = await this.session_id(explicit)
     // the issue ops ask GitHub, so they run after the call's other ops
     const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import')
@@ -205,12 +205,13 @@ export class PaneService {
     if (!this.guidesSeen.has(sessionId)) this.guidesSeen.set(sessionId, new Set())
     const guide = guide_lines(ops, ask.guide, this.guidesSeen.get(sessionId) as Set<string>)
     const shown = shown_notes({ written, now }, ask.read)
+    const includeDone = ask.includeDone === true
     const text = [
       ...lines,
       ...(guide.length > 0 ? ['', ...guide] : []),
       ...(pending.length > 0 ? ['', 'Pane updates since your last call:', ...pending] : []),
       '',
-      ...pane_text(next.tasks, shown),
+      ...pane_text(next.tasks, shown, { foldDone: !includeDone }),
     ].join('\n').trim()
     return { text, snapshot: await this.snapshot(sessionId) }
   }

@@ -3036,7 +3036,9 @@ test('auto-close leaves a parent its own status when its children close, and fol
   expect(await run($, [])).toMatch(/T.1.1 \[waiting\] Mid/)
 
   const tree = await run($, [{ op: 'update', id: 'T.1.1', status: 'done' }, { op: 'update', id: 'T.1', status: 'done' }])
-  expect(tree).toMatch(/T.1 \[done\] Root\n  T.1.1 \[done\] Mid/)
+  expect(tree).toMatch(/T\.1 \[done\] Root \[\+3 folded\]/)
+  const fullTree = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], includeDone: true } as never)) as { text?: string }).text ?? ''
+  expect(fullTree).toMatch(/T\.1 \[done\] Root\n  T\.1\.1 \[done\] Mid/)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ key: 'ref-T.1.1' })).toBeUndefined()
@@ -3854,7 +3856,7 @@ test('Lean mode is said in the conversation: on and off from the pane, and again
   expect(JSON.stringify(rows.appended())).toMatch(/Lean mode is still ON in the conversation pane\. Work leaner/)
 })
 
-test('after a compaction the pane is handed back whole, tasks and notes, and not after a precompute or with an empty pane', async ($, on) => {
+test('after a compaction the working-set pane is handed back (folded closed subtrees, note titles only), and not after a precompute or with an empty pane', async ($, on) => {
   quiet(on)
   mock.store(on)
   const rows = mock.session(on)
@@ -3865,8 +3867,10 @@ test('after a compaction the pane is handed back whole, tasks and notes, and not
   expect(JSON.stringify(rows.appended())).not.toMatch(/after a compaction/)
 
   await run($, [
+    { op: 'add', title: 'Done work', status: 'done' },
+    { op: 'note', parent: 'T.1', title: 'Old report', text: 'Giant dead report body that should stay folded.' },
     { op: 'add', title: 'Port the charts', status: 'active' },
-    { op: 'note', title: 'Chart source', text: 'The charts are drawn in src/charts/draw.ts#L40 from /api/series.' },
+    { op: 'note', parent: 'T.2', title: 'Chart source', text: 'The charts are drawn in src/charts/draw.ts#L40 from /api/series.' },
   ])
   await compact('precompute')
   expect(JSON.stringify(rows.appended())).not.toMatch(/after a compaction/)
@@ -3874,8 +3878,75 @@ test('after a compaction the pane is handed back whole, tasks and notes, and not
   await compact('auto')
   const told = JSON.stringify(rows.appended())
   expect(told).toMatch(/Conversation pane, after a compaction/)
-  expect(told).toMatch(/T.1 \[active\] Port the charts/)
-  expect(told).toMatch(/N.1.1 \[note \d+\] Chart source\\n    The charts are drawn in src\/charts\/draw.ts#L40 from \/api\/series\./)
+  expect(told).toMatch(/T\.1 \[done\] Done work \[\+1 folded\]/)
+  expect(told).not.toMatch(/Giant dead report body/)
+  expect(told).toMatch(/T\.2 \[active\] Port the charts/)
+  expect(told).toMatch(/N\.2\.1 \[note \d+\] Chart source/)
+  expect(told).not.toMatch(/The charts are drawn in src\/charts\/draw\.ts#L40/)
+  expect(told).toMatch(/Notes show by title; read: \[ids\] shows a body\./)
+})
+
+test('working-set pane_text folds closed subtrees and earlier finished siblings, while read and includeDone expand on demand', async ($, on) => {
+  quiet(on)
+  mock.store(on)
+
+  await run($, [
+    { op: 'add', title: 'Epic', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'Task 1', status: 'done', note: 'PR #1' },
+    { op: 'note', parent: 'T.1.1', title: 'Run 1', text: 'Old body 1' },
+    { op: 'add', parent: 'T.1', title: 'Task 2', status: 'done', note: 'PR #2' },
+    { op: 'add', parent: 'T.1', title: 'Task 3', status: 'done', note: 'PR #3' },
+    { op: 'add', parent: 'T.1', title: 'Task 4', status: 'done', note: 'PR #4' },
+    { op: 'note', parent: 'T.1.4', title: 'Run 4', text: 'Old body 4' },
+    { op: 'add', parent: 'T.1', title: 'Task 5', status: 'done', note: 'PR #5' },
+    { op: 'add', parent: 'T.1', title: 'Task 6', status: 'open' },
+  ])
+
+  const working = await run($, [])
+  expect(working).toMatch(/… 3 earlier finished tasks \(T\.1\.1–T\.1\.3, 4 items; includeDone: true or read: \[id\] to expand\)/)
+  expect(working).not.toMatch(/Task 1/)
+  expect(working).toMatch(/T\.1\.4 \[done\] Task 4 \(PR #4\) \[\+1 folded\]/)
+  expect(working).not.toMatch(/Run 4/)
+  expect(working).toMatch(/T\.1\.5 \[done\] Task 5 \(PR #5\)/)
+  expect(working).toMatch(/T\.1\.6 \[open\] Task 6/)
+
+  // read: ['T.1.1'] unfolds that specific closed task
+  const expanded = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], read: ['T.1.1'] } as never)) as { text?: string }).text ?? ''
+  expect(expanded).toMatch(/T\.1\.1 \[done\] Task 1 \(PR #1\)/)
+  expect(expanded).toMatch(/N\.1\.1\.1 \[note \d+\] Run 1/)
+
+  // includeDone: true shows every finished task and its children in full
+  const full = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], includeDone: true } as never)) as { text?: string }).text ?? ''
+  expect(full).toMatch(/T\.1\.1 \[done\] Task 1 \(PR #1\)/)
+  expect(full).toMatch(/T\.1\.2 \[done\] Task 2 \(PR #2\)/)
+  expect(full).toMatch(/T\.1\.3 \[done\] Task 3 \(PR #3\)/)
+  expect(full).toMatch(/N\.1\.4\.1 \[note \d+\] Run 4/)
+  expect(full).not.toMatch(/earlier finished tasks/)
+})
+
+test('subagent Bash commands add no background or PR/CI rows, while still settling an existing open PR on merge', async ($, on) => {
+  quiet(on)
+  mock.store(on)
+  on('tool.call', { tool: 'Bash' }, (_: unknown, e: { command: string }) => {
+    if (e.command.includes('sleep 30')) return { result: { backgroundTaskId: 'sub-bg-1' }, text: 'running' }
+    if (e.command.includes('gh pr create')) return { result: { stdout: 'https://github.com/o/r/pull/99\n' }, text: 'https://github.com/o/r/pull/99' }
+    return { result: { stdout: 'merged' }, text: 'merged' }
+  })
+
+  await run($, [
+    { op: 'add', title: 'Land fix', status: 'active' },
+    { op: 'add', parent: 'T.1', title: 'PR #42', status: 'waiting', watch: 'pr:o/r#42' },
+  ])
+
+  await $.tool.call({ tool: 'Bash', command: 'sleep 30', agentId: 'sub-builder-1' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --title "ignored"', agentId: 'sub-builder-1' } as never)
+  const afterAdd = await run($, [])
+  expect(afterAdd).not.toMatch(/sleep 30/)
+  expect(afterAdd).not.toMatch(/PR #99/)
+
+  await $.tool.call({ tool: 'Bash', command: 'gh pr merge 42', agentId: 'sub-lander-1' } as never)
+  const afterMerge = await run($, [])
+  expect(afterMerge).toMatch(/T\.1\.1 \[done\] PR #42 \(merged\)/)
 })
 
 test('the tool description and the compaction instructions put findings in notes and let the rest go', () => {
@@ -4256,8 +4327,9 @@ test('op handoff opens a sibling tab with the prompt and token, drops the handed
   expect(said).toMatch(/opened a sibling session in a new VS Code tab \(h-[0-9a-z]{10}\)/)
   expect(said).toMatch(/T.2, N.1.1 load into its pane then\. T.2 is handed over: the open tasks are dropped here\. N.1.1 stays here too/)
   expect(said).toMatch(/Guide: handoff\./)
-  expect(said).toMatch(/T.2 \[dropped\] Theirs \(handed to a sibling session \(h-/)
-  expect(said).toMatch(/T.2.1 \[dropped\] Their step/)
+  expect(said).toMatch(/T\.2 \[dropped\] Theirs \(handed to a sibling session \(h-[0-9a-z]{10}\)\) \[\+1 folded\]/)
+  const fullAfterHandoff = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], includeDone: true } as never)) as { text?: string }).text ?? ''
+  expect(fullAfterHandoff).toMatch(/T\.2\.1 \[dropped\] Their step/)
   expect(said).toMatch(/N.1.1 \[note \d+\] Context/)
 
   expect(opened.length).toBe(1)

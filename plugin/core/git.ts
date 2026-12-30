@@ -106,11 +106,12 @@ export type Fact = { exists?: boolean; repo?: string; sha?: string; workflows?: 
 
 // Applies each command of a chain in turn, so a later one sees what the earlier ones added.
 // After a failed call a step counts only with evidence it ran: its worktree gone, its PR's URL in the output
-export function track(start: Tasks, steps: Step[], output: string, facts: Fact[], hasFailed: boolean): Tasks {
+export function track(start: Tasks, steps: Step[], output: string, facts: Fact[], hasFailed: boolean, options: { settleOnly?: boolean } = {}): Tasks {
   let state = start
   const focus = focus_of(start.items)
   const under = (parent: string | undefined) => (parent === undefined ? {} : { parent })
   const command = steps.map(s => s.w.join(' ')).join(' ')
+  const settleOnly = options.settleOnly === true
 
   for (const [index, step] of steps.entries()) {
     const items = state.items
@@ -130,20 +131,20 @@ export function track(start: Tasks, steps: Step[], output: string, facts: Fact[]
           ops.push({ op: 'update', id: c.id, status: 'done' })
         }
       }
-    } else if (git >= 0 && is_push(step) && !hasFailed && fact.repo !== undefined && fact.sha !== undefined && fact.workflows === true) {
+    } else if (!settleOnly && git >= 0 && is_push(step) && !hasFailed && fact.repo !== undefined && fact.sha !== undefined && fact.workflows === true) {
       // a push starts the repository's CI on that commit: watch it
       const ref = `ci:${fact.repo}@${fact.sha}`
       if (by_ref(items, ref) === undefined) {
         ops.push({ op: 'add', ...under(worktree_in(items, command)?.id ?? focus), title: `CI for push ${fact.sha.slice(0, 7)}`, status: 'waiting', note: 'waiting for CI to start', ref })
       }
-    } else if (gh >= 0 && w[gh + 1] === 'release' && w[gh + 2] === 'create' && !hasFailed && fact.repo !== undefined && fact.workflows === true) {
+    } else if (!settleOnly && gh >= 0 && w[gh + 1] === 'release' && w[gh + 2] === 'create' && !hasFailed && fact.repo !== undefined && fact.workflows === true) {
       // a release starts the workflows that run on it (a publish, say): watch the runs on its tag
       const tag = w.slice(gh + 3).find(x => !x.startsWith('-'))
       const ref = tag === undefined ? undefined : `ci:${fact.repo}@${tag}`
       if (ref !== undefined && by_ref(items, ref) === undefined) {
         ops.push({ op: 'add', ...under(worktree_in(items, command)?.id ?? focus), title: `CI for release ${tag}`, status: 'waiting', note: 'waiting for CI to start', ref })
       }
-    } else if (gh >= 0 && w[gh + 1] === 'pr' && w[gh + 2] === 'create') {
+    } else if (!settleOnly && gh >= 0 && w[gh + 1] === 'pr' && w[gh + 2] === 'create') {
       const url = output.match(/https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/)
       const t = w.indexOf('--title')
 
