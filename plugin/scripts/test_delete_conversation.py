@@ -129,5 +129,106 @@ class SavedPane(unittest.TestCase):
         self.assertTrue(any(name.endswith(f"--pane-{WITH_PANE}.jsonl") for name in names))
 
 
+class TrashManagement(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp(dir=HOME))
+        self.projects = self.data / "projects"
+        self.panes = self.data / "panes"
+        self.trash = self.data / "trash"
+        self.temp_dir = self.data / "tmp"
+        self.session_env = self.data / "session-env"
+        self.file_history = self.data / "file-history"
+        for name, folder_path in (
+            ("projects_dir", self.projects),
+            ("panes_dir", self.panes),
+            ("trash_dir", self.trash),
+            ("temp_dir", self.temp_dir),
+            ("session_env_dir", self.session_env),
+            ("file_history_dir", self.file_history),
+        ):
+            replaced = mock.patch.object(dc, name, folder_path)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+
+    def _seed_trashed(self, stamp: str, project: str, sid: str, title: str, with_sidecar: bool = True, with_pane: bool = True):
+        self.trash.mkdir(parents=True, exist_ok=True)
+        base = f"{stamp}-{project}-{sid}"
+        (self.trash / f"{base}.jsonl").write_text(f'{{"type":"ai-title","aiTitle":"{title}"}}\n')
+        if with_sidecar:
+            sidecar = self.trash / base / "subagents"
+            sidecar.mkdir(parents=True, exist_ok=True)
+            (sidecar / "agent-1.jsonl").write_text("subagent")
+        if with_pane:
+            (self.trash / f"{stamp}-pane-{sid}.json").write_text('{"tasks":{"items":[]}}')
+
+    def test_trash_list_orders_newest_first_with_project_age_and_size(self):
+        older = "aaaaaaaa-1111-1111-1111-111111111111"
+        newer = "bbbbbbbb-2222-2222-2222-222222222222"
+        self._seed_trashed("20261228-100000", "-Storage-Project-A", older, "Older chat")
+        self._seed_trashed("20261230-100000", "-Storage-Project-B", newer, "Newer chat")
+
+        now_ts = time.mktime(time.strptime("20261230-120000", "%Y%m%d-%H%M%S"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = dc.trash_list(now=now_ts)
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("2 trashed conversations", text)
+        self.assertLess(text.index(newer), text.index(older))
+        self.assertIn("-Storage-Project-B | 2h ago", text)
+        self.assertIn("-Storage-Project-A | 2d ago", text)
+        self.assertIn("Newer chat", text)
+
+    def test_trash_restore_brings_back_transcript_sidecar_and_pane_and_refuses_overwrite(self):
+        sid = "cccccccc-3333-3333-3333-333333333333"
+        self._seed_trashed("20261230-100746", "-Storage-Files-X-Tech-Labs", sid, "Active audit")
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = dc.trash_restore(sid[:8])
+        self.assertEqual(code, 0)
+        self.assertIn("restored", out.getvalue())
+        self.assertIn("scratchpad, session environment and file history are not trashed", out.getvalue())
+
+        restored_transcript = self.projects / "-Storage-Files-X-Tech-Labs" / f"{sid}.jsonl"
+        restored_sidecar = self.projects / "-Storage-Files-X-Tech-Labs" / sid / "subagents" / "agent-1.jsonl"
+        restored_pane = self.panes / f"{sid}.json"
+        self.assertTrue(restored_transcript.is_file())
+        self.assertTrue(restored_sidecar.is_file())
+        self.assertTrue(restored_pane.is_file())
+        self.assertEqual(list(self.trash.iterdir()), [])
+
+        # Refuses to restore over an existing transcript
+        self._seed_trashed("20261230-110000", "-Storage-Files-X-Tech-Labs", sid, "Duplicate")
+        out2 = io.StringIO()
+        with redirect_stdout(out2):
+            code2 = dc.trash_restore(sid)
+        self.assertEqual(code2, 1)
+        self.assertIn("already exists", out2.getvalue())
+
+    def test_trash_empty_requires_confirmation_and_makes_leftovers_orphaned_for_sweep(self):
+        sid = "dddddddd-4444-4444-4444-444444444444"
+        self._seed_trashed("20261228-090000", "-repo", sid, "Old chat")
+        folder(self.session_env / sid, old=True)
+
+        # While in trash, sweep treats its leftovers as kept
+        self.assertEqual(dc.orphaned_leftovers(time.time()), [])
+
+        # Without confirmation, nothing is deleted
+        out_dry = io.StringIO()
+        with redirect_stdout(out_dry):
+            self.assertEqual(dc.trash_empty(confirm=False), 0)
+        self.assertIn("/trash empty confirm", out_dry.getvalue())
+        self.assertGreater(len(list(self.trash.iterdir())), 0)
+
+        # With confirmation, trash is emptied and sweep now sees leftovers as orphaned
+        out_yes = io.StringIO()
+        with redirect_stdout(out_yes):
+            self.assertEqual(dc.trash_empty(confirm=True), 0)
+        self.assertIn("emptied the trash", out_yes.getvalue())
+        self.assertEqual(list(self.trash.iterdir()), [])
+        self.assertEqual([(k, p.name) for k, p in dc.orphaned_leftovers(time.time())], [("session environment", sid)])
+
+
 if __name__ == "__main__":
     unittest.main()

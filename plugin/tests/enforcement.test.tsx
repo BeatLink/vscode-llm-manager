@@ -450,6 +450,6 @@ test('a session that refuses the tasks tool still starts: the pane opens and the
   on('command.register', (_: unknown, e: { name: string }) => (commands.push(e.name), { value: undefined }) as never)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   await ($ as any).session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-  expect(commands).toEqual(['delete', 'sweep', 'pane', 'enforcement'])
+  expect(commands).toEqual(['delete', 'sweep', 'trash', 'pane', 'enforcement'])
   expect(m.toasts.join()).toMatch(/^The tasks tool is not available in this session: .*allowedMcpServers.*Run \/reload-plugins once\. If that does not help, the managed settings/)
 })

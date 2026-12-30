@@ -25,6 +25,10 @@ import time
 from pathlib import Path
 
 session_id_pattern = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+trash_transcript_pattern = re.compile(
+    r"^(\d{8}-\d{6})-(.+)-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+)
+trash_pane_pattern = re.compile(r"^(\d{8}-\d{6})-pane-(.+)$")
 
 # ======================================================================================================================================================
 # Locations
@@ -521,6 +525,186 @@ def sweep(remove: bool) -> int:
 
 
 # ======================================================================================================================================================
+# Managing the trash (list, restore, empty)
+# ======================================================================================================================================================
+
+
+def age_text(timestamp_str: str, now: float) -> str:
+    """How long ago a YYYYmmdd-HHMMSS timestamp was, as a person reads it."""
+    try:
+        deleted_at = time.mktime(time.strptime(timestamp_str, "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return "unknown age"
+    seconds = max(0, int(now - deleted_at))
+    if seconds < 60:
+        return f"{seconds}s ago"
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    if seconds < 86400:
+        return f"{seconds // 3600}h ago"
+    return f"{seconds // 86400}d ago"
+
+
+def trashed_panes_of(session_id: str) -> list[tuple[Path, str]]:
+    """Every trashed pane file for this session id, as (trash_path, original_filename)."""
+    if not trash_dir.is_dir():
+        return []
+    found = []
+    for path in sorted(trash_dir.iterdir()):
+        if not path.is_file():
+            continue
+        match = trash_pane_pattern.match(path.name)
+        if match and match.group(2).startswith(f"{session_id}."):
+            found.append((path, match.group(2)))
+    return found
+
+
+def trashed_conversations() -> list[dict]:
+    """Every trashed conversation, newest first, with its timestamp, project, session id, title, paths and total size."""
+    if not trash_dir.is_dir():
+        return []
+    entries = []
+    for path in trash_dir.glob("*.jsonl"):
+        match = trash_transcript_pattern.match(path.stem)
+        if not match:
+            continue
+        stamp, project, session_id = match.group(1), match.group(2), match.group(3)
+        sidecar = path.with_suffix("")
+        panes = trashed_panes_of(session_id)
+        total = 0
+        try:
+            total += path.lstat().st_size
+        except OSError:
+            pass
+        if sidecar.is_dir():
+            total += size_of(sidecar)
+        for pane_path, _ in panes:
+            try:
+                total += pane_path.lstat().st_size
+            except OSError:
+                pass
+        title, _ = transcript_details(path)
+        entries.append(
+            {
+                "stamp": stamp,
+                "project": project,
+                "session_id": session_id,
+                "title": title,
+                "transcript": path,
+                "sidecar": sidecar if sidecar.is_dir() else None,
+                "panes": panes,
+                "size": total,
+            }
+        )
+    entries.sort(key=lambda item: (item["stamp"], item["session_id"]), reverse=True)
+    return entries
+
+
+def trash_list(now: float | None = None) -> int:
+    """Print every trashed conversation, newest first, with project, age and size."""
+    now_ts = time.time() if now is None else now
+    entries = trashed_conversations()
+    if not entries:
+        print("the trash is empty")
+        return 0
+    total_size = sum(item["size"] for item in entries)
+    print(f"{len(entries)} trashed {'conversation' if len(entries) == 1 else 'conversations'} ({human(total_size)} total):")
+    for item in entries:
+        label = f" {item['title']!r}" if item["title"] else ""
+        print(f"  {item['session_id']}{label} | {item['project']} | {age_text(item['stamp'], now_ts)} | {human(item['size'])}")
+    print("use /trash restore <session id or prefix> to restore one, or /trash empty to empty the trash")
+    return 0
+
+
+def trash_restore(prefix: str) -> int:
+    """Restore a trashed conversation (transcript, sidecar folder and saved pane) without overwriting an existing transcript."""
+    query = prefix.strip()
+    if not query:
+        print("not restored: give a session id or prefix (use /trash to list trashed conversations)")
+        return 1
+    matches = [item for item in trashed_conversations() if item["session_id"].startswith(query)]
+    if not matches:
+        print(f"not restored: no trashed conversation matching {query!r}")
+        return 1
+    if len(matches) > 1:
+        print(f"not restored: {query!r} matches {len(matches)} trashed conversations; give more of the id")
+        return 1
+    item = matches[0]
+    session_id = item["session_id"]
+    target_dir = projects_dir / item["project"]
+    target_transcript = target_dir / f"{session_id}.jsonl"
+    if target_transcript.exists():
+        print(f"not restored: {target_transcript} already exists")
+        return 1
+    target_dir.mkdir(parents=True, exist_ok=True)
+    shutil.move(item["transcript"], target_transcript)
+    restored_parts = ["transcript"]
+    if item["sidecar"] is not None:
+        target_sidecar = target_dir / session_id
+        if not target_sidecar.exists():
+            shutil.move(item["sidecar"], target_sidecar)
+            restored_parts.append("sidecar folder")
+    restored_panes = 0
+    if item["panes"]:
+        panes_dir.mkdir(parents=True, exist_ok=True)
+        for pane_path, original_name in item["panes"]:
+            target_pane = panes_dir / original_name
+            if not target_pane.exists():
+                shutil.move(pane_path, target_pane)
+                restored_panes += 1
+        if restored_panes:
+            restored_parts.append("saved pane" if restored_panes == 1 else f"{restored_panes} saved pane files")
+    label = f" ({item['title']})" if item["title"] else ""
+    print(
+        f"restored {session_id}{label} to {target_transcript} ({', '.join(restored_parts)}). "
+        "Note: scratchpad, session environment and file history are not trashed and cannot be restored."
+    )
+    return 0
+
+
+def trash_empty(confirm: bool) -> int:
+    """Empty the trash directory after confirmation."""
+    if not trash_dir.is_dir():
+        print("the trash is already empty")
+        return 0
+    children = sorted(trash_dir.iterdir())
+    if not children:
+        print("the trash is already empty")
+        return 0
+    total_size = sum(size_of(p) if p.is_dir() else (p.lstat().st_size if p.exists() else 0) for p in children)
+    entries = trashed_conversations()
+    if not confirm:
+        print(
+            f"trash holds {len(entries)} {'conversation' if len(entries) == 1 else 'conversations'} "
+            f"({len(children)} items, {human(total_size)}); run /trash empty confirm to permanently delete them"
+        )
+        return 0
+    removed = 0
+    for child in children:
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+        if not child.exists():
+            removed += 1
+    print(f"emptied the trash: permanently removed {removed} items ({human(total_size)}). /sweep now treats their leftovers as orphaned.")
+    return 0
+
+
+def trash_command(args: list[str]) -> int:
+    """Dispatch --trash [list | restore <id> | empty [--confirm]]."""
+    if not args or args[0] == "list":
+        return trash_list()
+    if args[0] == "restore":
+        return trash_restore(args[1] if len(args) > 1 else "")
+    if args[0] == "empty":
+        confirm = any(a in ("--confirm", "confirm") for a in args[1:])
+        return trash_empty(confirm)
+    print(f"unknown trash action {args[0]!r}; use list, restore <id>, or empty [confirm]")
+    return 1
+
+
+# ======================================================================================================================================================
 # Running it
 # ======================================================================================================================================================
 
@@ -545,9 +729,11 @@ def detach() -> bool:
 
 
 def main() -> int:
-    """Delete the named conversation, or the one this runs inside; or sweep the leftovers of those gone."""
+    """Delete the named conversation, or the one this runs inside; sweep leftovers; or manage the trash."""
     if len(sys.argv) > 1 and sys.argv[1] == "--sweep":
         return sweep("--remove" in sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "--trash":
+        return trash_command(sys.argv[2:])
     try:
         session_prefix = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].strip() else own_session_id()
         transcript = find_transcript(session_prefix.strip())
