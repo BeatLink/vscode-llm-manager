@@ -99,6 +99,15 @@ export const COMPACT_KEEP =
   'and files changed but not yet committed. File contents, command output and search results can go.'
 export const COMPACT_AFTER_TASK = `A task just finished. ${COMPACT_KEEP}`
 export const COMPACT_ASKED = `The person asked to compact. ${COMPACT_KEEP}`
+export const COMPACT_BEFORE_CEILING = `Context approached the compaction ceiling after saving to the pane. ${COMPACT_KEEP}`
+
+// Minimum coordinator context tokens before Task-Boundary /compact fires on atomic task close,
+// and pre-compaction ceiling where a quick pane-save turn runs before /compact.
+export const TASK_BOUNDARY_MIN_TOKENS = 60_000
+export const PRE_COMPACT_SAVE_TOKENS = 150_000
+export const PRE_COMPACT_SAVE_PROMPT =
+  'Context is approaching the compaction ceiling. Before this conversation compacts on the next step, save any unsaved findings, ' +
+  'decisions, open questions, or next actions into the conversation pane with the tasks tool (keep them brief) and stop.'
 
 // After any compaction, the plugin's or the host's own, the working-set pane is handed back
 // (closed subtrees folded and notes by title so compaction stays lean; read: [ids] loads any note body)

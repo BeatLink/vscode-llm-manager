@@ -5,7 +5,7 @@
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiDeleteOutline, mdiFormatListBulleted, mdiHelp, mdiHelpRhombus, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
-import { awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, drawn_item, folded_by, is_closed, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
+import { DEFAULT_COMPACT_DEPTH, awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, drawn_item, folded_by, is_closed, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
 import { by_id_of, lineage } from '../../../plugin/core/ids.ts'
 import { item_title } from '../../../plugin/core/saved.ts'
 import { threshold_kind, until, usage_label, usage_order } from '../../../plugin/core/usage.ts'
@@ -776,7 +776,7 @@ function auto_compact(pane: PaneState, label = 'Auto-compact: '): HTMLElement {
         'label',
         { class: 'inline' },
         ' after ',
-        select('compact-depth', String(pane.compactDepth ?? 1), COMPACT_DEPTHS, v => soon(p => (p.compactDepth = Number(v)), { type: 'setting', key: 'compactDepth', value: Number(v) }), 'Auto-compact after'),
+        select('compact-depth', String(pane.compactDepth ?? DEFAULT_COMPACT_DEPTH), COMPACT_DEPTHS, v => soon(p => (p.compactDepth = Number(v)), { type: 'setting', key: 'compactDepth', value: Number(v) }), 'Auto-compact after'),
       ),
   )
 }

@@ -6,18 +6,23 @@ import {
   CLAUDE_CODE_HOST,
   COMPACT_AFTER_TASK,
   COMPACT_ASKED,
+  COMPACT_BEFORE_CEILING,
   DECISION_ICON,
+  DEFAULT_COMPACT_DEPTH,
   FOLLOW_MS,
   ICON,
   LEAN_MODE_INSTRUCTION,
   LEAN_MODE_REMINDER,
   POLL_MS,
+  PRE_COMPACT_SAVE_PROMPT,
+  PRE_COMPACT_SAVE_TOKENS,
   RESET_OPTIONS,
   RESUME_PROMPT,
   HANDOFF_PROMPT,
   PROCEED_PROMPT,
   SUMMARIZE_PROMPT,
   SYNC_PROMPT,
+  TASK_BOUNDARY_MIN_TOKENS,
   TOOL_DESCRIPTION,
   TOOL_SCHEMA,
   USAGE_OPTIONS,
@@ -209,7 +214,7 @@ const hiddenStatuses = atom({ plugin: 'vscode-llm-manager', key: 'hiddenStatuses
 const shutSections = atom({ plugin: 'vscode-llm-manager', key: 'shutSections' } as const, [] as string[])
 const autoClose = atom({ plugin: 'vscode-llm-manager', key: 'autoClose' } as const, true)
 const autoCompact = atom({ plugin: 'vscode-llm-manager', key: 'autoCompact' } as const, true)
-const compactDepth = atom({ plugin: 'vscode-llm-manager', key: 'compactDepth' } as const, 1)
+const compactDepth = atom({ plugin: 'vscode-llm-manager', key: 'compactDepth' } as const, DEFAULT_COMPACT_DEPTH)
 const compactDue = atom({ plugin: 'vscode-llm-manager', key: 'compactDue' } as const, false)
 const usage = atom({ plugin: 'vscode-llm-manager', key: 'usage' } as const, [] as UsageWindow[])
 const threshold = atom({ plugin: 'vscode-llm-manager', key: 'threshold' } as const, 80)
@@ -611,7 +616,7 @@ async function write_saved($: EngineInterface, before: Saved, after: Saved): Pro
   if (after.autoClose !== before.autoClose) await update($, autoClose, () => after.autoClose ?? true)
   if (after.shutSections !== before.shutSections) await update($, shutSections, () => after.shutSections ?? [])
   if (after.autoCompact !== before.autoCompact) await update($, autoCompact, () => after.autoCompact ?? false)
-  if (after.compactDepth !== before.compactDepth) await update($, compactDepth, () => after.compactDepth ?? 1)
+  if (after.compactDepth !== before.compactDepth) await update($, compactDepth, () => after.compactDepth ?? DEFAULT_COMPACT_DEPTH)
   if (after.compactDue !== before.compactDue) await update($, compactDue, () => after.compactDue ?? false)
   if (after.threshold !== before.threshold && after.threshold !== undefined) await update($, threshold, () => after.threshold as number)
   if (after.weeklyThreshold !== before.weeklyThreshold && after.weeklyThreshold !== undefined) await update($, weeklyThreshold, () => after.weeklyThreshold as number)
@@ -963,7 +968,7 @@ async function show_saved($: EngineInterface, file: Saved): Promise<void> {
   await update($, autoClose, () => saved.autoClose ?? true)
   await update($, shutSections, () => saved.shutSections ?? [])
   await update($, autoCompact, () => saved.autoCompact ?? true)
-  await update($, compactDepth, () => saved.compactDepth ?? 1)
+  await update($, compactDepth, () => saved.compactDepth ?? DEFAULT_COMPACT_DEPTH)
   await update($, threshold, () => saved.threshold ?? 80)
   await update($, weeklyThreshold, () => saved.weeklyThreshold ?? saved.threshold ?? 80)
   await update($, asked, () => saved.asked ?? [])
@@ -1043,14 +1048,57 @@ async function restore($: EngineInterface, id: string): Promise<void> {
 
 // ---------------------------------------------------------------- task writes & compact
 
+// Per-session 150k pre-compaction save-turn state, reset after each compaction or session end.
+const preCompactState = new Map<string, 'saving' | 'done'>()
+
+// Runs /compact via $.command.run first (works in VS Code headless sessions where $.session.compact fails, #22),
+// falling back to $.session.compact when the compact command is unavailable.
+async function run_compact($: EngineInterface, instructions: string): Promise<void> {
+  try {
+    const ran = (await $.command.run({ command: 'compact', args: instructions })) as { deny?: string } | undefined
+    if (ran?.deny === undefined) return
+  } catch (error) {
+    dbg($, 'compact', `/compact command unavailable, falling back to session.compact: ${reason_of(error)}`)
+  }
+  await $.session.compact({ instructions })
+}
+
 async function compact_if_due($: EngineInterface): Promise<void> {
-  if (!CAPS.autoCompact || !(await read($, autoCompact)) || !(await read($, compactDue))) return
+  if (!CAPS.autoCompact || !(await read($, autoCompact))) return
+  const sid = await $.session.id().catch(() => '')
+
+  // If a 150k pre-compaction save turn just completed, compact now regardless of task-boundary threshold.
+  if (preCompactState.get(sid) === 'saving') {
+    preCompactState.set(sid, 'done')
+    await update($, compactDue, () => false)
+    try {
+      await run_compact($, COMPACT_BEFORE_CEILING)
+    } catch {
+      preCompactState.delete(sid)
+    }
+    return
+  }
+
+  // Seen coming at turn end: context crossed 150k before the 180k ceiling; submit one quick save turn first.
+  const tokens = (await read($, context)).tokens
+  if (tokens !== undefined && tokens >= PRE_COMPACT_SAVE_TOKENS && !preCompactState.has(sid)) {
+    preCompactState.set(sid, 'saving')
+    try {
+      await $.prompt.submit({ text: PRE_COMPACT_SAVE_PROMPT })
+    } catch (error) {
+      preCompactState.delete(sid)
+      dbg($, 'compact', `pre-compact save not submitted: ${reason_of(error)}`)
+    }
+    return
+  }
+
+  if (!(await read($, compactDue))) return
 
   await update($, compactDue, () => false)
+  // Task-Boundary /compact skips small contexts (< 60k) so trivial atomic tasks do not churn prompt cache.
+  if (tokens !== undefined && tokens < TASK_BOUNDARY_MIN_TOKENS) return
   try {
-    await $.session.compact({
-      instructions: COMPACT_AFTER_TASK,
-    })
+    await run_compact($, COMPACT_AFTER_TASK)
   } catch {
     await update($, compactDue, () => true)
   }
@@ -1060,9 +1108,7 @@ async function compact_if_due($: EngineInterface): Promise<void> {
 async function compact_now($: EngineInterface): Promise<void> {
   $.ui.toast('Compacting the conversation…')
   try {
-    await $.session.compact({
-      instructions: COMPACT_ASKED,
-    })
+    await run_compact($, COMPACT_ASKED)
   } catch (e) {
     $.ui.toast(`Could not compact: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -2086,7 +2132,9 @@ export const register: Register = (on, options) => {
     const out = await next(e)
     if (e.trigger === 'precompute' || e.agentId !== undefined || 'skip' in out) return out
     // the guides shown before were in the context the compaction dropped
-    GUIDES_SEEN.delete(await $.session.id().catch(() => ''))
+    const sid = await $.session.id().catch(() => '')
+    GUIDES_SEEN.delete(sid)
+    preCompactState.delete(sid)
     const state = await read($, tasks)
     if (await has_content($)) await tell($, compacted_pane_message(state))
     if (await read($, leanMode).catch(() => false)) await tell($, LEAN_MODE_REMINDER)
@@ -2316,6 +2364,7 @@ export const register: Register = (on, options) => {
     if (e.reason !== 'unload') {
       await end_enforcement($).catch(error => dbg($, 'guard', `not ended: ${reason_of(error)}`))
       clear_session_subagents(e.sessionId)
+      preCompactState.delete(e.sessionId)
     }
     await bridge_bye($, e.sessionId)
     return next(e)
