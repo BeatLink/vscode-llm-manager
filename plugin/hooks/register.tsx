@@ -172,12 +172,23 @@ import {
   prefill,
   sibling_url,
   stale_handoffs,
+  is_branch_move_command,
+  judge_shell_command,
+  judge_write_path,
+  parent_dir_of,
+  role_of,
+  shell_command_of,
+  spawn_refusal,
+  work_of,
+  worktree_from_prompt,
+  write_target_path,
 } from '../core/index.ts'
-import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
+import type { FileOp, Guard, GuardedCall, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
 import type { McpServer, McpSettings, McpStatus, TypedFrom, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
-import { ENFORCEMENT_UNSAVED, config_command_failed, config_set_failed, end_enforcement, enforcement_pane, guard_failed, load_enforcement, in_time, load_unlocks, refresh_enforcement, run_guard, set_enforcement, setting_changed, unlock, unlocks_made } from './enforcement.ts'
+import { ENFORCEMENT_UNSAVED, config_command_failed, config_set_failed, end_enforcement, enforcement_pane, guard_failed, is_enforcement_on, load_enforcement, in_time, load_unlocks, refresh_enforcement, run_guard, set_enforcement, setting_changed, unlock, unlocks_made } from './enforcement.ts'
 import {
+  active_subagent,
   check_resume,
   check_send_message,
   clear_session_subagents,
@@ -452,8 +463,107 @@ async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promi
   return done
 }
 
+// Whether the role agent files and landing script exist on this machine (prerequisite for role-only spawns and push refusal)
+async function has_role_files($: EngineInterface): Promise<boolean> {
+  const home = await home_of($).catch(() => '')
+  if (home === '') return false
+  const [hasLander, hasLandScript] = await Promise.all([
+    $.fs.exists(`${home}/.claude/agents/lander.md`).catch(() => false),
+    $.fs.exists(`${home}/.claude/scripts/land.py`).catch(() => false),
+  ])
+  return hasLander && hasLandScript
+}
+
+async function git_top_level($: EngineInterface, dir: string): Promise<string | undefined> {
+  const ran = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 3_000 }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return undefined
+  const top = ran.stdout.trim()
+  return top === '' ? undefined : top
+}
+
+async function is_git_ignored($: EngineInterface, dir: string, targetPath: string): Promise<boolean> {
+  const ran = await $.process.run(['git', '-C', dir, 'check-ignore', targetPath], { timeoutMs: 3_000 }).catch(() => undefined)
+  return ran !== undefined && ran.exitCode === 0
+}
+
+async function is_linked_worktree($: EngineInterface, dir: string): Promise<boolean> {
+  const ran = await $.process.run(['git', '-C', dir, 'rev-parse', '--git-dir', '--git-common-dir'], { timeoutMs: 3_000 }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return false
+  const [gitDir = '', commonDir = ''] = ran.stdout.trim().split('\n')
+  return gitDir !== '' && commonDir !== '' && gitDir !== commonDir
+}
+
+async function judge_role_tool_call($: EngineInterface, call: GuardedCall): Promise<string | undefined> {
+  const agentId = call.agentId
+  if (agentId === undefined) return undefined
+  const sid = await $.session.id().catch(() => '')
+  const run = active_subagent(sid, agentId)
+  let roleName = run?.role
+  if (roleName === undefined) {
+    const listed = await $.agent.list().catch(() => [])
+    const entry = Array.isArray(listed) ? listed.find((a: any) => a?.agentId === agentId || a?.id === agentId) : undefined
+    if (typeof (entry as any)?.subagentType === 'string') roleName = String((entry as any).subagentType)
+    else if (typeof (entry as any)?.type === 'string') roleName = String((entry as any).type)
+  }
+  const spec = role_of(roleName)
+  if (spec === undefined) return undefined
+
+  if ((EDIT_TOOLS as readonly string[]).includes(call.tool)) {
+    const target = write_target_path(call)
+    if (target === undefined) return undefined
+    const info = await $.session.info().catch(() => undefined)
+    const scratchDir = typeof (info as { scratchpadDir?: unknown } | undefined)?.scratchpadDir === 'string'
+      ? String((info as { scratchpadDir?: string }).scratchpadDir)
+      : undefined
+    if (spec.writePolicy === 'scratch_only' || spec.writePolicy === 'none') {
+      return judge_write_path(spec, target, { scratchDir })
+    }
+    const dir = parent_dir_of(target)
+    const targetGitTop = await git_top_level($, dir)
+    const ignored = spec.writePolicy === 'worktree' && targetGitTop !== undefined ? await is_git_ignored($, dir, target) : false
+    let worktreeTop = run?.worktreeTop
+    if (worktreeTop === undefined && targetGitTop !== undefined && (await is_linked_worktree($, dir))) {
+      worktreeTop = targetGitTop
+    }
+    return judge_write_path(spec, target, { scratchDir, isGitIgnored: ignored, targetGitTop, worktreeTop })
+  }
+
+  if ((SHELL_TOOLS as readonly string[]).includes(call.tool) || POWERSHELL.test(call.tool)) {
+    const command = shell_command_of(call)
+    if (command === undefined) return undefined
+    const landingAvailable = await has_role_files($)
+    let inSharedCheckout = false
+    if (is_branch_move_command(command) && run?.worktreeTop === undefined) {
+      const cwd = await $.session.cwd().catch(() => '')
+      if (cwd !== '') {
+        const top = await git_top_level($, cwd)
+        inSharedCheckout = top !== undefined && !(await is_linked_worktree($, cwd))
+      }
+    }
+    return judge_shell_command(spec, command, inSharedCheckout, landingAvailable)
+  }
+
+  return undefined
+}
+
+const ROLE_GUARD_META: Guard = {
+  name: 'agent roles',
+  stops: 'agent writes and commands outside their role',
+  is_lifted_by_unlock: false,
+  concerns: () => false,
+  judge: () => undefined,
+}
+
+function role_tool_guard($: EngineInterface): Guard {
+  return {
+    ...ROLE_GUARD_META,
+    concerns: (call, raised_by) => call.agentId !== undefined && raised_by === 'engine' && work_of(call) !== undefined,
+    judge: call => judge_role_tool_call($, call),
+  }
+}
+
 // The guards that can refuse a call in this session
-const GUARDS = [MAIN_SESSION_GUARD]
+const GUARDS = [MAIN_SESSION_GUARD, ROLE_GUARD_META]
 
 // The owner's presses that turn enforcement on or off or unlock the session. They need no pane, so they work while its
 // file cannot be read
@@ -2104,9 +2214,13 @@ export const register: Register = (on, options) => {
   load_enforcement(options)
 
   // first here, so a refused call reaches none of the hooks below
-  on('tool.call', { tool: [...EDIT_TOOLS, ...SHELL_TOOLS, POWERSHELL, MCP_WORK] }, ($, e, next) => run_guard(MAIN_SESSION_GUARD, $, e, next)).catch(($, e, next) =>
-    guard_failed(MAIN_SESSION_GUARD, $, e, next),
-  )
+  on('tool.call', { tool: [...EDIT_TOOLS, ...SHELL_TOOLS, POWERSHELL, MCP_WORK] }, ($, e, next) => {
+    const call = e as unknown as GuardedCall
+    return call.agentId === undefined ? run_guard(MAIN_SESSION_GUARD, $, e, next) : run_guard(role_tool_guard($), $, e, next)
+  }).catch(($, e, next) => {
+    const call = e as unknown as GuardedCall
+    return guard_failed(call.agentId === undefined ? MAIN_SESSION_GUARD : ROLE_GUARD_META, $, e, next)
+  })
 
   // Disposable one-shot subagent guards: refuse SendMessage to sealed subagents, seal on SubagentHandback,
   // and enforce the per-subagent tool-call budget.
@@ -2439,6 +2553,16 @@ export const register: Register = (on, options) => {
       const state = await read($, tasks)
       const role = typeof e.subagentType === 'string' ? e.subagentType : 'agent'
       const rawPrompt = typeof e.prompt === 'string' ? e.prompt : ''
+
+      // Role-only starts and Fable refusal when enforcement is on (#28)
+      await refresh_enforcement($).catch(() => undefined)
+      if (is_enforcement_on()) {
+        const requestedModel = typeof (e as { model?: unknown }).model === 'string' ? String((e as { model?: unknown }).model) : undefined
+        const roleFilesPresent = await has_role_files($)
+        const roleRefusal = spawn_refusal(role, requestedModel, roleFilesPresent)
+        if (roleRefusal !== undefined) return { deny: roleRefusal } as never
+      }
+
       const promptTask = task_id_from_prompt(rawPrompt)
       const resolvedTask = (promptTask !== undefined && state.items.some(i => i.id === promptTask) ? promptTask : undefined) ?? working_item(state.items)?.id
 
@@ -2474,6 +2598,7 @@ export const register: Register = (on, options) => {
           model,
           taskId: resolvedTask,
           noteUid,
+          worktreeTop: worktree_from_prompt(rawPrompt),
           startedAt: now,
           toolCalls: 0,
           rawTokens: 0,
