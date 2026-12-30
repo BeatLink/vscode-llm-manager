@@ -236,7 +236,7 @@ const mcpSettings = atom({ plugin: 'vscode-llm-manager', key: 'mcpSettings' } as
 // each open watch's last check, by ref: live, not part of the saved pane
 const watchChecks = atom({ plugin: 'vscode-llm-manager', key: 'watchChecks' } as const, {} as Record<string, WatchCheck>)
 // whose pane is in memory and what of it is in its file; it outlives a reload of the plugin, as the pane does
-const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false })
+const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { session: '', known: [] as string[], memory: '', unread: false, loading: false })
 // the atoms the saved pane leaves out: a write to one saves nothing
 const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', ...ENFORCEMENT_UNSAVED])
 
@@ -354,9 +354,9 @@ async function write_pane($: EngineInterface): Promise<void> {
   const digest = await digest_of(pane_text_of(saved))
   if (digest === memory) return
   // known before it is written, so a stop between the two leaves no file that looks foreign
-  await update($, held, () => ({ session, known: [...new Set([...known.slice(0, 1), ...known.slice(-1), digest])], memory, unread: false }))
+  await update($, held, () => ({ session, known: [...new Set([...known.slice(0, 1), ...known.slice(-1), digest])], memory, unread: false, loading: false }))
   await save_session(await panes_of($), session, saved)
-  await update($, held, () => ({ session, known: [digest], memory: digest, unread: false }))
+  await update($, held, () => ({ session, known: [digest], memory: digest, unread: false, loading: false }))
 }
 
 async function save($: EngineInterface): Promise<void> {
@@ -929,7 +929,7 @@ async function keep_memory($: EngineInterface, panes: PaneFolder, id: string, ea
   // up to 0.61.0 there was no owner and the pane went into the store, so the copy taken over from there is known; 0.61.1 left no word of an unread file
   const has = { is_known: async (text: string) => known.includes(await digest_of(text)), is_import_known: session === '' && unread === false }
   const { is_known_file, other_copies: copies } = await make_room(panes, id, await saved_now($), has, earlier, text => tell_problem($, text))
-  await update($, held, () => ({ session: id, known, memory: is_known_file ? memory : '', unread: false }))
+  await update($, held, () => ({ session: id, known, memory: is_known_file ? memory : '', unread: false, loading: false }))
   await ask_copies($, panes, id, copies)
   await write_pane($)
 }
@@ -945,10 +945,11 @@ async function is_unsaved($: EngineInterface): Promise<boolean> {
 }
 
 async function empty_memory($: EngineInterface): Promise<void> {
+  await update($, held, () => ({ session: '', known: [], memory: '', unread: true, loading: true }))
   await update($, tasks, () => ({ items: [], roots: 0, counters: {} }))
   await update($, expanded, () => [])
   await update($, folded, () => [])
-  await update($, held, () => ({ session: '', known: [], memory: '', unread: true }))
+  await update($, held, () => ({ session: '', known: [], memory: '', unread: true, loading: false }))
 }
 
 // as a tasks call leaves it, so one that adds nothing gives no file to save
@@ -982,7 +983,9 @@ async function restore($: EngineInterface, id: string): Promise<void> {
   const panes = await panes_of($)
   const { earlier, isOtherInstall } = await earlier_store($)
   const report = (text: string) => tell_problem($, text)
-  const owner = (await read($, held)).session
+  const current = await read($, held)
+  const isLoading = current.loading === true
+  const owner = isLoading ? '' : current.session
 
   const isOther = owner !== '' && owner !== id
 
@@ -992,7 +995,7 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     } catch (e) {
       throw new LeaveError(`The pane of the conversation that was left could not be saved: ${reason_of(e)}`)
     }
-  } else if ((await has_content($)) || (owner === id && (await is_unsaved($)))) {
+  } else if (!isLoading && ((await has_content($)) || (owner === id && (await is_unsaved($))))) {
     await keep_memory($, panes, id, earlier)
     $.clock.after(0, () => void import_panes($, panes, earlier, isOtherInstall))
     return
@@ -1003,7 +1006,7 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     opened = await open_session(panes, id, earlier, report)
   } catch (e) {
     // what is added until the file can be read belongs to this conversation, not to the one that was left
-    if (isOther) {
+    if (isOther || isLoading) {
       swaps += 1
       await empty_memory($)
     }
@@ -1011,11 +1014,13 @@ async function restore($: EngineInterface, id: string): Promise<void> {
   }
   $.clock.after(0, () => void import_panes($, panes, earlier, isOtherInstall))
 
-  // a conversation without a saved pane goes on with the pane in memory, as after /clear, unless it was resumed
+  // a conversation without a saved pane goes on with the pane in memory, as after /clear, unless it was resumed or interrupted mid-load
   const loaded = opened?.is_damaged === true ? undefined : opened
-  const isEmpty = opened?.is_damaged === true || (opened === undefined && isOther && id === resumedInto)
+  const isEmpty = opened?.is_damaged === true || (opened === undefined && (isLoading || (isOther && id === resumedInto)))
   const shown = isEmpty ? empty_pane() : loaded?.saved
   if (shown !== undefined) {
+    // mark memory as mid-load before writing any atom, so a reload at any point re-reads the file instead of saving half-written state
+    await update($, held, () => ({ session: id, known: [], memory: '', unread: true, loading: true }))
     // counted before the pane is written, so what is drawn from here on counts as the new pane
     if (isOther) swaps += 1
     await show_saved($, shown)
@@ -1028,14 +1033,10 @@ async function restore($: EngineInterface, id: string): Promise<void> {
   // an unlock made before the pane was loaded is not in its file yet
   const hasNewUnlock = (await unlocks_made($)).length > (loaded?.saved.unlocks?.length ?? 0)
   const isUnsaved = hasNewUnlock || (loaded === undefined ? await has_content($) : loaded.text === undefined)
-  await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory: '', unread: false }))
-  if (isUnsaved) {
-    changedInTurn = true
-  } else {
-    // a pane that only got today's layout is not written back, so its file still reads as unchanged
-    const memory = await digest_of(pane_text_of(await saved_now($)))
-    await update($, held, now => ({ ...now, memory }))
-  }
+  // a pane that only got today's layout is not written back, so its file still reads as unchanged
+  const memory = isUnsaved ? '' : await digest_of(pane_text_of(await saved_now($)))
+  await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory, unread: false, loading: false }))
+  if (isUnsaved) changedInTurn = true
   if (opened?.other_copy !== undefined) {
     await ask_copies($, panes, id, [opened.other_copy])
     changedInTurn = true
@@ -2295,7 +2296,7 @@ export const register: Register = (on, options) => {
 
   // A conversation opened in this process brings its own pane at once, and the one that was left is saved
   on('session.load', async ($, e, next) => {
-    const isResume = e.messages === undefined
+    const isResume = e.messages === undefined && typeof e.id === 'string' && e.id !== ''
     if (isResume) resumedInto = e.id ?? ''
     const loaded = await next(e)
     if (isResume && loaded.id !== undefined) resumedInto = loaded.id
