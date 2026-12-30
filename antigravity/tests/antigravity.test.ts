@@ -394,4 +394,13 @@ describe('the built plugin', () => {
     assert.match(brief.overwrite.Prompt, /task tree[\s\S]*Add no tasks[\s\S]*Do it$/)
     assert.equal(JSON.parse(readFileSync(join(data, 'store.json'), 'utf8'))['active:session'].sessionId, 'c9')
   })
+
+  it('ui: stacks multiple undelivered notices inside #undelivered-stack instead of overlapping them', () => {
+    const bridge = readFileSync(join(ROOT, 'ui/bridge.ts'), 'utf8')
+    const css = readFileSync(join(ROOT, 'ui/host.css'), 'utf8')
+    assert.match(bridge, /undelivered-stack/)
+    assert.match(bridge, /stack\.append\(notice\)/)
+    assert.match(css, /#undelivered-stack\s*\{[\s\S]*position:\s*fixed[\s\S]*display:\s*flex[\s\S]*flex-direction:\s*column/)
+    assert.doesNotMatch(css, /\.undelivered\s*\{[^}]*position:\s*fixed/)
+  })
 })
