@@ -4,6 +4,28 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.66.0
+
+- **Working-set pane projection for the model.** The pane view still keeps every finished task and note for you,
+  while `pane_text()` returned to Claude folds closed (`done` / `dropped`) subtrees and older completed siblings into
+  single-line summaries (`[+N folded]`), and compaction/restore messages project note titles only. Pass
+  `includeDone: true` or `read: [ids]` whenever full history or note bodies are needed.
+- **No more subagent `Bash` bloat in the task tree.** Subagent shell commands no longer auto-insert background-job,
+  PR or CI rows into the pane, while still settling open PRs when a lander merges them.
+- **Strictly one-shot disposable subagents.** Completed subagent IDs are sealed on `SubagentHandback` and
+  `agent.report`: `SendMessage` and `Agent({ resume })` targeting a sealed subagent are hard-refused so fresh runs
+  replace stale 5-minute prompt caches.
+- **Automatic run notes and circuit breakers.** Every spawned subagent gets a running note under its task that
+  updates on completion with raw and Opus-input-equivalent (OIE) token counts (falling back to `$.agent.list()` when
+  the report omits usage). Subagents are capped at 45 tool calls (leaving `SubagentHandback` open to wrap up), and two
+  consecutive checker failures on a task trip a `waiting` decision item and block a third builder spawn until settled.
+- **Task-Boundary `/compact`, headless VS Code fix, and 150k pre-save.** Auto-compact now defaults to depth 2
+  (watching both Level-1 sections and Level-2 atomic tasks) and compacts at turn end when coordinator context is at
+  least 60k tokens, skipping trivial smaller contexts. Both auto-compact and the **Compact** button now invoke
+  `/compact` through `$.command.run` first (fixing the headless VS Code `"session.compact not available"` error, `#22`),
+  falling back to `$.session.compact()` only if unavailable. Crossing 150k tokens triggers one pre-compaction pane-save
+  turn before compacting (`#40`).
+
 ## 0.65.0
 
 - **Enforcement, off unless you turn it on.** With it on, Claude's main session in every conversation on this machine is

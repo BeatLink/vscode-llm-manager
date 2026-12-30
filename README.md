@@ -20,11 +20,12 @@ summarize, carry on or wrap up.
   the prompt is filled in for you to send, the tasks move to the new session's pane, and the new
   session knows how to message the first one back. **Hand off** in the pane's bar asks Claude to
   pick the work that can go on apart and hand it over.
-- **Notes** for findings that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets the whole pane back after every compaction, so a compaction loses nothing that was noted.
+- **Notes** for findings that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets a lean working-set pane back after every compaction (closed subtrees folded, note titles listed, full bodies loaded on demand), so a compaction loses nothing without bloating context.
+- **Disposable subagents and circuit breakers.** Completed subagents are sealed against `SendMessage` / `resume`, logged automatically as run notes with raw and Opus-input-equivalent (OIE) token counts, capped at 45 tool calls per run, and protected by a 2-round build↔check circuit breaker that asks you before spawning a third builder.
 - **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
 - **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click
-  Compact, and a question before you run past a limit.
+  Compact, automatic task-boundary `/compact` when atomic tasks finish above 60k tokens (plus a pre-compaction save turn at 150k), and a question before you run past a limit.
 - **MCP servers under control.** Every MCP server is held at the start of each session, so none
   costs context until you switch it on in the pane's MCP servers card; star the ones that should
   start on. Switch one off mid-session and its tools leave the session. A usage question also offers
