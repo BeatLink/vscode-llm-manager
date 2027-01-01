@@ -11,6 +11,8 @@ person follows the work in its pane.
   the blocker in `note`.
 - Every question or choice for the person is a decision item (`kind: "decision"`) with `options` and a full
   `explanation`: context, findings, what each option costs, and your recommendation.
+- Every recommendation or suggestion you make is a decision item too, added in the turn you make it, with what you
+  recommend as the first option. One left only in the chat is lost.
 - Findings and context go in notes (`op: "note"`) under the item they belong to (`parent`). A decision once made
   is a decision item: answer the open one, or record it with `op: "note"` and `kind: "decision"`.
 - One task is active at a time, its parents aside.

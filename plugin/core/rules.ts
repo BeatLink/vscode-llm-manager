@@ -72,7 +72,7 @@ export const HANDOFF_PROMPT = [
 
 export const SYNC_PROMPT =
   'Update the task tree in the conversation pane to match the current state of this conversation: add missing tasks and steps, ' +
-  'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions. ' +
+  'fix statuses and notes (commits, PRs, blockers), close what is finished, and add decisions for open questions and for every recommendation made that has none yet. ' +
   'Then save every finding and constraint this conversation holds and the pane lacks as a note under the item it belongs to, and every decision made as a settled decision, each written to stand alone, ' +
   'so that nothing the work depends on lives only in the conversation. Change no code.'
 
@@ -107,7 +107,7 @@ export const TASK_BOUNDARY_MIN_TOKENS = 60_000
 export const PRE_COMPACT_SAVE_TOKENS = 150_000
 export const PRE_COMPACT_SAVE_PROMPT =
   'Context is approaching the compaction ceiling. Before this conversation compacts on the next step, save any unsaved findings, ' +
-  'decisions, open questions, or next actions into the conversation pane with the tasks tool (keep them brief) and stop.'
+  'decisions, recommendations (each as a decision), open questions, or next actions into the conversation pane with the tasks tool (keep them brief) and stop.'
 
 // After any compaction, the plugin's or the host's own, the working-set pane is handed back
 // (closed subtrees folded and notes by title so compaction stays lean; read: [ids] loads any note body)
@@ -151,8 +151,8 @@ const TOOL_DESCRIPTION_LINES = [
   'dropped when finished, with the commit, PR or blocker in note.',
   "A task's description states its finish line: work to it, set it done and say so plainly. What that line does not",
   'need is no task unless the person asks for it.',
-  '(2) Every question or choice for the person is a decision item (kind decision) with options and an explanation,',
-  'since text written in the chat may not be on their screen; the answer arrives as a message naming the id.',
+  '(2) Every question or choice for the person, and every recommendation you make, is a decision item (kind decision) with options and an explanation,',
+  'since text in the chat may not be on their screen; the answer arrives as a message naming the id.',
   '(3) Notes are the memory of this work: save as you go, not at the end. The moment you learn something later work',
   'depends on, write the note in that same step, under the item it belongs to (parent); the conclusion and where to find it again, since file contents,',
   'command output and search results are not notes. Before setting a task done, note what it taught.',
