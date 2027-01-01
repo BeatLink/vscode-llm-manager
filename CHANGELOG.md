@@ -4,6 +4,14 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.69.0
+
+- **The role and enforcement system is gone.** Removed: the enforcement setting, the `/enforcement` command and the
+  unlock buttons; the role table and its guards on agents' writes, commands, types and models; rule packs delivered
+  to agents; sealed subagents, their tool-call budget and the circuit breaker; and `repository` and `ruleSections`
+  on a task. The tasks tool, the tree, notes, decisions and the rest of the pane are unchanged, and an agent still
+  leaves a note under its task with its status, tokens and report. Panes saved by earlier versions load as before.
+
 ## 0.68.0
 
 - **A recommendation is a decision.** The pane's rules now tell Claude to file every recommendation or suggestion
