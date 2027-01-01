@@ -23,3 +23,11 @@ Answer (2027-01-01): #34 is dropped. #33 is to be built. #38 becomes tool calls 
 Recommended: managing all conversations, starting with the list and search (#48), since most of the other open issues build on it. Alternatives: notifications and live job output (#39, #41), or none yet.
 
 Answer (2027-01-01): Managing all conversations, starting with the list and search (#48).
+
+## A command line for conversations, beside the view
+
+Issue #54 asks for managing conversations without starting a Claude Code session. The list in the extension does that already, but it needs the editor.
+
+Recommended: the view only, and close #54 when the list is released. Alternative: a small command line too (list, delete, trash and sweep, with JSON output), for scripts and for use without the editor; it is one more interface to maintain.
+
+Answer (2027-01-01): No command line. The list is in the VS Code extension for Claude Code's conversations, and in the Antigravity plugin for Antigravity's. #54 closes when both are released.
