@@ -24,7 +24,6 @@ graph LR
 | `hooks/register.tsx` | The module: hooks, the `tasks` tool, the pane drawing, saving and restoring, git and PR tracking, usage. |
 | `hooks/pane-files.ts` | The saved panes' file calls through `$.fs`, in parts over its 4 MiB a call. |
 | `hooks/media.ts` | Renders pictures and diagrams to files and keeps what is ready in memory. |
-| `hooks/enforcement.ts` | Enforcement in a session: the setting, the owner's unlock, and the one place that runs guards. |
 | `hooks/debug.ts` | The debug log: Claude Code's debug log and a file per session. |
 | `core/types.ts` | The data: items, notes as they are saved, ops, the saved pane. |
 | `core/ids.ts` | Ids and mentions of them, and renumbering. |
@@ -38,7 +37,7 @@ graph LR
 | `core/git.ts` | Reading git and gh commands into PR and CI items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
 | `core/mcp.ts` | MCP servers: which to hold at the start, tool counts per server, the tools left once one is off. |
-| `core/guards.ts` | What enforcement refuses: the guards, which tools edit or run commands, and what is said of it. |
+| `core/subagents.ts` | The note an agent's run leaves under its task: its type and model, its status, its tokens and its report. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
 | `core/cleanup.ts` | Closing, from git's state, the cleanup tasks that panes saved by 0.61 hold. |
@@ -47,7 +46,7 @@ graph LR
 | `scripts/delete-conversation.py` | Deletes a conversation for Delete and `/delete`: closes its editor tab, stops its session, moves its transcript and saved pane to the trash, removes its leftovers; `--sweep` for `/sweep`. Tested by `scripts/test_delete_conversation.py`. |
 | `core/capabilities.ts` | Host profiles: what each host the core supports can do (Claude Code, and a second agent host). |
 | `types/index.d.ts` | The plugin's state contract, checked by `claude plugin validate`. |
-| `tests/*.test.tsx` | The test suite, run with `claude plugin test`; `enforcement.test.tsx` holds what concerns enforcement. |
+| `tests/*.test.tsx` | The test suite, run with `claude plugin test`. |
 
 ## State
 
@@ -201,53 +200,6 @@ it again if not, at most three times in a row. A session can refuse the tool, fo
 toast gives the reason and suggests one `/reload-plugins`. Claude Code's plugin declarations (2.1.358, `Tier`) say why that can help: a
 plugin that the managed settings list runs in an ordinary plugin's tier until its installed copy was compared with its
 release, and gets the organization's tier at the next start or reload.
-
-## Enforcement
-
-`core/guards.ts` says what is refused and `hooks/enforcement.ts` does it, on `tool.call`.
-
-**The setting** is the plugin's `userConfig` field `enforcement`, a boolean that is off by default. So Claude Code itself
-keeps it, in the settings file, and shows it in `/config`, whatever state the plugin is in. Each guarded call asks
-`$.config.list()` anew, so an open session follows a change from its next call. An answer is waited for two seconds. When the
-setting cannot be read, the last known value stays in force, and a toast says which that is, once until it can be read
-again. Before any reading, that is the value Claude Code handed the plugin when it loaded it: off, unless someone had
-turned it on. So an install that never used enforcement is never locked by settings that cannot be read.
-
-**The main session's guard** refuses a call without an `agentId` that the engine raised, for a tool that edits files or runs
-commands (`work_of()`), PowerShell among them. An agent's call has an `agentId`, and `next.origin` names a plugin that made a call itself. An
-MCP server's tool is told by the words of its own name, not of the server's, since nothing a hook can read says what it does.
-
-**The unlock** is the atom `unlocked`: the session's id and the time. It is in memory only, so it outlives a reload of the
-plugin and a compaction, and ends with `session.end` (also on `/clear` and on `/resume` to another conversation) or with
-the process. The pane's file keeps only the times (`unlocks`), and what is written there unlocks nothing. A conversation
-that goes on with the pane of another one, as after `/clear`, starts without its times. A window on 0.64 or earlier
-that saves the pane drops the times, and nothing else.
-
-**How the owner's act is told from the model's:**
-
-| Way in | What tells it |
-|---|---|
-| A button in the plugin's pane | `ui.press`, raised by the engine alone; a press from any other origin is dropped |
-| A button in the VS Code view | It comes over the extension's own socket (mode 0600 in a 0700 folder), from the page's click |
-| `/enforcement` and `/config enforcement=…` | `e.origin.kind`, which the engine stamps: `composer`, or `sdk` where VS Code is one of the session's surfaces |
-| A change of the row in `/config` | `config.set` with the origin `composer`; another plugin's change and one from a bridge are refused |
-| The settings file | Nothing tells it. With enforcement on, the main session's own edit and shell calls are refused; an agent's are not |
-
-The `tasks` tool has no op for either, and a prompt's text is never read for one. The presses need no pane: they work while
-its file cannot be read.
-
-**Running a guard.** Every guard is registered as
-
-```ts
-on('<event>', <matcher>, ($, e, next) => run_guard(GUARD, $, e, next)).catch(($, e, next) => guard_failed(GUARD, $, e, next))
-```
-
-A `Guard` says what it stops, whether the unlock lifts it, which calls concern it, and judges them. `run_guard()` lets
-the call through when enforcement is off, when the guard is switched off, or when it is unlocked, and else answers with
-the guard's refusal. An error or an overrun reaches `guard_failed()`: it refuses that call, shows a notice, and counts. The
-third failure in a row switches the guard off for the session, and `enforcement_lines()`, which every view and
-`/enforcement` show, then says what goes through in place of what is refused. A judgement that was reached, a refusal too, sets the count
-back to 0, and so does turning enforcement off and on again. The count is an atom, so a reload keeps it, and is kept in the module too, for when the state is what fails.
 
 ## Rendering text
 

@@ -1418,31 +1418,3 @@ ul.tree ul.tree > li > .row.open > .leaf {
 html:has(.waiting-on-you) {
   scroll-padding-top: 8em;
 }
-
-/* ---------------------------------------------------------------- enforcement */
-
-.enforcement {
-  margin: 0 0 10px;
-  padding: 6px 8px;
-  border: 1px solid var(--hairline);
-  border-left: 4px solid var(--vscode-focusBorder, var(--line));
-  border-radius: 4px;
-  background: var(--vscode-editor-background);
-}
-.enforcement.lifted {
-  border-color: var(--yellow);
-  background: color-mix(in srgb, var(--yellow) 12%, var(--vscode-editor-background, #fff));
-}
-.enforcement > .unlocked {
-  font-weight: 600;
-}
-.enforcement p {
-  margin: 0 0 6px;
-}
-.enforcement .bar-buttons {
-  margin: 0;
-}
-.session-row.id-row > .value.plain {
-  font-family: inherit;
-  font-size: inherit;
-}

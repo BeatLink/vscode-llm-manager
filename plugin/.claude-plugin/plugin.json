@@ -1,17 +1,9 @@
 {
   "name": "vscode-llm-manager",
-  "version": "0.68.0",
+  "version": "0.69.0",
   "description": "A pane beside your Claude Code conversation: a live task tree, decisions you answer with one click, notes, rich text with pictures and diagrams, and usage bars",
   "license": "GPL-3.0-or-later",
   "types": "./types/index.d.ts",
-  "userConfig": {
-    "enforcement": {
-      "type": "boolean",
-      "title": "Enforcement",
-      "description": "Refuse the main session's own edit and shell calls, so that agents do such work. You can unlock a session in the conversation pane.",
-      "default": false
-    }
-  },
   "keywords": [
     "tasks",
     "task tree",

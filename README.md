@@ -21,7 +21,7 @@ summarize, carry on or wrap up.
   session knows how to message the first one back. **Hand off** in the pane's bar asks Claude to
   pick the work that can go on apart and hand it over.
 - **Notes** for findings that aren't tasks, from Claude or from you. Claude saves what it learns to them as it goes, and gets a lean working-set pane back after every compaction (closed subtrees folded, note titles listed, full bodies loaded on demand), so a compaction loses nothing without bloating context.
-- **Disposable subagents and circuit breakers.** Completed subagents are sealed against `SendMessage` / `resume`, logged automatically as run notes with raw and Opus-input-equivalent (OIE) token counts, capped at 45 tool calls per run, and protected by a 2-round build↔check circuit breaker that asks you before spawning a third builder.
+- **Agents in the tree.** Each agent Claude starts leaves a note under its task: its type and model, whether it is running, and its report and token count when it ends.
 - **Rich text everywhere.** Descriptions, decisions, notes and comments show formatting, tables, code,
   pictures and Mermaid diagrams. File paths are links that open the file in your editor.
 - **Usage at a glance.** Bars for your context window and your session and weekly limits, a one-click
@@ -30,8 +30,6 @@ summarize, carry on or wrap up.
   costs context until you switch it on in the pane's MCP servers card; star the ones that should
   start on. Switch one off mid-session and its tools leave the session. A usage question also offers
   switching them all off and compacting.
-- **Enforcement, if you want it.** Turned on, Claude's main session hands edits and commands to agents instead of doing
-  them itself; one press unlocks a session. It is off until you turn it on.
 - **One-click actions:** Sync tasks, Summarize, Proceed, Hand off, Finalize and Delete.
 - **It survives restarts.** The pane is saved with the conversation and comes back when you resume it.
 
@@ -326,46 +324,6 @@ prefix>` another one. A log of each delete is kept in `~/.local/state/claude-del
 conversation is gone (no transcript in a project or in the trash, no running session, untouched for a
 day); `/sweep remove` removes them in the background and logs what it freed to the same log.
 
-### Enforcement
-
-Enforcement keeps the main session to planning and talking with you, and leaves changes to agents. It is **off** until you
-turn it on, and it is one setting for all sessions on the machine; an open session follows it from its next tool call.
-
-With it on, each edit or shell call of the main session is refused, and Claude is told which role such work belongs to:
-
-- **Refused:** `Edit`, `Write`, `NotebookEdit`, `Bash` (also in the background), `PowerShell`, a `Monitor` that runs a
-  command, and tools of MCP servers whose name says that they write files or run commands (`write_file`, `executeCode`,
-  `run_command`).
-- **Not refused:** reading and searching, starting and messaging agents, the pane, questions, the web, skills, and
-  everything an agent does.
-
-It is a guard, not a wall. These get through:
-
-- what an agent does, and an MCP tool whose name does not say what it does;
-- `EnterWorktree` and `ExitWorktree`, which make and remove a git worktree, and `SavePlugin`, which sends a plugin's folder to
-  your organization and can add its manifest;
-- the `!` commands in a skill's own text.
-
-A `claude -p` run is a main session too: with enforcement on its edits and commands are refused, and it has no unlock of its own.
-Turn enforcement off for scripts that rely on such runs.
-
-| | In the pane or the VS Code view | Typed | By hand |
-|---|---|---|---|
-| Turn it on | **Turn on** in the Session card | `/enforcement on`, or `/config` | `"enforcement": true` |
-| Turn it off | **Turn off**, at the top | `/enforcement off`, or `/config` | `"enforcement": false` |
-| Unlock one session | **Unlock this session**, at the top | `/enforcement unlock` | |
-
-By hand means in `~/.claude/settings.json`, under `pluginConfigs`, `vscode-llm-manager@vscode-llm-manager`, `options`. That
-works without the pane, also when the plugin itself is broken.
-
-An unlock holds from the next call until the session ends, through a compaction and `/reload-plugins`. A
-conversation that you resume later, or that you leave with `/clear` or `/resume`, is locked again. The views say *Unlocked since* and the
-time, and the Session card lists when the conversation was unlocked. Only you can do these: a press, or your own typing.
-
-If the check itself fails, it refuses that call and shows a notice. After three failures in a row it is switched off for that
-session, and the pane and `/enforcement` say what goes through. Turning enforcement off and on again puts it back to work. When the
-setting cannot be read, a session goes on with what it last knew, and tells you once.
-
 ### Session
 
 The Session card shows the conversation's session id, its transcript file and its scratchpad folder
@@ -390,8 +348,6 @@ issues the pane follows or imports, and the issues you tick and file.
   tells Claude.
 - [The VS Code companion](docs/companion.md): the view, the bridge between it and the plugin, which
   conversation it shows.
-- [Agent architecture](docs/agent-architecture.md): the proposed design for roles, stages, rules and
-  claims.
 - [Development](docs/development.md): running the tests, installing a local copy, releasing.
 
 ## License

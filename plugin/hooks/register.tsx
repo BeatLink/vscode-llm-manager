@@ -79,13 +79,10 @@ import {
   open_session,
   added_id,
   agent_started,
-  builder_blocked_text,
-  checker_verdict,
-  circuit_breaker_decision,
-  has_open_circuit_breaker,
   migrate,
   moved_notes_message,
   run_note_body,
+  oie_tokens,
   run_note_title,
   start_text,
   task_id_from_prompt,
@@ -98,19 +95,6 @@ import {
   with_ids_after,
   with_ids_now,
   pane_act,
-  COMMAND_USE,
-  EDIT_TOOLS,
-  ENFORCEMENT_KEY,
-  MAIN_SESSION_GUARD,
-  MCP_WORK,
-  NOT_THE_PERSON,
-  SHELL_TOOLS,
-  is_typed_by_person,
-  can_unlock,
-  names_enforcement,
-  enforcement_lines,
-  POWERSHELL,
-  unlocks_text,
   removed_text,
   renames_between,
   newly_asked,
@@ -172,39 +156,10 @@ import {
   prefill,
   sibling_url,
   stale_handoffs,
-  first_line_task_id,
-  format_delivered_rules,
-  is_branch_move_command,
-  judge_shell_command,
-  judge_write_path,
-  parent_dir_of,
-  parse_start_work_output,
-  role_of,
-  shell_command_of,
-  spawn_refusal,
-  task_repository,
-  task_rule_sections,
-  top_task,
-  work_of,
-  worktree_from_prompt,
-  worktree_slug,
-  write_target_path,
 } from '../core/index.ts'
-import type { FileOp, Guard, GuardedCall, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
-import type { McpServer, McpSettings, McpStatus, TypedFrom, WatchCheck } from '../core/index.ts'
+import type { FileOp, Handoff, HandoffOp, ImportOp, RunCommand, Tasks as TasksState } from '../core/index.ts'
+import type { McpServer, McpSettings, McpStatus, WatchCheck } from '../core/index.ts'
 import { dbg } from './debug.ts'
-import { ENFORCEMENT_UNSAVED, config_command_failed, config_set_failed, end_enforcement, enforcement_pane, guard_failed, is_enforcement_on, load_enforcement, in_time, load_unlocks, refresh_enforcement, run_guard, set_enforcement, setting_changed, unlock, unlocks_made } from './enforcement.ts'
-import {
-  active_subagent,
-  check_resume,
-  check_send_message,
-  clear_session_subagents,
-  count_subagent_tool_call,
-  record_checker_outcome,
-  record_subagent_tokens,
-  register_subagent,
-  seal_subagent,
-} from './subagent-lifecycle.ts'
 import type { TokenUsage } from '../core/subagents.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
@@ -258,13 +213,10 @@ const held = atom({ plugin: 'vscode-llm-manager', key: 'held' } as const, { sess
 // words the person wrote for an item that was gone when the prompt box could not be filled; kept until copied or put away
 const undelivered = atom({ plugin: 'vscode-llm-manager', key: 'undelivered' } as const, [] as Array<{ id: string; text: string; said: string }>)
 // the atoms the saved pane leaves out: a write to one saves nothing
-const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', 'undelivered', ...ENFORCEMENT_UNSAVED])
+const UNSAVED = new Set(['mcpServers', 'mcpSettings', 'watchChecks', 'held', 'kindFilter', 'undelivered'])
 
 const PANE = 'conversation-pane'
 const TOOL = 'tasks'
-
-// what the keys of the enforcement buttons start with
-const ENFORCEMENT_KEYS = 'enforcement-'
 
 const NOTE_ICON = '•'
 const SETTLED_ICON = '◆'
@@ -311,7 +263,6 @@ function reason_of(e: unknown): string {
 }
 
 async function saved_now($: EngineInterface): Promise<Saved> {
-  const unlocks = await unlocks_made($)
   return {
     tasks: await read($, tasks),
     expanded: await read($, expanded),
@@ -329,7 +280,6 @@ async function saved_now($: EngineInterface): Promise<Saved> {
     leanMode: await read($, leanMode),
     autoResume: await read($, autoResume),
     noteKind: await read($, noteKind),
-    ...(unlocks.length === 0 ? {} : { unlocks }),
   }
 }
 
@@ -447,7 +397,6 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
-    enforcement: await enforcement_pane($, GUARDS),
     ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }
 }
@@ -470,177 +419,8 @@ async function save_after<T>($: EngineInterface, click: () => Promise<T>): Promi
   return done
 }
 
-// Whether the role agent files and landing script exist on this machine (prerequisite for role-only spawns and push refusal)
-async function has_role_files($: EngineInterface): Promise<boolean> {
-  const home = await home_of($).catch(() => '')
-  if (home === '') return false
-  const [hasLander, hasLandScript] = await Promise.all([
-    $.fs.exists(`${home}/.claude/agents/lander.md`).catch(() => false),
-    $.fs.exists(`${home}/.claude/scripts/land.py`).catch(() => false),
-  ])
-  return hasLander && hasLandScript
-}
-
-const lastCoordinatorRepo = new Map<string, string>()
-
-async function resolve_agent_rules($: EngineInterface, role: string, repoPath: string, sections: readonly string[]): Promise<string> {
-  const home = await home_of($).catch(() => '')
-  if (home === '') return ''
-  const script = `${home}/.claude/scripts/agent_rules.py`
-  if (!(await $.fs.exists(script).catch(() => false))) return ''
-  const ran = await $.process.run(['python3', '-I', script, role, repoPath, ...sections], { timeoutMs: 5_000 }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) return ''
-  return ran.stdout.trim()
-}
-
-async function mark_rules_delivered($: EngineInterface, sid: string): Promise<void> {
-  if (sid === '') return
-  const home = await home_of($).catch(() => '')
-  if (home === '') return
-  await $.fs.write(`${home}/.claude/state/rules-delivered/${sid}`, '1\n').catch(() => undefined)
-}
-
-async function prepare_builder_worktree($: EngineInterface, repoPath: string, taskId: string, title: string): Promise<string | undefined> {
-  const home = await home_of($).catch(() => '')
-  if (home === '') return undefined
-  const script = `${home}/.claude/scripts/start-work.py`
-  if (!(await $.fs.exists(script).catch(() => false))) return undefined
-  const ran = await $.process.run(['python3', '-I', script, repoPath, worktree_slug(taskId, title)], { timeoutMs: 15_000 }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) return undefined
-  return parse_start_work_output(ran.stdout).worktree
-}
-
-async function git_top_level($: EngineInterface, dir: string): Promise<string | undefined> {
-  const ran = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 3_000 }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) return undefined
-  const top = ran.stdout.trim()
-  return top === '' ? undefined : top
-}
-
-async function is_git_ignored($: EngineInterface, dir: string, targetPath: string): Promise<boolean> {
-  const ran = await $.process.run(['git', '-C', dir, 'check-ignore', targetPath], { timeoutMs: 3_000 }).catch(() => undefined)
-  return ran !== undefined && ran.exitCode === 0
-}
-
-async function is_linked_worktree($: EngineInterface, dir: string): Promise<boolean> {
-  const ran = await $.process.run(['git', '-C', dir, 'rev-parse', '--git-dir', '--git-common-dir'], { timeoutMs: 3_000 }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) return false
-  const [gitDir = '', commonDir = ''] = ran.stdout.trim().split('\n')
-  return gitDir !== '' && commonDir !== '' && gitDir !== commonDir
-}
-
-async function judge_role_tool_call($: EngineInterface, call: GuardedCall): Promise<string | undefined> {
-  const agentId = call.agentId
-  if (agentId === undefined) return undefined
-  const sid = await $.session.id().catch(() => '')
-  const run = active_subagent(sid, agentId)
-  let roleName = run?.role
-  if (roleName === undefined) {
-    const listed = await $.agent.list().catch(() => [])
-    const entry = Array.isArray(listed) ? listed.find((a: any) => a?.agentId === agentId || a?.id === agentId) : undefined
-    if (typeof (entry as any)?.subagentType === 'string') roleName = String((entry as any).subagentType)
-    else if (typeof (entry as any)?.type === 'string') roleName = String((entry as any).type)
-  }
-  const spec = role_of(roleName)
-  if (spec === undefined) return undefined
-
-  if ((EDIT_TOOLS as readonly string[]).includes(call.tool)) {
-    const target = write_target_path(call)
-    if (target === undefined) return undefined
-    const info = await $.session.info().catch(() => undefined)
-    const scratchDir = typeof (info as { scratchpadDir?: unknown } | undefined)?.scratchpadDir === 'string'
-      ? String((info as { scratchpadDir?: string }).scratchpadDir)
-      : undefined
-    if (spec.writePolicy === 'scratch_only' || spec.writePolicy === 'none') {
-      return judge_write_path(spec, target, { scratchDir })
-    }
-    const dir = parent_dir_of(target)
-    const targetGitTop = await git_top_level($, dir)
-    const ignored = spec.writePolicy === 'worktree' && targetGitTop !== undefined ? await is_git_ignored($, dir, target) : false
-    let worktreeTop = run?.worktreeTop
-    if (worktreeTop === undefined && targetGitTop !== undefined && (await is_linked_worktree($, dir))) {
-      worktreeTop = targetGitTop
-    }
-    return judge_write_path(spec, target, { scratchDir, isGitIgnored: ignored, targetGitTop, worktreeTop })
-  }
-
-  if ((SHELL_TOOLS as readonly string[]).includes(call.tool) || POWERSHELL.test(call.tool)) {
-    const command = shell_command_of(call)
-    if (command === undefined) return undefined
-    const landingAvailable = await has_role_files($)
-    let inSharedCheckout = false
-    if (is_branch_move_command(command) && run?.worktreeTop === undefined) {
-      const cwd = await $.session.cwd().catch(() => '')
-      if (cwd !== '') {
-        const top = await git_top_level($, cwd)
-        inSharedCheckout = top !== undefined && !(await is_linked_worktree($, cwd))
-      }
-    }
-    return judge_shell_command(spec, command, inSharedCheckout, landingAvailable)
-  }
-
-  return undefined
-}
-
-const ROLE_GUARD_META: Guard = {
-  name: 'agent roles',
-  stops: 'agent writes and commands outside their role',
-  is_lifted_by_unlock: false,
-  concerns: () => false,
-  judge: () => undefined,
-}
-
-function role_tool_guard($: EngineInterface): Guard {
-  return {
-    ...ROLE_GUARD_META,
-    concerns: (call, raised_by) => call.agentId !== undefined && raised_by === 'engine' && work_of(call) !== undefined,
-    judge: call => judge_role_tool_call($, call),
-  }
-}
-
-// The guards that can refuse a call in this session
-const GUARDS = [MAIN_SESSION_GUARD, ROLE_GUARD_META]
-
-// The owner's presses that turn enforcement on or off or unlock the session. They need no pane, so they work while its
-// file cannot be read
-async function switch_enforcement($: EngineInterface, is_on: boolean): Promise<void> {
-  const problem = await set_enforcement($, is_on)
-  $.ui.toast(problem ?? `Enforcement is ${is_on ? 'on' : 'off'}, in every session on this machine.`, { timeoutMs: problem === undefined ? 8_000 : 30_000 })
-}
-
-async function unlock_session($: EngineInterface, for_session: string): Promise<void> {
-  const problem = await unlock($, for_session).catch(reason_of)
-  if (problem !== undefined) $.ui.toast(problem, { timeoutMs: 30_000 })
-}
-
-// Whether a click in the VS Code view was one of those
-async function act_on_enforcement($: EngineInterface, action: Action): Promise<boolean> {
-  if (action.type === 'enforcement') await switch_enforcement($, action.on)
-  else if (action.type === 'unlock') await unlock_session($, action.session)
-  else return false
-  void save_soon($)
-  return true
-}
-
-async function is_typed($: EngineInterface, from: TypedFrom | undefined): Promise<boolean> {
-  if (is_typed_by_person(from, [])) return true
-  return is_typed_by_person(from, (await in_time($, $.session.surfaces()).catch(() => undefined)) ?? [])
-}
-
-// What /enforcement does and answers
-async function enforcement_command($: EngineInterface, args: string, from: TypedFrom | undefined): Promise<string> {
-  const word = args.trim().toLowerCase()
-  if (!['on', 'off', 'unlock'].includes(word)) {
-    await refresh_enforcement($)
-    const now = await $.clock.now().catch(() => Date.now())
-    return [...enforcement_lines(await enforcement_pane($, GUARDS), now).map(line => line.text), COMMAND_USE].join('\n')
-  }
-  if (!(await is_typed($, from))) return NOT_THE_PERSON
-  const problem = word === 'unlock' ? await unlock($, await $.session.id()).catch(reason_of) : await set_enforcement($, word === 'on')
-  void save_soon($)
-  push_state($)
-  return problem ?? (word === 'unlock' ? 'This session is unlocked until it ends.' : `Enforcement is ${word}, in every session on this machine.`)
-}
+// The agents that are running: what each one's note in the tree was made from
+const agentRuns = new Map<string, { type: string; model: string; taskId?: string; noteUid?: number }>()
 
 // A click in the companion view (docs/companion.md): core's pane_act decides it, the same way the
 // Antigravity adapter does, and this carries out its effects.
@@ -816,7 +596,6 @@ async function link_up($: EngineInterface): Promise<void> {
     // the view sends the clicks for the pane it was posted last, and they are refused together when another one took its place
     const shown = viewSwap
     for (const action of actions) {
-      if (await act_on_enforcement($, action)) continue
       if (await refuses_click($, shown)) break
       await act($, as_drawn(action, viewTasks)).catch(e => dbg($, 'view', `${action.type} failed: ${String(e)}`))
     }
@@ -1132,7 +911,6 @@ async function show_saved($: EngineInterface, file: Saved): Promise<void> {
   await update($, resumeAt, () => saved.resumeAt ?? 0)
   await update($, leanMode, () => saved.leanMode ?? false)
   await update($, autoResume, () => saved.autoResume ?? true)
-  await load_unlocks($, saved.unlocks ?? [])
 }
 
 async function restore($: EngineInterface, id: string): Promise<void> {
@@ -1181,14 +959,9 @@ async function restore($: EngineInterface, id: string): Promise<void> {
     if (isOther) swaps += 1
     await show_saved($, shown)
     push_state($)
-  } else if (isOther) {
-    // the pane goes on in the new conversation, and the unlocks of the one that was left do not
-    await load_unlocks($, [])
   }
   const digest = opened?.text === undefined ? '' : await digest_of(opened.text)
-  // an unlock made before the pane was loaded is not in its file yet
-  const hasNewUnlock = (await unlocks_made($)).length > (loaded?.saved.unlocks?.length ?? 0)
-  const isUnsaved = hasNewUnlock || (loaded === undefined ? await has_content($) : loaded.text === undefined)
+  const isUnsaved = loaded === undefined ? await has_content($) : loaded.text === undefined
   // a pane that only got today's layout is not written back, so its file still reads as unchanged
   const memory = isUnsaved ? '' : await digest_of(pane_text_of(await saved_now($)))
   await update($, held, () => ({ session: id, known: digest === '' ? [] : [digest], memory, unread: false, loading: false }))
@@ -2246,52 +2019,7 @@ async function register_or_tell($: EngineInterface, what: string, registered: Pr
   }
 }
 
-export const register: Register = (on, options) => {
-  load_enforcement(options)
-
-  // first here, so a refused call reaches none of the hooks below
-  on('tool.call', { tool: [...EDIT_TOOLS, ...SHELL_TOOLS, POWERSHELL, MCP_WORK] }, ($, e, next) => {
-    const call = e as unknown as GuardedCall
-    return call.agentId === undefined ? run_guard(MAIN_SESSION_GUARD, $, e, next) : run_guard(role_tool_guard($), $, e, next)
-  }).catch(($, e, next) => {
-    const call = e as unknown as GuardedCall
-    return guard_failed(call.agentId === undefined ? MAIN_SESSION_GUARD : ROLE_GUARD_META, $, e, next)
-  })
-
-  // Disposable one-shot subagent guards: refuse SendMessage to sealed subagents, seal on SubagentHandback,
-  // and enforce the per-subagent tool-call budget.
-  on('tool.call', async ($, e, next) => {
-    const sid = await $.session.id().catch(() => '')
-    const call = e as unknown as Record<string, unknown> & { tool: string; agentId?: string }
-    if (call.tool === 'SendMessage') {
-      const refusal = check_send_message(sid, call)
-      if (refusal !== undefined) return { deny: refusal }
-    }
-    if (call.agentId === undefined) return next(e)
-    if (call.tool === 'SubagentHandback') {
-      const done = await next(e)
-      const now = await $.clock.now().catch(() => Date.now())
-      seal_subagent(sid, call.agentId, now)
-      return done
-    }
-    const overBudget = count_subagent_tool_call(sid, call.agentId, call.tool)
-    if (overBudget !== undefined) return { deny: overBudget }
-    return next(e)
-  }).catch((_$, e, next) => next(e))
-
-  // the setting is the person's to change: another plugin or a prompt that nobody typed does not. This plugin changes it
-  // only for the person's press
-  on('config.set', { key: ENFORCEMENT_KEY }, async ($, e, next) => {
-    if (next.origin.plugin !== OWN && !(await is_typed($, e.origin))) return { deny: NOT_THE_PERSON }
-    const done = await next(e)
-    if (done.deny === undefined) await setting_changed($, done.value).catch(error => dbg($, 'guard', `the change was not drawn: ${reason_of(error)}`))
-    return done
-  }).catch(($, e, next) => config_set_failed(e, next))
-  on('command.run', { command: 'config' }, async ($, e, next) => (!names_enforcement(e.args) || (await is_typed($, e.origin)) ? next(e) : { text: NOT_THE_PERSON })).catch(($, e, next) =>
-    config_command_failed(e, next),
-  )
-  on('command.run', { command: 'enforcement' }, async ($, e) => ({ text: await enforcement_command($, e.args, e.origin) }))
-
+export const register: Register = on => {
   // a stop at a usage limit resumes on its own when the limit resets
   on('classic.StopFailure', async ($, e, next) => {
     if (CAPS.usageBars && e.error === 'rate_limit') await resume_after_limit($)
@@ -2363,12 +2091,6 @@ export const register: Register = (on, options) => {
       name: 'pane',
       description: 'Show or hide the Conversation pane in VS Code while the LLM Manager view shows this conversation',
     })
-    await $.command.register({
-      name: 'enforcement',
-      description: "Refuse the main session's own edit and shell calls on this machine, or unlock this session",
-      argumentHint: '[on | off | unlock]',
-    })
-    await refresh_enforcement($)
     await in_turn($, async () => {
       await bring_in_or_tell($)
       await migrate_ids($)
@@ -2484,7 +2206,6 @@ export const register: Register = (on, options) => {
   // The person's activity, for the companion view's choice of conversation (docs/companion.md).
   on('prompt.submit', async ($, e, next) => {
     bridge_activity($, 'prompt')
-    await refresh_enforcement($).catch(error => dbg($, 'guard', `the setting was not read: ${reason_of(error)}`))
     await keep_tool($)
     const refusal = await restore_or_refuse($)
     void ensure_polling($, 'prompt')
@@ -2514,11 +2235,6 @@ export const register: Register = (on, options) => {
   on('ui.press', { requestId: PANE }, async ($, e, next) => {
     bridge_activity($, 'press')
     void ensure_polling($, 'pane click')
-    if (e.element.startsWith(ENFORCEMENT_KEYS)) {
-      // a press the engine raised is the person's; one that a plugin raised is not
-      if (next.origin.plugin !== 'engine') return { element: e.element }
-      return save_after($, () => next(e))
-    }
     if (await refuses_drawn_click($)) return { element: e.element }
     return save_after($, () => next(e))
   })
@@ -2540,8 +2256,6 @@ export const register: Register = (on, options) => {
     dbg($, 'end', `session ${e.sessionId}`)
     // switching the plugin off ends no session
     if (e.reason !== 'unload') {
-      await end_enforcement($).catch(error => dbg($, 'guard', `not ended: ${reason_of(error)}`))
-      clear_session_subagents(e.sessionId)
       preCompactState.delete(e.sessionId)
     }
     await bridge_bye($, e.sessionId)
@@ -2575,22 +2289,9 @@ export const register: Register = (on, options) => {
     const shown = shown_notes({ written, now }, input.read)
     const includeDone = input.includeDone === true
     const afterState = await read($, tasks)
-    // Deliver the coordinator's rule pack once whenever the top task's repository is set or changes (#29)
-    let coordPack = ''
-    const topRepo = top_task(afterState.items)?.repository
-    if (topRepo !== undefined && topRepo !== '') {
-      const sid = await $.session.id().catch(() => '')
-      const key = sid || 'default'
-      if (lastCoordinatorRepo.get(key) !== topRepo) {
-        lastCoordinatorRepo.set(key, topRepo)
-        const packText = await resolve_agent_rules($, 'coordinator', topRepo, [])
-        if (packText !== '') coordPack = format_delivered_rules(packText)
-      }
-    }
     const text = [
       ...lines,
       ...(guide.length > 0 ? ['', ...guide] : []),
-      ...(coordPack !== '' ? ['', coordPack] : []),
       '',
       ...pane_text(afterState, shown, { foldDone: !includeDone }),
     ].join('\n')
@@ -2600,108 +2301,37 @@ export const register: Register = (on, options) => {
 
   if (CAPS.subagentBriefing) {
     on('agent.spawn', async ($, e, next) => {
-      const sid = await $.session.id().catch(() => '')
-      const resumeRefusal = check_resume(sid, typeof e.resume === 'string' ? e.resume : undefined)
-      if (resumeRefusal !== undefined) return { deny: resumeRefusal } as never
       if (e.fork || e.resume !== undefined) return next(e)
-
       const state = await read($, tasks)
-      const role = typeof e.subagentType === 'string' ? e.subagentType : 'agent'
-      const rawPrompt = typeof e.prompt === 'string' ? e.prompt : ''
-
-      // Role-only starts, Fable refusal (#28), and first-line task ID requirement (#29) when enforcement is on
-      await refresh_enforcement($).catch(() => undefined)
-      const enforced = is_enforcement_on()
-      const roleFilesPresent = enforced ? await has_role_files($) : false
-      if (enforced) {
-        const requestedModel = typeof (e as { model?: unknown }).model === 'string' ? String((e as { model?: unknown }).model) : undefined
-        const roleRefusal = spawn_refusal(role, requestedModel, roleFilesPresent)
-        if (roleRefusal !== undefined) return { deny: roleRefusal } as never
-        if (roleFilesPresent && state.items.length > 0) {
-          const firstTask = first_line_task_id(rawPrompt)
-          if (firstTask === undefined || !state.items.some(i => i.id === firstTask)) {
-            return { deny: 'Refused: name a valid task id on the first line of the agent prompt (e.g. "Task: T.1.1").' } as never
-          }
-        }
-      }
-
-      const firstTask = first_line_task_id(rawPrompt)
-      const promptTask = firstTask ?? task_id_from_prompt(rawPrompt)
-      const resolvedTask = (promptTask !== undefined && state.items.some(i => i.id === promptTask) ? promptTask : undefined) ?? working_item(state.items)?.id
-
-      // 2-round build↔check circuit breaker: refuse another builder run while its decision waits on the owner
-      if (role === 'builder' && resolvedTask !== undefined) {
-        const breaker = has_open_circuit_breaker(state.items, resolvedTask)
-        if (breaker !== undefined) return { deny: builder_blocked_text(resolvedTask, breaker.id) } as never
-      }
-
-      // Resolve task repository, rule sections, optional builder worktree via start-work.py, and deliver rules (#29)
-      const taskItem = resolvedTask === undefined ? undefined : state.items.find(i => i.id === resolvedTask)
-      const repoPath = task_repository(state.items, resolvedTask) ?? ((await $.session.cwd().catch(() => '')) || undefined)
-      const sections = task_rule_sections(state.items, resolvedTask)
-      let worktreeTop = worktree_from_prompt(rawPrompt)
-      let promptBody = rawPrompt
-      if (role === 'builder' && worktreeTop === undefined && repoPath !== undefined && resolvedTask !== undefined) {
-        const prepared = await prepare_builder_worktree($, repoPath, resolvedTask, taskItem?.title ?? resolvedTask)
-        if (prepared !== undefined && prepared !== '') {
-          worktreeTop = prepared
-          const [firstLine = '', ...restLines] = rawPrompt.split('\n')
-          promptBody = [firstLine, `Worktree: ${prepared}`, ...restLines].join('\n')
-        }
-      }
-      let rulesBlock = ''
-      if (repoPath !== undefined) {
-        const rulesText = await resolve_agent_rules($, role, repoPath, sections)
-        if (rulesText !== '') {
-          rulesBlock = format_delivered_rules(rulesText)
-          await mark_rules_delivered($, sid)
-        }
-      }
-
+      const type = typeof e.subagentType === 'string' ? e.subagentType : 'agent'
+      const promptTask = task_id_from_prompt(e.prompt)
+      const taskId = (promptTask !== undefined && state.items.some(i => i.id === promptTask) ? promptTask : undefined) ?? working_item(state.items)?.id
       if (agent_started(state) !== state) await write_tasks($, agent_started).catch(error => dbg($, 'agent', `the start was not noted: ${reason_of(error)}`))
-      const finalPrompt = [subagent_brief(state), promptBody, ...(rulesBlock === '' ? [] : [rulesBlock])].join('\n\n')
-      const spawned = await next({ ...e, prompt: finalPrompt })
+      const spawned = await next({ ...e, prompt: `${subagent_brief(state)}\n\n${e.prompt}` })
       const out = spawned as { agentId?: string; id?: string; model?: string } | undefined
-      const spawnedId = typeof out?.agentId === 'string' && out.agentId !== '' ? out.agentId : typeof out?.id === 'string' && out.id !== '' ? out.id : ''
-      if (spawnedId !== '') {
-        const rawModel = typeof out?.model === 'string' && out.model !== '' ? out.model : typeof (e as { model?: unknown }).model === 'string' ? String((e as { model?: unknown }).model) : ''
-        const model = rawModel || 'unknown'
-        const now = await $.clock.now().catch(() => Date.now())
-        let noteUid: number | undefined
-        if (resolvedTask !== undefined) {
-          const title = run_note_title(role, model, 'running')
-          const body = run_note_body(role, model, 'running', '', 0, 0, 0)
-          await write_tasks($, s => {
-            if (!s.items.some(i => i.id === resolvedTask)) return s
-            const applied = apply(s, [{ op: 'note', parent: resolvedTask, title, text: body }], HOST.defaultAuthor)
-            const createdId = [...applied.written][0]
-            noteUid = applied.state.items.find(i => i.id === createdId)?.uid
-            return applied.state
-          }).catch(error => dbg($, 'agent', `run note not created: ${reason_of(error)}`))
-        }
-        register_subagent(sid, {
-          agentId: spawnedId,
-          role,
-          model,
-          taskId: resolvedTask,
-          noteUid,
-          worktreeTop,
-          startedAt: now,
-          toolCalls: 0,
-          rawTokens: 0,
-          oieTokens: 0,
-        })
+      const agentId = out?.agentId || out?.id || ''
+      if (agentId === '') return spawned
+      // the run's note under its task, rewritten when the agent reports
+      const model = out?.model || (e as { model?: string }).model || 'unknown'
+      let noteUid: number | undefined
+      if (taskId !== undefined) {
+        await write_tasks($, s => {
+          if (!s.items.some(i => i.id === taskId)) return s
+          const applied = apply(s, [{ op: 'note', parent: taskId, title: run_note_title(type, model, 'running'), text: run_note_body(type, model, 'running', '') }], HOST.defaultAuthor)
+          const createdId = [...applied.written][0]
+          noteUid = applied.state.items.find(i => i.id === createdId)?.uid
+          return applied.state
+        }).catch(error => dbg($, 'agent', `run note not created: ${reason_of(error)}`))
       }
+      agentRuns.set(agentId, { type, model, taskId, noteUid })
       return spawned
     }).catch((_$, e, next) => next(e))
 
     on('agent.report' as never, async ($, e: any, next: any) => {
-      const sid = await $.session.id().catch(() => '')
-      const now = await $.clock.now().catch(() => Date.now())
       const agentId = typeof e?.agentId === 'string' ? e.agentId : ''
-      const fallbackRole = typeof e?.subagentType === 'string' ? e.subagentType : 'agent'
-      const run = agentId !== '' ? seal_subagent(sid, agentId, now, fallbackRole) : undefined
-      const role = run?.role ?? fallbackRole
+      const run = agentRuns.get(agentId)
+      agentRuns.delete(agentId)
+      const type = run?.type ?? (typeof e?.subagentType === 'string' ? e.subagentType : 'agent')
       let model = run?.model ?? (typeof e?.model === 'string' ? e.model : 'unknown')
       const status = typeof e?.status === 'string' ? e.status : 'completed'
       const report = typeof e?.text === 'string' ? e.text : ''
@@ -2716,40 +2346,18 @@ export const register: Register = (on, options) => {
           if (fallbackRaw === undefined && typeof (entry as any).tokens === 'number') fallbackRaw = (entry as any).tokens
         }
       }
-      const { raw, oie } = record_subagent_tokens(sid, model, usage, fallbackRaw)
-      const verdict = role === 'checker' ? checker_verdict(report) : 'unknown'
-      const stateLabel = role === 'checker' && verdict !== 'unknown' ? verdict : status
-      const title = run_note_title(role, model, stateLabel, raw, oie)
-      const body = run_note_body(role, model, stateLabel, report, run?.toolCalls ?? 0, raw, oie)
-
-      let noteId: string | undefined
+      const { raw, oie } = usage !== undefined ? oie_tokens(model, usage) : { raw: Math.max(0, fallbackRaw ?? 0), oie: 0 }
+      const title = run_note_title(type, model, status, raw, oie)
+      const body = run_note_body(type, model, status, report, raw, oie)
       const taskId = run?.taskId
       if (run?.noteUid !== undefined || taskId !== undefined) {
         await write_tasks($, s => {
           const existing = run?.noteUid !== undefined ? s.items.find(i => i.uid === run.noteUid) : undefined
-          if (existing !== undefined) {
-            noteId = existing.id
-            return apply(s, [{ op: 'update', id: existing.id, uid: existing.uid, title, note: body }], HOST.defaultAuthor).state
-          }
-          if (taskId !== undefined && s.items.some(i => i.id === taskId)) {
-            const applied = apply(s, [{ op: 'note', parent: taskId, title, text: body }], HOST.defaultAuthor)
-            noteId = [...applied.written][0]
-            return applied.state
-          }
+          if (existing !== undefined) return apply(s, [{ op: 'update', id: existing.id, uid: existing.uid, title, note: body }], HOST.defaultAuthor).state
+          if (taskId !== undefined && s.items.some(i => i.id === taskId)) return apply(s, [{ op: 'note', parent: taskId, title, text: body }], HOST.defaultAuthor).state
           return s
         }).catch(error => dbg($, 'agent', `run note not updated: ${reason_of(error)}`))
       }
-
-      if (role === 'checker' && taskId !== undefined) {
-        const outcome = record_checker_outcome(sid, taskId, verdict, noteId)
-        if (outcome.tripped) {
-          await write_tasks($, s => {
-            if (!s.items.some(i => i.id === taskId) || has_open_circuit_breaker(s.items, taskId) !== undefined) return s
-            return apply(s, [circuit_breaker_decision(taskId, outcome.count, outcome.noteIds)], HOST.defaultAuthor).state
-          }).catch(error => dbg($, 'agent', `circuit breaker decision not added: ${reason_of(error)}`))
-        }
-      }
-
       return next({ ...e, text: report })
     }).catch((_$, e: any, next: any) => next(e))
   }
@@ -3262,24 +2870,6 @@ export const register: Register = (on, options) => {
           {`The LLM Manager extension is ${link.extensionVersion} and this plugin ${mine}: update the ${compare_versions(mine, link.extensionVersion) < 0 ? 'plugin' : 'extension'} so the two match.`}
         </Text>
       ) : undefined
-    const enforcement = await enforcement_pane($, GUARDS)
-    const standing = enforcement_lines(enforcement, now)
-    const enforcement_switch = (label: string) => (
-      <Button key="enforcement-switch" variant="secondary" label={label} onPress={() => switch_enforcement($, !enforcement.is_on)} />
-    )
-    // above everything else while enforcement is on, in every form of this pane
-    const enforcement_strip = enforcement.is_on ? (
-      <Box key="enforcement" flexDirection="column" borderStyle="round" borderColor={standing.some(line => line.kind !== 'refusing') ? 'warning' : HALON.border} backgroundColor={HALON.card} paddingX={2}>
-        {standing.map((line, i) => (
-          <Text key={`enforcement-line-${i}`} bold={line.kind === 'unlocked'} color={line.kind === 'unlocked' ? 'warning' : line.kind === 'guard_off' ? 'error' : undefined}>{line.text}</Text>
-        ))}
-        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
-          {can_unlock(enforcement) && <Button key="enforcement-unlock" variant="secondary" label="Unlock this session" onPress={() => unlock_session($, sessionId)} />}
-          {enforcement_switch('Turn off')}
-        </Box>
-      </Box>
-    ) : undefined
-    const unlock_times = unlocks_text(await unlocks_made($), now)
 
     const kept_words = await read($, undelivered)
     const undelivered_strip =
@@ -3308,7 +2898,6 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" paddingX={1} paddingY={1} gap={1} backgroundColor={HALON.frame}>
           <Text>This conversation's pane is in the LLM Manager view, in the right-hand sidebar.</Text>
           {mismatch}
-          {enforcement_strip}
           {undelivered_strip}
           <Box flexDirection="row" gap={1}>
             <Button key="show-here" variant="secondary" label="Show it here too" onPress={async () => (await update($, showHere, () => true), await place_pane($))} />
@@ -3356,7 +2945,6 @@ export const register: Register = (on, options) => {
               <Button key="delete" variant="secondary" label="Delete" onPress={() => update($, askDelete, () => true)} />
             ))}
         </Box>
-        {enforcement_strip}
         {open_decisions.length > 0 && (
           <Box key="waiting-on-you" flexDirection="column" borderStyle="round" borderColor="warning" backgroundColor={HALON.card} paddingX={2}>
             <Text bold color="warning">{`${DECISION_ICON} ${open_decisions.length === 1 ? '1 decision waits on you' : `${open_decisions.length} decisions wait on you`}`}</Text>
@@ -3597,18 +3185,6 @@ export const register: Register = (on, options) => {
             {heading('session', 'Session')}
             {!shut_sections.includes('session') && (
               <Box flexDirection="column" gap={1}>
-                {!enforcement.is_on && (
-                  <Box key="enforcement-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
-                    <Text dimColor>Enforcement is off</Text>
-                    <Box flexShrink={0}>{enforcement_switch('Turn on')}</Box>
-                  </Box>
-                )}
-                {unlock_times !== '' && (
-                  <Box key="unlocks-row" flexDirection="row" gap={1}>
-                    <Text dimColor>Unlocked at</Text>
-                    <Text>{unlock_times}</Text>
-                  </Box>
-                )}
                 <Box key="session-id-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2}>
                   <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
                     <Text dimColor>Session ID</Text>

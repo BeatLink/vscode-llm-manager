@@ -12,7 +12,6 @@ test('/trash command dispatches list, restore, and empty to delete-conversation.
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', (_: unknown, e: { name: string }) => (registered.push(e.name), { value: undefined }))
   on('tool.register', () => ({ value: undefined }))
-  on('config.list', () => ({ value: [{ key: 'vscode-llm-manager.enforcement', value: false }] }) as never)
   on('ui.toast', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))

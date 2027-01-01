@@ -75,9 +75,6 @@ export type McpSettings = { offAtStart: boolean; startOn: string[] }
 // a watch's last check (core/debug.ts)
 export type WatchCheck = { at: number; error?: string }
 
-// when the owner unlocked the main session, in milliseconds
-export type Unlock = { at: number }
-
 declare module 'claude-code' {
   interface PluginState {
     'vscode-llm-manager': {
@@ -114,12 +111,6 @@ declare module 'claude-code' {
       mcpServers: McpServer[]
       mcpSettings: McpSettings
       watchChecks: Record<string, WatchCheck>
-      // enforcement (core/guards.ts): the setting as last read, the unlock in force, every unlock made in this
-      // conversation (the only one of these that is saved), and how often each guard failed in a row
-      enforced: boolean
-      unlocked: { session: string; at: number }
-      unlocks: Unlock[]
-      guardFailures: Record<string, number>
       // the conversation the pane in memory belongs to, the digests of the file texts it knows, and of the pane as last loaded or saved
       // unread: no conversation's pane was loaded, since the file could not be read, and memory holds only what was added meanwhile
       held: { session: string; known: string[]; memory: string; unread: boolean; loading?: boolean }

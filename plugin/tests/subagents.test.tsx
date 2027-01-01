@@ -1,11 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import {
-  MAX_SUBAGENT_TOOL_CALLS,
-  checker_verdict,
-  extract_out_of_scope,
-  oie_tokens,
-  task_id_from_prompt,
-} from '../core/subagents.ts'
+import { oie_tokens, task_id_from_prompt } from '../core/subagents.ts'
 
 function quiet(on: any, id = 'sub-session') {
   on('session.id', () => ({ value: id }))
@@ -44,61 +38,38 @@ test('oie_tokens computes exact Opus-input-equivalent weights across models and 
   expect(haiku.oie).toBe(Math.round(0.2 * (20_000 + 10_000)))
 })
 
-test('task_id_from_prompt, checker_verdict and extract_out_of_scope parse structured reports', () => {
+test('task_id_from_prompt finds the task a prompt names in its first lines', () => {
   expect(task_id_from_prompt('Task: T.1.2\nRepository: /repo')).toBe('T.1.2')
   expect(task_id_from_prompt('[Conversation pane] info\n\nWork on T.3.4 now.')).toBe('T.3.4')
-  expect(checker_verdict('Verdict: pass. All checks clean.')).toBe('pass')
-  expect(checker_verdict('Verdict: fail\n\n**Findings**\n1. Broken null check')).toBe('fail')
-  expect(checker_verdict('**Findings**\n1. Missing test coverage on edge case')).toBe('fail')
-  expect(checker_verdict('**Findings**\nNone.')).toBe('pass')
-
-  expect(extract_out_of_scope('**Out-of-scope discoveries**:\n- X-App src/a.ts:12 unused helper\n**Next**: done')).toBe('- X-App src/a.ts:12 unused helper')
-  expect(extract_out_of_scope('**Out-of-scope discoveries**: none')).toBeUndefined()
 })
 
-// ---------------------------------------------------------------- SendMessage seal & resume refusal
+// ---------------------------------------------------------------- the run's note
 
-test('completed subagents are sealed on SubagentHandback and agent.report: SendMessage and Agent resume are hard-refused', async ($, on) => {
-  quiet(on, 'seal-test')
+test('an agent leaves a note under its task when it starts, rewritten with its tokens and report when it ends', async ($, on) => {
+  quiet(on, 'note-test')
   mock.store(on)
-  on('agent.spawn', () => ({ agentId: 'sub-builder-1', model: 'claude-opus-5-6' }) as never)
+  on('agent.spawn', () => ({ agentId: 'sub-1', model: 'claude-opus-5-6' }) as never)
 
   await run($, [{ op: 'add', title: 'Fix parser', status: 'active' }])
-  await $.agent.spawn({ prompt: 'Task: T.1\nFix the parser.', subagentType: 'builder' } as never)
+  await $.agent.spawn({ prompt: 'Task: T.1\nFix the parser.', subagentType: 'researcher' } as never)
+  expect(await run($, [])).toMatch(/N\.1\.1 \[note \d+\] researcher · Opus · running/)
 
-  // running note created automatically under T.1
-  const during = await run($, [])
-  expect(during).toMatch(/N\.1\.1 \[note \d+\] builder · Opus · running/)
+  // nothing is refused once it has handed back
+  await $.tool.call({ tool: 'SubagentHandback', agentId: 'sub-1', message: 'Done' } as never)
+  const sent = (await $.tool.call({ tool: 'SendMessage', to: 'sub-1', message: 'One more thing' } as never)) as { deny?: string }
+  expect(sent.deny).toBeUndefined()
 
-  // SubagentHandback immediately seals the subagent
-  await $.tool.call({ tool: 'SubagentHandback', agentId: 'sub-builder-1', message: 'Done' } as never)
-
-  // SendMessage to the sealed subagent is refused (both flat and nested input shapes, main or subagent)
-  const denied = (await $.tool.call({ tool: 'SendMessage', to: 'sub-builder-1', message: 'Now fix round 2' } as never)) as { deny?: string }
-  expect(denied.deny).toMatch(/Refused: subagent sub-builder-1 \(builder on T\.1\) already finished and is sealed/)
-
-  const nestedDenied = (await $.tool.call({ tool: 'SendMessage', input: { recipient: 'sub-builder-1' }, agentId: 'other-sub' } as never)) as { deny?: string }
-  expect(nestedDenied.deny).toMatch(/already finished and is sealed/)
-
-  // Agent({ resume: sealedId }) is also refused
-  const resumeDenied = (await $.agent.spawn({ prompt: 'Continue', subagentType: 'builder', resume: 'sub-builder-1' } as never)) as { deny?: string }
-  expect(resumeDenied.deny).toMatch(/already finished and is sealed/)
-
-  // SendMessage to an unrelated / peer target is NOT blocked
-  const peer = (await $.tool.call({ tool: 'SendMessage', to: 'other-session-peer', message: 'status?' } as never)) as { deny?: string }
-  expect(peer.deny).toBeUndefined()
-
-  // agent.report updates the run note with cumulative raw + OIE tokens and report body
   await ($ as any).agent.report({
-    agentId: 'sub-builder-1',
-    subagentType: 'builder',
+    agentId: 'sub-1',
+    subagentType: 'researcher',
     model: 'claude-opus-5-6',
     status: 'completed',
     text: 'Committed abc1234.',
     usage: { input: 500, cacheCreate5m: 20_000, cacheRead: 200_000, output: 4_000 },
   })
   const after = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], read: ['N.1.1'] } as never)) as { text?: string }).text ?? ''
-  expect(after).toMatch(/N\.1\.1 \[note \d+\] builder · Opus · completed · 225k \(66k OIE\)/)
+  expect(after).toMatch(/N\.1\.1 \[note \d+\] researcher · Opus · completed · 225k \(66k OIE\)/)
+  expect(after).toMatch(/Agent: researcher \| Model: claude-opus-5-6 \| Status: completed/)
   expect(after).toMatch(/Committed abc1234\./)
 })
 
@@ -109,70 +80,9 @@ test('agent.report falls back to $.agent.list() for model and tokens when the re
   on('agent.list' as never, () => ({ value: [{ agentId: 'sub-sonnet-1', model: 'claude-sonnet-5-6', tokens: 42_000 }] }) as never)
 
   await run($, [{ op: 'add', title: 'Micro fix', status: 'active' }])
-  await $.agent.spawn({ prompt: 'Task: T.1\nSmall tweak.', subagentType: 'builder' } as never)
+  await $.agent.spawn({ prompt: 'Task: T.1\nSmall tweak.', subagentType: 'researcher' } as never)
   await ($ as any).agent.report({ agentId: 'sub-sonnet-1', status: 'completed', text: 'Done.' })
 
   const after = ((await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [], read: ['N.1.1'] } as never)) as { text?: string }).text ?? ''
-  expect(after).toMatch(/N\.1\.1 \[note \d+\] builder · Sonnet · completed · 42k/)
-})
-
-// ---------------------------------------------------------------- per-run tool-call budget
-
-test('a subagent exceeding the 45-tool-call budget is refused further calls except SubagentHandback', async ($, on) => {
-  quiet(on, 'budget-test')
-  mock.store(on)
-  on('agent.spawn', () => ({ agentId: 'sub-loop-1', model: 'claude-opus-5-6' }) as never)
-
-  await run($, [{ op: 'add', title: 'Big task', status: 'active' }])
-  await $.agent.spawn({ prompt: 'Task: T.1\nDo work.', subagentType: 'builder' } as never)
-
-  for (let i = 0; i < MAX_SUBAGENT_TOOL_CALLS; i++) {
-    const ok = (await $.tool.call({ tool: 'Bash', command: 'echo hi', agentId: 'sub-loop-1' } as never)) as { deny?: string }
-    expect(ok.deny).toBeUndefined()
-  }
-
-  const capped = (await $.tool.call({ tool: 'Bash', command: 'echo one-more', agentId: 'sub-loop-1' } as never)) as { deny?: string }
-  expect(capped.deny).toMatch(/reached the 45-tool-call budget/)
-
-  // SubagentHandback is still permitted so the agent can wrap up and report
-  const handback = (await $.tool.call({ tool: 'SubagentHandback', agentId: 'sub-loop-1', message: 'Wrapping up' } as never)) as { deny?: string }
-  expect(handback.deny).toBeUndefined()
-})
-
-// ---------------------------------------------------------------- 2-round build↔check circuit breaker
-
-test('two consecutive checker failures trip a decision item and block a 3rd builder spawn until settled', async ($, on) => {
-  quiet(on, 'breaker-test')
-  mock.store(on)
-  let seq = 0
-  on('agent.spawn', () => ({ agentId: `sub-${++seq}`, model: 'claude-opus-5-6' }) as never)
-
-  await run($, [{ op: 'add', title: 'Fix sync bug', status: 'active' }])
-
-  // Round 1: checker fails
-  await $.agent.spawn({ prompt: 'Task: T.1\nCheck round 1.', subagentType: 'checker' } as never)
-  await ($ as any).agent.report({ agentId: 'sub-1', subagentType: 'checker', status: 'completed', text: 'Verdict: fail\n\nFindings\n1. Race condition on reconnect.' })
-
-  // Builder round 2 is still allowed after 1 failure
-  const b2 = (await $.agent.spawn({ prompt: 'Task: T.1\nFix round 1.', subagentType: 'builder' } as never)) as { deny?: string; agentId?: string }
-  expect(b2.deny).toBeUndefined()
-
-  // Round 2: checker fails again -> trips circuit breaker decision!
-  await $.agent.spawn({ prompt: 'Task: T.1\nCheck round 2.', subagentType: 'checker' } as never)
-  await ($ as any).agent.report({ agentId: 'sub-3', subagentType: 'checker', status: 'completed', text: 'Verdict: fail\n\nFindings\n1. Still drops offline edits.' })
-
-  const pane = await run($, [])
-  expect(pane).toMatch(/D\.1\.\d+ \[decision, waiting\] Circuit breaker: T\.1 failed 2 check rounds/)
-
-  // Round 3 builder spawn is refused while circuit-breaker decision is waiting
-  const b3 = (await $.agent.spawn({ prompt: 'Task: T.1\nTry round 3.', subagentType: 'builder' } as never)) as { deny?: string }
-  expect(b3.deny).toMatch(/hit the 2-round build↔check circuit breaker/)
-
-  // Once the owner settles the decision, a granted fix round is allowed again
-  const decisionMatch = pane.match(/(D\.1\.\d+) \[decision, waiting\] Circuit breaker/)
-  expect(decisionMatch).not.toBeNull()
-  await run($, [{ op: 'update', id: decisionMatch![1], status: 'done', note: 'Grant 1 more fix round with guidance' }])
-  const b3Granted = (await $.agent.spawn({ prompt: 'Task: T.1\nGranted fix round.', subagentType: 'builder' } as never)) as { deny?: string; agentId?: string }
-  expect(b3Granted.deny).toBeUndefined()
-  expect(b3Granted.agentId).toBe('sub-4')
+  expect(after).toMatch(/N\.1\.1 \[note \d+\] researcher · Sonnet · completed · 42k/)
 })
