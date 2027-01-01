@@ -116,7 +116,7 @@ async function create_file(files: Files, path: string, text: string): Promise<bo
   })
 }
 
-function parse_pane(text: string): Saved | undefined {
+export function parse_pane(text: string): Saved | undefined {
   try {
     const value = JSON.parse(text) as Saved | null
     return Array.isArray(value?.tasks?.items) ? (value as Saved) : undefined

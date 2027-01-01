@@ -1,6 +1,7 @@
 import type { HostProfile } from './capabilities.ts'
 import { CLAUDE_CODE_HOST } from './capabilities.ts'
 import { GUIDE_TOPICS, NOTE_FORM } from './guide.ts'
+import { REPO_OPS } from './repo.ts'
 import { note_home, pane_text } from './tree.ts'
 import type { Tasks } from './types.ts'
 import { STATUSES } from './types.ts'
@@ -137,8 +138,12 @@ export function subagent_brief(state: Tasks, host: HostProfile = CLAUDE_CODE_HOS
 }
 
 export function tool_description(host: HostProfile = CLAUDE_CODE_HOST): string {
-  return [...TOOL_DESCRIPTION_LINES, ...(host.capabilities.siblingSessions === true ? [HANDOFF_LINE] : [])].join(' ')
+  const { siblingSessions, repositoryTree } = host.capabilities
+  return [...TOOL_DESCRIPTION_LINES, ...(siblingSessions === true ? [HANDOFF_LINE] : []), ...(repositoryTree === true ? [REPOSITORY_LINE] : [])].join(' ')
 }
+
+const REPOSITORY_LINE =
+  'The repository keeps its own tree in project/, the same for every session (guide: repository): a session bound to a project, deliverable or task writes only inside it, closes a landed task with op record (status done), and puts anything else it finds in op propose, never starting it.'
 
 const HANDOFF_LINE = 'To hand work to a new session in its own tab, op handoff (guide: handoff).'
 
@@ -170,15 +175,15 @@ const TOOL_DESCRIPTION_LINES = [
 
 export const TOOL_DESCRIPTION = tool_description(CLAUDE_CODE_HOST)
 
-export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string; handoff?: boolean } = {}) {
-  const { opsRequired = true, includeSessionId = false, author = 'claude', handoff = false } = options
+export function build_tool_schema(options: { opsRequired?: boolean; includeSessionId?: boolean; author?: string; handoff?: boolean; repository?: boolean } = {}) {
+  const { opsRequired = true, includeSessionId = false, author = 'claude', handoff = false, repository = false } = options
   const properties: Record<string, unknown> = {
     ops: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', 'file', 'import', ...(handoff ? ['handoff'] : [])] },
+          op: { type: 'string', enum: ['add', 'update', 'note', 'remove', 'delete', 'file', 'import', ...(repository ? REPO_OPS : []), ...(handoff ? ['handoff'] : [])] },
           text: { type: 'string', description: handoff ? "note: its body (markdown); handoff: the new session's first prompt" : 'note: its body (markdown)' },
           id: { type: 'string', description: 'update: item or note to change; remove: note to delete' },
           uid: { type: 'number', description: 'the number in [note 17]: needed to rewrite a note (title or body) or remove it' },
@@ -188,6 +193,13 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
             description: `delete: items to delete (guide: delete); file: items to offer as issues${handoff ? '; handoff: tasks and notes to hand over' : ''}`,
           },
           repo: { type: 'string', description: 'file: owner/repo (guide: issues)' },
+          ...(repository
+            ? {
+                task: { type: 'string', description: "take: 'project', a deliverable or deliverable/task; record: the file to write when it is not the session's own (guide: repository)" },
+                group: { type: 'string', description: 'record: the deliverable a new task goes in; propose with kind note: the notes topic' },
+                dir: { type: 'string', description: 'record, propose, resolve: the checkout to write into when it is not the working directory; migrate: the folder whose sessions to bring in' },
+              }
+            : {}),
           issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues)' },
           parent: {
             type: 'string',
@@ -200,7 +212,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
           kind: {
             type: 'string',
             enum: ['task', 'decision', 'note'],
-            description: 'add: task or decision; note: note, or decision for one once made',
+            description: 'add: task or decision; note: note, or decision for one once made; propose: absent for an idea, decision for an open one, note for a note',
           },
           title: { type: 'string', description: 'a short line' },
           description: {
@@ -255,4 +267,4 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
   }
 }
 
-export const TOOL_SCHEMA = build_tool_schema({ opsRequired: true, handoff: CLAUDE_CODE_HOST.capabilities.siblingSessions === true })
+export const TOOL_SCHEMA = build_tool_schema({ opsRequired: true, handoff: CLAUDE_CODE_HOST.capabilities.siblingSessions === true, repository: CLAUDE_CODE_HOST.capabilities.repositoryTree === true })

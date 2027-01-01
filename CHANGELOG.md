@@ -4,6 +4,14 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## Unreleased
+
+- **A task tree per repository.** A repository can keep its project, deliverables and tasks as markdown under
+  `project/`, committed with the work, with its open decisions, notes, changelog and ideas beside them. A session is
+  bound to one of them and writes only inside that scope: the tasks tool gains the ops `take`, `record`, `propose`,
+  `resolve` and `migrate`. Words listed in `~/.local/share/vscode-llm-manager/private-words.txt` are never written
+  into it.
+
 ## 0.69.0
 
 - **The role and enforcement system is gone.** Removed: the enforcement setting, the `/enforcement` command and the

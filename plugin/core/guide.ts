@@ -1,10 +1,11 @@
 // The tasks tool's documentation as a tree: a short root (the tool description, rules.ts) that every
 // request carries, and these leaves, which reach the model only when it uses what they cover (once a
 // session, until a compaction) or asks for them with guide: [topics].
+import { is_repo_op } from './repo.ts'
 import type { Applied } from './tree.ts'
 import type { Op } from './types.ts'
 
-export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'issues', 'handoff'] as const
+export const GUIDE_TOPICS = ['tasks', 'ids', 'delete', 'watch', 'comments', 'decisions', 'notes', 'format', 'issues', 'handoff', 'repository'] as const
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 // What a note is for and how one is written: said in the notes guide and to every subagent
@@ -108,6 +109,28 @@ export const GUIDES: Record<GuideTopic, string> = {
     "new tab's box until the person sends it, and the tasks and notes load into that session's pane then. The new",
     'session is told how to message this one back. Runs after the other ops of its call; one handoff per sibling.',
   ].join(' '),
+  repository: [
+    'The repository keeps its own tree as markdown under project/, committed with the work, so every session reads the',
+    'same one; a call with no ops shows the part this session needs. Open work is files: PROJECT.md (the project),',
+    '<deliverable>/DELIVERABLE.md, and <deliverable>/<task>.md with a Goal and a Result. Beside them: decisions.md holds',
+    'open questions only; notes/<topic>.md findings, architecture and answered decisions; changelog.md closed work,',
+    'newest first; ideas.md future work, which is no work until the person makes it a task. A session has one scope, set',
+    'by what it was started from or by op take (task: project, a deliverable, or deliverable/task) when the person names',
+    'one. A project session manages the whole tree and changes no code; it may also edit files under project/ by hand. A',
+    'deliverable session writes its DELIVERABLE.md and its tasks, and changes no code. A task session works on its one',
+    'task and writes only that file. A session with no scope only proposes. op record writes a file: without task and',
+    "title the session's own; with title and no task a new one (in a deliverable session a task; in a project session a",
+    "deliverable, or a task when group names its deliverable; PROJECT.md while there is none); task names another file in",
+    'scope, or the own one to change its title. description is the goal of a task, its finish line included, or the whole',
+    'text of the other two; text is the result. Status done (text: what landed and where) or dropped closes a task, or a',
+    'deliverable with no open tasks: it moves to the changelog and its file is removed; do it before the commit that',
+    'lands the work, so both go in that commit. op propose (title, text) adds an idea, an open decision (kind decision)',
+    'or a note (kind note, group: the topic); any session may, and never starts what it proposed. When the person answers',
+    'an open decision, op resolve (title, text: the answer) moves it to notes/decisions.md. dir names the checkout to',
+    'write into when it is not the working directory, such as a worktree. op migrate, in a project session only, brings',
+    "the open items of this folder's earlier sessions (dir: another folder's) into ideas.md. The text is public wherever",
+    'the repository is: no private details, no steps, no log of the session; those stay in this pane.',
+  ].join(' '),
 }
 
 // the topics an op draws on, so their leaves can come with its answer the first time
@@ -122,6 +145,7 @@ export function topics_of(op: Op): GuideTopic[] {
   if (op.op === 'delete') out.push('delete')
   if (op.op === 'handoff') out.push('handoff')
   if (op.op === 'file' || op.op === 'import') out.push('issues')
+  if (is_repo_op(op)) out.push('repository')
   if (o.watch !== undefined) out.push('watch')
   if (o.comment !== undefined) out.push('comments')
   if (is_decision || op.op === 'note' || o.description !== undefined) out.push('format')

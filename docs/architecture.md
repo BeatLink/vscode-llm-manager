@@ -32,7 +32,7 @@ graph LR
 | `core/filters.ts` | What a pane shows of the tree: the status filter, the kind filter, and a decision's words beside its title. The VS Code view and the plugin's pane both use it. |
 | `core/presses.ts` | Telling the second half of a double press from a press on another item. |
 | `core/rules.ts` | Every text Claude is given: the tool description (the rules for every turn) and schema, the button prompts, Finalize's rules, the subagent brief. |
-| `core/guide.ts` | The tool's guide leaves (tasks, ids, delete, watch, comments, decisions, notes, format), which reach Claude with the first use of what they cover or on request, and which notes an answer shows in full. |
+| `core/guide.ts` | The tool's guide leaves (tasks, ids, delete, watch, comments, decisions, notes, format, issues, handoff, repository), which reach Claude with the first use of what they cover or on request, and which notes an answer shows in full. |
 | `core/media.ts` | Splitting pane text into markdown, pictures and diagrams; file references and their links. |
 | `core/git.ts` | Reading git and gh commands into PR and CI items; PR status. |
 | `core/usage.ts` | Usage window labels, thresholds, the questions asked at a limit. |
@@ -40,6 +40,7 @@ graph LR
 | `core/subagents.ts` | The note an agent's run leaves under its task: its type and model, its status, its tokens and its report. |
 | `core/debug.ts` | Debug log lines and their file; a watch's *checked … ago* label; when the poll counts as stalled. |
 | `core/handoff.ts` | Sibling sessions (op handoff): which tasks and notes go, the prefilled prompt and its token, dropping the handed tasks here and loading them into the new pane. |
+| `core/repo.ts` | The repository's own tree under `project/`: its files, scopes and ops, what a session is shown of it, and the word guard. |
 | `core/cleanup.ts` | Closing, from git's state, the cleanup tasks that panes saved by 0.61 hold. |
 | `core/issues.ts` | Items filed as GitHub issues, and issues imported as tasks. |
 | `core/store.ts` | Saving, loading and listing the panes, a file per conversation; copying the panes earlier versions kept in the plugin store. |
@@ -260,6 +261,25 @@ check (`watchChecks`, live, not saved) shows on the item when it is expanded: *c
   steps under its item that follow nothing of their own. Closing the item does not close the issue.
 - **Importing.** Op `import` and the New task box read an open issue into a task. Its text reaches
   Claude marked as written by the issue's author.
+
+## The repository tree
+
+A repository can keep a tree of its own as markdown under `project/`, committed with the work and the same for every
+session. `core/repo.ts` holds all of it as pure functions; `hooks/register.tsx` reads the files before an op and writes
+them after.
+
+- **Layout.** `PROJECT.md`, `<deliverable>/DELIVERABLE.md` and `<deliverable>/<task>.md` are the open work. Beside
+  them, `decisions.md` holds open questions, `notes/<topic>.md` findings and answered decisions, `changelog.md` closed
+  work, and `ideas.md` future work.
+- **Scope.** A session belongs to one level: the project, a deliverable or a task. A top-level pane item with the ref
+  `scope:<path>` (`scope:.` for the project) holds it. It is set by op `take`, or by `[scope <path>]` in a prompt of a
+  session that has none. It decides what the session is shown and which files it may write; anyone may propose.
+- **Ops.** `take` binds the session. `record` writes a file in scope, and with status done or dropped moves it to the
+  changelog and removes it. `propose` adds an idea, an open decision or a note. `resolve` moves an answered decision to
+  `notes/decisions.md`. `migrate`, in a project session, lists the open items of a folder's earlier sessions in
+  `ideas.md`: the transcripts' folder under `~/.claude/projects` says which sessions, and their saved panes are only read.
+- **Word guard.** `~/.local/share/vscode-llm-manager/private-words.txt` holds one word or phrase a line (`#` starts a
+  comment). A text that holds one of them is not written. The file is local and never committed.
 
 ## Debug log
 
