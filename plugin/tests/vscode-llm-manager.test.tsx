@@ -2545,6 +2545,7 @@ test('the root description holds the rules for every turn and stays small', () =
   expect(TOOL_DESCRIPTION.length).toBeLessThan(2500)
   expect(TOOL_DESCRIPTION).toMatch(/decision item/)
   expect(TOOL_DESCRIPTION).toMatch(/finish line/)
+  expect(TOOL_DESCRIPTION).toMatch(/every recommendation you make/)
   expect(TOOL_DESCRIPTION).toMatch(/guide: \[topics\]/)
   for (const t of GUIDE_TOPICS) expect(TOOL_DESCRIPTION).toMatch(new RegExp(`\\b${t}\\b`))
 })

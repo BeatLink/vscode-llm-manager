@@ -4,6 +4,12 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.68.0
+
+- **A recommendation is a decision.** The pane's rules now tell Claude to file every recommendation or suggestion
+  it makes as a decision item in the same turn, so it waits for you in the pane and survives a compaction. The
+  **Sync** button and the save before a compaction pick up any that were missed.
+
 ## 0.67.0
 
 - **Auto-compact is off by default.** Closing a task no longer compacts the conversation unless you turn

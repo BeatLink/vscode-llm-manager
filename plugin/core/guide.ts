@@ -65,6 +65,7 @@ export const GUIDES: Record<GuideTopic, string> = {
     'open choice and the decision once made: before/after screenshots of a UI change, a mermaid diagram of the',
     'architecture as it is and as proposed (or one diagram with the change marked), a small table comparing the',
     'options. Keep each visual concise, labelled and readable at a glance, and skip it where words are clearer.',
+    'Every recommendation or suggestion you make to the person is filed as a decision in the turn you make it, with what you recommend as the first option and taking no action as another: one left only in the chat is lost at the next compaction.',
   ].join(' '),
   notes: [
     'Notes hold what is not a task: findings and context. Save',
