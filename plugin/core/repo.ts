@@ -55,14 +55,15 @@ export function scope_file(scope: string): string {
 export const shown_path = (file: string) => `${PROJECT_DIR}/${file}`
 export const scope_name = (scope: string) => (scope === '' ? 'project' : scope)
 
-const MARK = /\[scope ([a-z0-9./-]+)\]/
+const MARK = /\[scope ([a-z0-9./-]+)\]/g
 
 // The scope a session's first prompt names, as the sidebar's Start button writes it
 export function scope_mark(scope: string): string {
   return `[scope ${scope_name(scope)}]`
 }
+// The last mark counts: a Start button puts it at the end, after a title that may hold one of its own
 export function marked_scope(text: string): string | undefined {
-  return scope_of(MARK.exec(text)?.[1])
+  return scope_of([...text.matchAll(MARK)].at(-1)?.[1])
 }
 
 // May a session started from `own` write the file of `target`?

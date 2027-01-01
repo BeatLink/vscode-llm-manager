@@ -1418,3 +1418,23 @@ ul.tree ul.tree > li > .row.open > .leaf {
 html:has(.waiting-on-you) {
   scroll-padding-top: 8em;
 }
+
+/* ---------------------------------------------------------------- the Repository block: the repository's name beside the
+   title, and each row's button or count at its right */
+.card[data-card='repository'] > header h2 {
+  flex: 0 0 auto;
+}
+.repo-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.card[data-card='repository'] .row > .btn,
+.card[data-card='repository'] .row > .ghost {
+  flex: 0 0 auto;
+}
+.ghost.running {
+  color: var(--vscode-charts-blue, #1a85ff);
+}

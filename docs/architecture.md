@@ -280,6 +280,8 @@ them after.
   `ideas.md`: the transcripts' folder under `~/.claude/projects` says which sessions, and their saved panes are only read.
 - **Word guard.** `~/.local/share/vscode-llm-manager/private-words.txt` holds one word or phrase a line (`#` starts a
   comment). A text that holds one of them is not written. The file is local and never committed.
+- **In the sidebar.** The VS Code extension reads the same files itself and draws them as the Repository block, with the
+  buttons that start a session for a scope ([the companion design](companion.md#the-repository-block)).
 
 ## Debug log
 

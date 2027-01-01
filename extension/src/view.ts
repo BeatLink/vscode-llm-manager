@@ -8,12 +8,17 @@ import * as path from 'node:path'
 import * as vscode from 'vscode'
 
 import { compare_versions, same_release } from '../../plugin/core/protocol.ts'
+import { PROJECT_DIR } from '../../plugin/core/repo.ts'
+import type { RepoFiles } from '../../plugin/core/repo.ts'
+import { answer_decision, read_repo } from './repo.ts'
 import { choose, session_for_label } from './select.ts'
 import type { Choice } from './select.ts'
-import { unsent, unsettled } from './server.ts'
+import { GONE_MS, unsent, unsettled } from './server.ts'
 import type { BridgeServer, Session } from './server.ts'
 import type { TabList } from './tabs.ts'
 import type { CssToView, ToView, FromView } from './view/messages.ts'
+import { repo_block, start_prompt } from './view/repo.ts'
+import type { RepoBlock } from './view/repo.ts'
 
 export const VIEW_ID = 'vscode-llm-manager.view'
 
@@ -35,6 +40,8 @@ export class PaneView implements vscode.WebviewViewProvider {
   private lastTab: { session: string; at: number } | undefined
   private choice: Choice = { session: undefined, via: 'none' }
   private due = false
+  // the repository the block shows, its files read once until one changes
+  private repo: { root: string; files: RepoFiles } | undefined
 
   private readonly extensionUri: vscode.Uri
   private readonly bridge: BridgeServer
@@ -80,6 +87,55 @@ export class PaneView implements vscode.WebviewViewProvider {
       this.picked = { session: m.session, tabKey: tab_key(vscode.window.tabGroups.activeTabGroup.activeTab) }
       this.refresh()
     }
+    if (m.type === 'start') void this.start(m.scope)
+    if (m.type === 'resolve') this.resolve(m.title, m.text)
+  }
+
+  // A new Claude Code tab with its prompt filled in, as op handoff opens one
+  private async start(scope: string): Promise<void> {
+    if (this.repo === undefined) return
+    const opened = await Promise.resolve(this.bridge.onOpen?.(start_prompt(this.repo.files, scope))).catch(() => false)
+    if (opened !== true) void vscode.window.showWarningMessage('A new Claude Code tab could not be opened.')
+  }
+
+  private resolve(title: string, text: string): void {
+    if (this.repo === undefined) return
+    try {
+      const refusal = answer_decision(this.repo.root, title, text)
+      if (refusal !== undefined) void vscode.window.showWarningMessage(refusal)
+    } catch (e) {
+      void vscode.window.showErrorMessage(`The answer was not written: ${(e as Error).message}`)
+    }
+    this.reread()
+  }
+
+  // The files under project/ changed
+  reread(): void {
+    this.repo = undefined
+    this.refresh()
+  }
+
+  // The folder the shown session works in, else the first with a project/, else the first
+  private repo_block(current: Session | undefined): RepoBlock | undefined {
+    const folders = (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file')
+    const folder_of = (s: Session) => vscode.workspace.getWorkspaceFolder(vscode.Uri.file(s.cwd))
+    const folder = (current === undefined ? undefined : folder_of(current)) ?? folders.find(f => fs.existsSync(path.join(f.uri.fsPath, PROJECT_DIR))) ?? folders[0]
+    if (folder === undefined) return undefined
+
+    const root = folder.uri.fsPath
+    if (this.repo?.root !== root) {
+      this.repo = { root, files: {} }
+      try {
+        this.repo.files = read_repo(root)
+      } catch (e) {
+        void vscode.window.showWarningMessage(`The repository's tree could not be read: ${(e as Error).message}`)
+      }
+    }
+    // a session outside every folder (a worktree beside the repository) counts for the one shown
+    // one that stopped asking was killed: its row offers Start again
+    const here = [...this.bridge.sessions.values()].filter(s => (folder_of(s) ?? folder).uri.fsPath === root && Date.now() - (s.asked ?? 0) < GONE_MS)
+    const running = new Map(here.flatMap(s => (s.pane?.scope === undefined ? [] : [[s.pane.scope, s.id] as const])))
+    return repo_block(folder.name, path.join(root, PROJECT_DIR), this.repo.files, running)
   }
 
   // The person's own stylesheet (see user_css_file), sent whole; the page lays it over the built-in one.
@@ -144,6 +200,7 @@ export class PaneView implements vscode.WebviewViewProvider {
       files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
       queued: current === undefined ? 0 : unsent(current),
       holding: current === undefined ? 0 : unsettled(current),
+      repo: this.repo_block(current),
       mismatch:
         current === undefined || same_release(current.pluginVersion, this.version)
           ? undefined
@@ -254,4 +311,12 @@ export function watch_tabs(view: PaneView): vscode.Disposable[] {
     vscode.window.tabGroups.onDidChangeTabs(() => view.refresh()),
     vscode.window.tabGroups.onDidChangeTabGroups(() => view.refresh()),
   ]
+}
+
+// Reads the repository's tree again when anything under project/ changes, the folder itself included: one that is removed
+// whole is told as one change
+export function watch_repo(view: PaneView): vscode.Disposable[] {
+  const watcher = vscode.workspace.createFileSystemWatcher(`{**/${PROJECT_DIR},**/${PROJECT_DIR}/**}`)
+  const reread = () => view.reread()
+  return [watcher, watcher.onDidCreate(reread), watcher.onDidChange(reread), watcher.onDidDelete(reread), vscode.workspace.onDidChangeWorkspaceFolders(reread)]
 }

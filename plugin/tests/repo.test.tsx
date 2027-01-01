@@ -25,6 +25,7 @@ test('a scope is read from what a person or a prompt says, and never leads out o
   expect(['../etc', 'a/b/c', 'notes/x', ''].map(scope_of)).toEqual([undefined, undefined, undefined, undefined])
   expect(['', 'sync/text-field'].map(s => marked_scope(`Go. ${scope_mark(s)}`))).toEqual(['', 'sync/text-field'])
   expect(marked_scope('no mark')).toBeUndefined()
+  expect(marked_scope(`Work on "[scope other]". ${scope_mark('sync')}`)).toBe('sync')
 })
 
 test('a session may write its own scope and what lies in it', () => {

@@ -30,8 +30,9 @@ export type SessionInfo = { id: string; transcript?: string; scratchpad?: string
 export type HostInfo = { id: HostId; agent: string; capabilities: HostCapabilities }
 
 // mcp: the session's MCP servers, where the host switches them (absent from plugins before 0.54)
+// `scope`: what of the repository's tree the session is bound to, '' for the project (absent when it is not, and before 0.70)
 // `checks`: each open watch's last check by ref, and `now` the time the pane was read (absent before 0.54.1)
-export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo; host?: HostInfo; mcp?: McpPane; checks?: Record<string, WatchCheck>; now?: number }
+export type PaneState = Saved & { usage: UsageWindow[]; context: ContextFill; session?: SessionInfo; host?: HostInfo; mcp?: McpPane; scope?: string; checks?: Record<string, WatchCheck>; now?: number }
 
 // The choices both panes offer for auto-compact's depth and the usage thresholds.
 export const COMPACT_DEPTHS = [

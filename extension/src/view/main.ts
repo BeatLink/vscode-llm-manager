@@ -4,7 +4,7 @@
 
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS } from '../../../plugin/core/protocol.ts'
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
-import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiDeleteOutline, mdiFormatListBulleted, mdiHelp, mdiHelpRhombus, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
+import { mdiCheck, mdiCheckBold, mdiChevronDown, mdiChevronRight, mdiCircleMedium, mdiClose, mdiCloseThick, mdiDeleteOutline, mdiFormatListBulleted, mdiHelp, mdiHelpRhombus, mdiLightbulbOutline, mdiNoteTextOutline, mdiPlay, mdiScaleBalance, mdiRun, mdiTimerSand } from '@mdi/js'
 import { DEFAULT_COMPACT_DEPTH, awaits_decision, rolled, rolled_from_below, rolled_word, branches, count, delete_request, descendants, drawn_item, folded_by, is_closed, staged_uids, tree_of } from '../../../plugin/core/tree.ts'
 import { by_id_of, lineage } from '../../../plugin/core/ids.ts'
 import { item_title } from '../../../plugin/core/saved.ts'
@@ -19,13 +19,16 @@ import { FILTER_HINT, NOTHING_FOUND, answer_words, filter_options, filtered_rows
 import type { FilteredRow, KindFilter, Line } from '../../../plugin/core/filters.ts'
 import { RowPresses } from '../../../plugin/core/presses.ts'
 import { line_items } from './lines.ts'
+import { DECISIONS_FILE, IDEAS_FILE, CHANGELOG_FILE, PROJECT_FILE, level_of } from '../../../plugin/core/repo.ts'
 import { draw_diagrams, link_target, md } from './markdown.ts'
 import { Drafts } from './memory.ts'
 import type { Where } from './markdown.ts'
 import type { CssToView, FromView, ToView } from './messages.ts'
+import type { FileRow, RepoBlock, ScopeRow } from './repo.ts'
 
-// what the page keeps while it is hidden: the kind filter, and the conversation it was set for
-type Kept = { session: string | undefined; filter: KindFilter }
+// what the page keeps while it is hidden: the kind filter, the conversation it was set for, and the folds of the
+// Repository block
+type Kept = { session?: string; filter?: KindFilter; flipped?: string[] }
 // Antigravity's stand-in keeps nothing
 declare function acquireVsCodeApi(): { postMessage(m: FromView): void; getState?(): Kept | undefined; setState?(kept: Kept): void }
 const vscode = acquireVsCodeApi()
@@ -41,7 +44,14 @@ let filterOpen = false
 let kindFilter: KindFilter = 'everything'
 function set_kind_filter(filter: KindFilter): void {
   kindFilter = filter
-  vscode.setState?.({ session: last?.current, filter })
+  vscode.setState?.({ ...vscode.getState?.(), session: last?.current, filter })
+  draw()
+}
+// what of the Repository block is not as it starts (open or closed), for every conversation alike
+let flipped = vscode.getState?.()?.flipped ?? []
+function flip(key: string): void {
+  flipped = set_in(flipped, key, !flipped.includes(key))
+  vscode.setState?.({ ...vscode.getState?.(), flipped })
   draw()
 }
 
@@ -134,10 +144,10 @@ function button(label: string, onclick: (e: Event) => void, kind: 'primary' | 's
   return h('button', { class: `btn ${kind}`, type: 'button', onclick, title }, label)
 }
 
-// A one-line box with its send button; its text survives redraws, Enter sends. accepts: whether a press on the button counts
-function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void, accepts: (e: Event) => boolean = () => true): HTMLElement {
+// A one-line box with its send button; its text survives redraws, Enter sends. accepts: whether a press on the button
+// counts; session: whose box it is
+function entry(key: string, placeholder: string, label: string, onsend: (text: string) => void, accepts: (e: Event) => boolean = () => true, session = last?.current): HTMLElement {
   const input = h('input', { type: 'text', placeholder, 'data-key': key, 'aria-label': placeholder }) as HTMLInputElement
-  const session = last?.current
   input.value = drafts.get(session, key)
   const go = () => {
     const text = input.value.trim()
@@ -1041,6 +1051,129 @@ function keep_resume(pane: PaneState): void {
   }, Math.min(wait + 250, 60_000))
 }
 
+// ---------------------------------------------------------------- the repository's own tree
+
+// A row of the Repository block. below: what it holds, drawn while it is open; end: what stands at its right
+type RepoRow = { key: string; title: string; hint: string; press: () => void; icon?: string; tone?: string; is_open?: boolean; below?: () => Child; end?: Child }
+
+function repo_row({ key, title, hint, press, icon, tone = 'note', is_open, below, end }: RepoRow): HTMLElement {
+  return h(
+    'li',
+    { 'data-line': key },
+    h(
+      'div',
+      { class: 'row', 'data-id': key },
+      is_open === undefined
+        ? h('span', { class: 'leaf' })
+        : h('button', { class: 'chev', type: 'button', 'data-key': `fold ${key}`, 'aria-expanded': String(is_open), title: is_open ? 'Hide its items' : 'Show its items', onclick: () => flip(key) }, mdi(is_open ? mdiChevronDown : mdiChevronRight)),
+      h('span', { class: `chip-group t-${tone}` }, icon !== undefined && h('span', { class: 'icon' }, mdi(icon)), h('button', { class: 'title', type: 'button', 'data-key': `open ${key}`, title: hint, onclick: press }, title)),
+      end,
+    ),
+    is_open === true && below?.(),
+  )
+}
+
+// What starts a session for a scope, or says that one runs: pressed, that one's pane shows
+function start_or_running(session: string | undefined, scope: string, label: string, hint: string): HTMLElement {
+  if (session === undefined) return button(label, () => vscode.postMessage({ type: 'start', scope }), 'secondary', hint)
+  return link_button('● running', () => vscode.postMessage({ type: 'pick', session }), 'A session works on this: show its pane', 'ghost running')
+}
+
+// An open decision of the repository: its question, and its text and the answer box under it
+function repo_decision({ title, body }: { title: string; body: string }, folder: string): HTMLElement {
+  const key = `decision ${title}`
+  const open = flipped.includes(key)
+  // the repository's box, whichever conversation is shown. The text stays until the decision is gone: the answer may be refused
+  const answer = (text: string) => {
+    drafts.set('repository', key, text)
+    vscode.postMessage({ type: 'resolve', title, text })
+    draw()
+  }
+  return h(
+    'li',
+    { 'data-line': key },
+    h(
+      'div',
+      { class: `row k-decision asking${open ? ' open' : ''}`, 'data-id': key },
+      h('span', { class: 'leaf' }),
+      h(
+        'span',
+        { class: 'chip-group t-waiting' },
+        h('span', { class: 'icon' }, mdi(mdiHelpRhombus)),
+        h('button', { class: 'title', type: 'button', 'data-key': `open ${key}`, 'aria-expanded': String(open), title: open ? 'Hide details' : 'Show details', onclick: () => flip(key) }, title),
+      ),
+    ),
+    open &&
+      h(
+        'div',
+        { class: 'details asking' },
+        body !== '' && md(body, 'prose', last === undefined ? undefined : { cwd: folder, home: last.home, files: last.files }),
+        h('div', { class: 'reply' }, entry(key, 'Your answer', 'Answer', answer, undefined, 'repository')),
+      ),
+  )
+}
+
+function repo_card(repo: RepoBlock | undefined): HTMLElement[] {
+  if (repo === undefined) return []
+  const { name, folder, tree, session } = repo
+  const open_file = (file: string) => () => vscode.postMessage({ type: 'open', target: `${folder}/${file}` })
+  const file_row = (icon: string, tone: string) => (row: FileRow) => repo_row({ key: row.file, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), icon, tone })
+  const scope_row = (row: ScopeRow, more: Partial<RepoRow>) => repo_row({ key: row.scope, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), tone: 'live', ...more })
+  const list = (rows: HTMLElement[]) => h('ul', { class: 'tree' }, rows)
+
+  const section = (title: string, starts_open: boolean, count: string, rows: () => HTMLElement[], file?: string) => {
+    const key = `section ${title}`
+    const end = [count !== '' && h('span', { class: 'more' }, count), file !== undefined && link_button('Open file', open_file(file), `Open project/${file}`)]
+    return repo_row({ key, title, hint: 'Show or hide its items', press: () => flip(key), is_open: starts_open !== flipped.includes(key), below: () => list(rows()), end })
+  }
+  const body = (t: NonNullable<RepoBlock['tree']>) =>
+    h(
+      'ul',
+      { class: 'tree roots' },
+      section('Tasks', true, '', () =>
+        t.deliverables.map(d =>
+          scope_row(d, {
+            icon: mdiFormatListBulleted,
+            is_open: d.tasks.length === 0 ? undefined : !flipped.includes(d.scope),
+            below: () =>
+              list(
+                d.tasks.map(task =>
+                  scope_row(task, { icon: task.session === undefined ? STATUS_ICON.open : STATUS_ICON.active, end: start_or_running(task.session, task.scope, 'Start', 'Open a new session that works on this task') }),
+                ),
+              ),
+            end: start_or_running(d.session, d.scope, 'Plan', 'Open a new session that plans this deliverable'),
+          }),
+        ),
+      ),
+      section('Decisions', true, `${t.decisions.length} open`, () => t.decisions.map(d => repo_decision(d, folder)), t.decisions.length > 0 ? DECISIONS_FILE : undefined),
+      section('Notes', false, String(t.notes.length), () => t.notes.map(file_row(mdiNoteTextOutline, 'note'))),
+      section('Changelog', false, String(t.changelog.length), () => t.changelog.map(file_row(mdiCheckBold, 'closed')), t.changelog.length > 0 ? CHANGELOG_FILE : undefined),
+      section('Ideas', false, String(t.ideas.length), () => t.ideas.map(file_row(mdiLightbulbOutline, 'note')), t.ideas.length > 0 ? IDEAS_FILE : undefined),
+    )
+
+  return [
+    h(
+      'section',
+      { class: 'card', 'data-card': 'repository' },
+      h(
+        'header',
+        {},
+        h('h2', {}, 'Repository'),
+        tree === undefined ? h('span', { class: 'muted repo-name' }, name) : link_button(name, open_file(PROJECT_FILE), `Open project/${PROJECT_FILE}`, 'ghost repo-name'),
+        start_or_running(session, '', 'Start project session', "Open a new session that manages the repository's tree"),
+      ),
+      h('div', { class: 'body' }, tree === undefined ? h('p', { class: 'muted' }, 'No project/ folder yet: a project session sets it up.') : body(tree)),
+    ),
+  ]
+}
+
+// What of the repository's tree the shown session works on
+function scope_line(pane: PaneState): HTMLElement[] {
+  const { scope } = pane
+  if (scope === undefined) return []
+  return [h('div', { class: 'session-row' }, h('span', { class: 'label' }, 'This session'), h('span', {}, scope === '' ? 'project' : `${level_of(scope)}: ${scope}`))]
+}
+
 // ---------------------------------------------------------------- the page
 
 const VIA: Record<ToView['via'], string> = {
@@ -1168,6 +1301,20 @@ function focus_again(root: HTMLElement, name: string, line: string | undefined, 
   return target
 }
 
+// The shown conversation: which one it is, and its pane
+function session_part(m: ToView): HTMLElement[] {
+  if (m.sessions.length === 0) {
+    return [
+      h('p', { class: 'muted' }, 'No Claude Code session is connected in this window.'),
+      h('p', { class: 'muted' }, 'Sessions with the vscode-llm-manager plugin 0.37 or later connect on their own.'),
+    ]
+  }
+  if (m.current === undefined || m.pane === undefined) {
+    return [header(m), h('p', { class: 'muted' }, m.current === undefined ? 'Pick a conversation above.' : 'Waiting for its pane…')]
+  }
+  return [header(m), ...scope_line(m.pane), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), ...waiting_on_you(m.pane), tasks_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.')]
+}
+
 let drawn_session: string | undefined
 function draw(): void {
   const root = document.getElementById('root')
@@ -1187,20 +1334,7 @@ function draw(): void {
   const scroll = window.scrollY
   const anchor = view_anchor()
 
-  if (m.sessions.length === 0) {
-    root.replaceChildren(
-      h('p', { class: 'muted' }, 'No Claude Code session is connected in this window.'),
-      h('p', { class: 'muted' }, 'Sessions with the vscode-llm-manager plugin 0.37 or later connect on their own.'),
-    )
-    return
-  }
-
-  if (m.current === undefined || m.pane === undefined) {
-    root.replaceChildren(header(m), h('p', { class: 'muted' }, m.current === undefined ? 'Pick a conversation above.' : 'Waiting for its pane…'))
-    return
-  }
-
-  root.replaceChildren(header(m), ...(m.mismatch !== undefined ? [h('p', { class: 'warn' }, m.mismatch)] : []), top_bar(m.pane), ...compact_banner(m.pane), ...waiting_on_you(m.pane), tasks_card(m.pane), ...mcp_card(m.pane), ...(can(m.pane, 'usageBars') ? [usage_card(m.pane, m.now), ...ids_card(m.pane)] : [session_card(m.pane, m.now)]), h('p', { class: 'hint' }, 'Click an id to reference it, a title for its details, ▾ to fold its children.'))
+  root.replaceChildren(...repo_card(m.repo), ...session_part(m))
 
   if (focus_name !== undefined) {
     const again = focus_again(root, focus_name, focus_line?.dataset.line, focus_place)
@@ -1212,7 +1346,7 @@ function draw(): void {
   // at the top of the page the reader stays there, so what comes above the cards is seen
   if (scroll > 0) hold_anchor(anchor)
   void draw_diagrams()
-  keep_resume(m.pane)
+  if (m.pane !== undefined) keep_resume(m.pane)
 }
 
 // Links open through the extension: in the editor for a file, the browser for a web address.

@@ -2,6 +2,7 @@
 
 import type { Action, PaneState } from '../../../plugin/core/protocol.ts'
 import type { Via } from '../select.ts'
+import type { RepoBlock } from './repo.ts'
 
 // the person's own stylesheet, laid over the built-in one; '' for none
 export type CssToView = { type: 'css'; text: string }
@@ -25,6 +26,8 @@ export type ToView = {
   // clicks the view keeps showing over this pane: the queued ones and those the plugin has taken
   // but not yet answered with a newer pane
   holding?: number
+  // the workspace's own tree, the same whichever session is shown; none without a folder, and on other hosts
+  repo?: RepoBlock
 }
 
 export type FromView =
@@ -35,3 +38,7 @@ export type FromView =
   | { type: 'copy'; text: string; what: string }
   // a click for the plugin: queued for the session the view shows
   | { type: 'act'; action: Action }
+  // opens a new session for a scope of the repository's tree
+  | { type: 'start'; scope: string }
+  // the person's answer to an open decision of the repository
+  | { type: 'resolve'; title: string; text: string }

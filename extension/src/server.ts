@@ -27,10 +27,14 @@ export type Session = {
   // how many actions (counted from the first ever) have been sent to the plugin
   sent?: number
   waiters: Set<() => void>
+  // when the plugin last asked for actions or said hello: a session that was killed says no bye, it only stops asking
+  asked?: number
 }
 
 const BODY_LIMIT = 16 * 1024 * 1024
 export const SETTLE_MS = 3000
+// A session that has not asked for this long is taken for gone (a held ask is answered within 25 s)
+export const GONE_MS = 90_000
 
 // The clicks the view should still show over the pane it has: those not yet taken, and those taken
 // but not yet answered by a new pane
@@ -222,6 +226,7 @@ export class BridgeServer {
       actions: old?.actions ?? [],
       base: old?.base ?? 0,
       waiters: old?.waiters ?? new Set(),
+      asked: Date.now(),
     }
     this.sessions.set(s.id, s)
     this.log(`hello: session ${s.id} in ${s.cwd} (plugin ${s.pluginVersion}${s.pluginVersion === this.version ? '' : `, extension ${this.version}`})`)
@@ -289,6 +294,7 @@ export class BridgeServer {
     const after = Number(url.searchParams.get('after') ?? '0')
     const s = this.sessions.get(id)
     if (s === undefined) return reply(404, { error: 'say hello first' })
+    s.asked = Date.now()
 
     const take = () => {
       // what the plugin has seen is taken; the rest goes now
@@ -313,6 +319,7 @@ export class BridgeServer {
       const done = () => {
         clearTimeout(timer)
         s.waiters.delete(done)
+        s.asked = Date.now()
         resolve()
       }
       const timer = setTimeout(done, this.hold)

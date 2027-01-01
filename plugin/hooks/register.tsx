@@ -392,6 +392,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
   const id = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
   const peer = id !== '' ? await peer_of($, id, await $.clock.now()).catch(() => ({ name: '', address: '' })) : { name: '', address: '' }
   const saved = await saved_now($)
+  const scope = bound_scope(saved.tasks)
   return {
     ...saved,
     // the view draws the notes from a list, whatever its version
@@ -400,6 +401,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     context: await read($, context),
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
+    ...(scope === undefined ? {} : { scope }),
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
     ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }

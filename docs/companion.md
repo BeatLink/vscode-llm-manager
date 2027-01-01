@@ -74,7 +74,7 @@ All bodies are JSON; every message carries `v` (the protocol version) and `sessi
 | Direction | Request | Body | Meaning |
 |---|---|---|---|
 | plugin → ext | `POST /hello` | `{ v, session, pluginVersion, cwd }` | A session connects or reconnects. The answer carries the extension's version. |
-| plugin → ext | `POST /state` | `{ v, session, seq, pane, taken }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. The notes are a list beside the items, as in the pane's file ([How it works](architecture.md#notes-in-the-file)), so an extension of an earlier version shows them too. `seq` grows by one each time; the extension ignores an older one. The plugin posts one at a time, reading each pane after the last post, so a higher `seq` is never an older pane. `taken` is how many of the view's actions (counted as `/actions` counts them) the plugin had applied when it read the pane; after a batch of actions it posts a pane even when they changed nothing. |
+| plugin → ext | `POST /state` | `{ v, session, seq, pane, taken }` | The whole pane after a change: tasks, notes, decisions, usage, context, settings, git items. `pane.scope` is what of the repository's tree the session is bound to (`''` for the project), and absent when it is not. The notes are a list beside the items, as in the pane's file ([How it works](architecture.md#notes-in-the-file)), so an extension of an earlier version shows them too. `seq` grows by one each time; the extension ignores an older one. The plugin posts one at a time, reading each pane after the last post, so a higher `seq` is never an older pane. `taken` is how many of the view's actions (counted as `/actions` counts them) the plugin had applied when it read the pane; after a batch of actions it posts a pane even when they changed nothing. |
 | plugin → ext | `POST /activity` | `{ v, session, at, kind }` | The person worked in this session: `kind` is `prompt`, `turn`, `press` or `focus`, `at` a timestamp. Feeds the view's second layer (below). |
 | plugin → ext | `GET /actions?session=&after=` | `{ v, next, actions }` | A long poll: answered at once when actions wait after the `after`-th, else held up to 25 s. The plugin asks again with `after=next`; an action is dropped only once a later ask shows it arrived, so a lost answer is sent again. (The mods API's fetch resolves once the body is read, so a held stream can't be read line by line.) |
 | plugin → ext | `POST /bye` | `{ v, session }` | The session ends. |
@@ -139,6 +139,23 @@ each one used only when the one above it gives no answer:
 The view's header says which layer chose the conversation (tab, last active, or picked) and keeps
 the dropdown, so a wrong pick is one click from right. When the active tab isn't a conversation, the
 view keeps showing the last one.
+
+## The Repository block
+
+Above the conversation, the view shows the repository's own tree ([How it
+works](architecture.md#the-repository-tree)), the same whichever conversation is shown, and also with none connected.
+
+- **Its data comes from the files**, not from a session: `src/repo.ts` reads `project/` of the workspace folder, again
+  on each change there, and `src/view/repo.ts` turns it into rows with the functions of `plugin/core/repo.ts`. With
+  several folders it is the one the shown session works in, else the first with a `project/`, else the first.
+- **Start project session, Plan and Start** open a new Claude Code tab as `/open` does. The prompt ends with
+  `[scope <path>]`, which binds the session when the person sends it.
+- **● running** stands in for the button while a connected session's `pane.scope` is that row's; pressing it picks that
+  conversation. A session that has not asked for actions for 90 s was killed without a `/bye`: its row offers the
+  button again.
+- **An open decision** opens to its text and an answer box. The extension writes the answer itself, with the same op
+  `resolve` and word guard as the plugin; a refusal is shown as a warning and the text stays in the box.
+- Anything else opens its file in the editor. What is folded is kept by the page, not by a session.
 
 ## Where the view lives
 
