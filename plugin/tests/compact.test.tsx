@@ -67,6 +67,10 @@ test('Task-Boundary /compact runs via $.command.run on Level-2 atomic task close
   on('command.run', { command: 'compact' }, (_: unknown, e: { command: string; args?: string }) => (commands.push(e), { text: 'compacted' }) as never)
   on('session.compact', (_: unknown, e: unknown) => (legacyCompacts.push(e), { skip: 'test' }) as never)
 
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await pane.press({ key: 'auto-compact' })
+  await pane.unmount()
+
   await run($, [
     { op: 'add', title: 'Epic', status: 'active' },
     { op: 'add', parent: 'T.1', title: 'Atomic task 1', status: 'active' },
@@ -108,6 +112,10 @@ test('crossing 150k triggers one pre-compaction pane-save turn, then compacts af
   on('prompt.submit', (_: unknown, e: { text: string }) => (submitted.push(e.text), { text: e.text }) as never)
   on('command.run', { command: 'compact' }, (_: unknown, e: { command: string; args?: string }) => (commands.push(e), { text: 'compacted' }) as never)
   on('session.compact', () => ({ messages: [{ role: 'user', text: 'hi', toolUses: [] }] }) as never)
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  await pane.press({ key: 'auto-compact' })
+  await pane.unmount()
 
   await run($, [{ op: 'add', title: 'Long task', status: 'active' }])
 

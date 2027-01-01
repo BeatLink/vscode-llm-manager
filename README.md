@@ -176,7 +176,7 @@ On each row:
 
 Under the tree, **New task** adds a top-level task and tells Claude. The tree's header has:
 
-- **Auto-compact** (on by default): compacts the conversation after a turn that closes a task at the
+- **Auto-compact** (off by default): compacts the conversation after a turn that closes a task at the
   level you pick, so long sessions stay lean while the pane keeps the whole tree.
 - **Smart expand** (on by default): while Claude works, folds a branch away once everything in it is
   done, with its notes, and opens a decision as soon as it is asked. Turn it off and the tree stays as you leave it.

@@ -4,6 +4,20 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.67.0
+
+- **Auto-compact is off by default.** Closing a task no longer compacts the conversation unless you turn
+  **Auto-compact** on in the tree's header; with it off there is no 150k save turn either. The **Compact** button
+  works as before.
+- **A task has a finish line.** The pane's rules now tell Claude that a task's description states its finish line,
+  to work one task to it, mark it done and say so plainly, and that what the finish line does not need is not
+  added to the tree unless you ask.
+- **A role table and role-scoped guards** for sessions that turn enforcement on (`#28`), and tasks that carry their
+  repository, issue and rule sections so an agent gets its rules with its task (`#29`).
+- **`/trash`** lists, restores and empties deleted conversations (`#49`).
+- Deep task titles stay readable in a narrow pane (`#59`); hung pane file calls time out and `/resume` reloads are
+  guarded (`#44`).
+
 ## 0.66.0
 
 - **Working-set pane projection for the model.** The pane view still keeps every finished task and note for you,

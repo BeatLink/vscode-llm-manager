@@ -2544,6 +2544,7 @@ test('guide leaves come with the first use of what they cover, again on request,
 test('the root description holds the rules for every turn and stays small', () => {
   expect(TOOL_DESCRIPTION.length).toBeLessThan(2500)
   expect(TOOL_DESCRIPTION).toMatch(/decision item/)
+  expect(TOOL_DESCRIPTION).toMatch(/finish line/)
   expect(TOOL_DESCRIPTION).toMatch(/guide: \[topics\]/)
   for (const t of GUIDE_TOPICS) expect(TOOL_DESCRIPTION).toMatch(new RegExp(`\\b${t}\\b`))
 })
@@ -3253,8 +3254,10 @@ test('auto-compact compacts after a turn in which a task at the chosen depth clo
     { op: 'add', title: 'Other' },
   ])
 
-  // on by default, up to level 2 (atomic tasks)
+  // off by default; once the person turns it on, up to level 2 (atomic tasks)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ key: 'auto-compact' }))?.props.label).toBe('Auto-compact: off')
+  await ui.press({ key: 'auto-compact' })
   expect((await ui.find({ key: 'auto-compact' }))?.props.label).toBe('Auto-compact: on')
   expect((await ui.find({ key: 'compact-depth' }))?.props.value).toBe('2')
   await ui.unmount()
