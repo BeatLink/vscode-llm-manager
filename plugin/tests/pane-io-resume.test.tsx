@@ -61,7 +61,6 @@ function setup(on: any, session: () => string, disk: TestDisk, memory?: Memory) 
   on('process.run', (_: unknown, e: { argv: string[] }) => ({
     value: { exitCode: 0, stdout: e.argv.join(' ').includes('$HOME') ? HOME : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }) as never)
-  on('config.list', () => ({ value: [{ key: 'vscode-llm-manager.enforcement', value: false }] }) as never)
   on('fs.exists', (_: unknown, e: { path: string }) => ({
     value: disk.files[e.path] !== undefined || Object.keys(disk.files).some(p => p.startsWith(`${e.path}/`)),
   }))

@@ -17,7 +17,6 @@ function quiet(on: any, id = 'narrow-pane', onWrite?: () => Promise<void> | void
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: undefined }))
   on('tool.register', () => ({ value: undefined }))
-  on('config.list', () => ({ value: [{ key: 'vscode-llm-manager.enforcement', value: false }] }) as never)
   on('ui.toast', (_: unknown, e: any) => (toasts.push(String(e.text ?? e.message ?? JSON.stringify(e))), { value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))

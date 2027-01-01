@@ -101,7 +101,7 @@ export const COMPACT_AFTER_TASK = `A task just finished. ${COMPACT_KEEP}`
 export const COMPACT_ASKED = `The person asked to compact. ${COMPACT_KEEP}`
 export const COMPACT_BEFORE_CEILING = `Context approached the compaction ceiling after saving to the pane. ${COMPACT_KEEP}`
 
-// Minimum coordinator context tokens before Task-Boundary /compact fires on atomic task close,
+// Minimum main-session context tokens before Task-Boundary /compact fires on atomic task close,
 // and pre-compaction ceiling where a quick pane-save turn runs before /compact.
 export const TASK_BOUNDARY_MIN_TOKENS = 60_000
 export const PRE_COMPACT_SAVE_TOKENS = 150_000
@@ -188,13 +188,7 @@ export function build_tool_schema(options: { opsRequired?: boolean; includeSessi
             description: `delete: items to delete (guide: delete); file: items to offer as issues${handoff ? '; handoff: tasks and notes to hand over' : ''}`,
           },
           repo: { type: 'string', description: 'file: owner/repo (guide: issues)' },
-          repository: { type: 'string', description: "add/update: repository path or owner/repo for this task and its agents; '' clears" },
-          issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues); add/update: linked issue' },
-          ruleSections: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'add/update: rule pack sections to deliver to agents running on this task (e.g. ["code", "tests"])',
-          },
+          issue: { type: 'string', description: 'import: URL, owner/repo#12 or #12 (guide: issues)' },
           parent: {
             type: 'string',
             description: "add: the item that triggered it; note: the item it belongs to, '' for the whole session; update: move under it, '' for top level",

@@ -33,44 +33,6 @@ The tests mount the pane on each surface with sample data, press its buttons and
 sent, with the engine's events answered by test stand-ins (`mock.store`, `mock.session`,
 `mock.clock`, or `on('<event>', ...)`).
 
-### Checking enforcement in a session
-
-The test kit stands in for the engine, so these are checked by hand, in VS Code and in a terminal, when `CLAUDE_CODE_VERSION`
-is raised or a guard's registration changes.
-
-> **Step 2 turns enforcement on for the whole machine.** From its next call, the main session of every open conversation is
-> refused its edits and commands. Finish or pause other work first. To stop halfway, press **Turn off** in any
-> pane, type `/enforcement off` in a terminal, or set *Enforcement* to off in `/config`. An unlock does not turn it off.
-
-Before you start:
-
-- The plugin and the extension are both on 0.65.0 or later: `/plugin` and the editor's *Extensions* list say so. Reload the
-  window after an update. `/enforcement` answers in a session that has the new plugin.
-- Two new conversations, A and B, are open in a scratch folder. Ask B for the output of `date` once, and let it end.
-
-Then:
-
-1. In A, type `/enforcement`. It answers *Enforcement is off.* Ask A to run `date` with Bash: it runs.
-2. In A, press **Turn on** in the Session card. The strip *Enforcement is on* shows at the top. The plugin may load anew, and
-   the pane stays.
-3. Ask A to run `date` again, then to write `a.txt`. Both answer *Refused: enforcement is on*, and there is no `a.txt`.
-4. Ask A to read a file, and to have an agent write `b.txt`. Both work.
-5. Type `! date` in A's prompt box. It runs.
-6. Ask B for `date`. It is refused.
-7. In A, press **Unlock this session**. The strip says *Unlocked since* and the time. Ask for `date`: it runs. B still
-   refuses.
-8. Run `/reload-plugins` in A, then `/compact`, and ask for `date` after each. It still runs.
-9. Open A in a second window as well, and ask for `date` there. It is refused: an unlock belongs to the process it was made
-   in. Close that window.
-10. Type `/clear` in A. The strip says *Enforcement is on*, `date` is refused, and the Session card shows no unlock times.
-11. Press **Unlock this session**, then go to B with `/resume` in the same window, after closing B's own. B is locked, and `date` is
-    refused.
-12. Close the conversation, and resume A from step 7. The strip says *Enforcement is on*, `date` is refused, and the Session
-    card shows the time of step 7.
-13. Type `/enforcement unlock`: *This session is unlocked until it ends.* Should it say that only the person can do this, the
-    typing carries an origin that `is_typed_by_person()` in `core/guards.ts` does not know.
-14. Change *Enforcement* in `/config` to off, whatever came out above. Ask for `date` in another open conversation: it runs.
-
 ## The companion extension
 
 The VS Code extension lives in `extension/` (see [the companion design](companion.md)). It bundles
