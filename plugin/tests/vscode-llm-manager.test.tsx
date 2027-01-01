@@ -2213,6 +2213,19 @@ test('a click on the drawn pane reaches the VS Code view by itself, also while i
   await end()
 })
 
+test('the posted pane says what of the repository the session is bound to', async ($, on) => {
+  const pane = pane_with('Sync')
+  pane.tasks.items[0].ref = 'scope:sync'
+  const disk = new_disk({ [pane_file('A')]: JSON.stringify(pane) })
+  const { clock } = starts(on, 'A', disk)
+  const { posted, end } = vscode_window(on, disk)
+  await $.session.start(START)
+  await clock.advance(1)
+  await let_run()
+  expect((posted.at(-1) as { scope?: string } | undefined)?.scope).toBe('sync')
+  await end()
+})
+
 test('clicks from the VS Code view for the conversation that was left are refused together', async ($, on) => {
   const disk = pane_a_and_b()
   let session = 'A'
@@ -2510,7 +2523,7 @@ test('guide leaves come with the first use of what they cover, again on request,
 })
 
 test('the root description holds the rules for every turn and stays small', () => {
-  expect(TOOL_DESCRIPTION.length).toBeLessThan(2500)
+  expect(TOOL_DESCRIPTION.length).toBeLessThan(2800)
   expect(TOOL_DESCRIPTION).toMatch(/decision item/)
   expect(TOOL_DESCRIPTION).toMatch(/finish line/)
   expect(TOOL_DESCRIPTION).toMatch(/every recommendation you make/)

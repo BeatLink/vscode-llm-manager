@@ -77,6 +77,8 @@ import {
   is_earlier_pane,
   emptySaved,
   open_session,
+  is_session_id,
+  parse_pane,
   added_id,
   agent_started,
   migrate,
@@ -163,6 +165,8 @@ import { dbg } from './debug.ts'
 import type { TokenUsage } from '../core/subagents.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
+import { PROJECT_DIR, bound_scope, is_repo_op, marked_scope, migrate as migrate_panes, migrated_entry, private_words, repo_lines, run_repo_op, scope_name, scope_ref } from '../core/repo.ts'
+import type { Entry, MigrateOp, RepoDone, RepoFiles, RepoOp } from '../core/repo.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
 import type { Action, PaneState } from '../core/protocol.ts'
@@ -388,6 +392,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
   const id = CAPS.sessionIds ? await $.session.id().catch(() => '') : ''
   const peer = id !== '' ? await peer_of($, id, await $.clock.now()).catch(() => ({ name: '', address: '' })) : { name: '', address: '' }
   const saved = await saved_now($)
+  const scope = bound_scope(saved.tasks)
   return {
     ...saved,
     // the view draws the notes from a list, whatever its version
@@ -396,6 +401,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     context: await read($, context),
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
+    ...(scope === undefined ? {} : { scope }),
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
     ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }
@@ -1892,6 +1898,110 @@ async function mcp_all_off($: EngineInterface, compact: boolean): Promise<string
   return names
 }
 
+// ---------------------------------------------------------------- the repository's tree (core/repo.ts)
+
+// The checkout a folder lies in; undefined outside a git repository
+async function repo_root($: EngineInterface, dir?: string): Promise<string | undefined> {
+  const cwd = dir !== undefined && dir !== '' ? dir : await $.session.cwd().catch(() => '')
+  if (cwd === '') return undefined
+  const ran = await $.process.run(['git', '-C', cwd, 'rev-parse', '--show-toplevel'], { timeoutMs: 30_000 }).catch(() => undefined)
+  const root = ran?.exitCode === 0 ? ran.stdout.trim() : ''
+  return root === '' ? undefined : root
+}
+
+// Every markdown file under project/, one folder deep: notes/ and the deliverables
+async function repo_files($: EngineInterface, root: string): Promise<RepoFiles> {
+  const files = engine_files($)
+  const top = `${root}/${PROJECT_DIR}`
+  const found: Record<string, string> = {}
+  if (!(await $.fs.exists(top))) return found
+  const folders = (await $.fs.list(top)).filter(entry => entry.kind === 'dir').map(entry => `${entry.name}/`)
+  for (const folder of ['', ...folders]) {
+    for (const { name } of await files.list(`${top}/${folder}`.replace(/\/$/, ''))) {
+      const text = name.endsWith('.md') ? await files.read(`${top}/${folder}${name}`) : undefined
+      if (text !== undefined) found[`${folder}${name}`] = text
+    }
+  }
+  return found
+}
+
+// The person's own list of words that are never written into the tree; it is local and never committed. A list that
+// cannot be read fails the op, since nothing would be held back
+async function words_of($: EngineInterface): Promise<string[]> {
+  const { files, root } = await panes_of($)
+  return private_words((await files.read(`${root}/private-words.txt`)) ?? '')
+}
+
+// The open items of the earlier sessions of a folder. Claude Code keeps their transcripts in a folder named after it,
+// which says which sessions they were; their panes are only read
+async function earlier_entries($: EngineInterface, folder: string): Promise<Entry[]> {
+  const panes = await panes_of($)
+  const own = await $.session.id()
+  const transcripts = `${await home_of($)}/.claude/projects/${folder.replace(/[^a-zA-Z0-9]/g, '-')}`
+  const ids = (await panes.files.list(transcripts))
+    .filter(entry => entry.name.endsWith('.jsonl'))
+    .sort((a, b) => a.modified_at - b.modified_at)
+    .map(entry => entry.name.slice(0, -'.jsonl'.length))
+    .filter(id => is_session_id(id) && id !== own)
+  const entries: Entry[] = []
+  for (const id of ids) {
+    const saved = parse_pane((await panes.files.read(pane_path(panes, id))) ?? '')
+    const entry = saved === undefined ? undefined : migrated_entry(id, migrate(saved).saved.tasks)
+    if (entry !== undefined) entries.push(entry)
+  }
+  return entries
+}
+
+async function run_migrate($: EngineInterface, op: MigrateOp, files: RepoFiles, own: string | undefined, words: string[]): Promise<RepoDone> {
+  if (own !== '') return { lines: ['skipped: migrate is for a project session (op take, task: project)'], writes: [], removes: [] }
+  const folder = op.dir !== undefined && op.dir !== '' ? op.dir : await $.session.cwd()
+  return migrate_panes(files, await earlier_entries($, folder.replace(/(.)\/+$/, '$1')), words)
+}
+
+async function repo_op($: EngineInterface, op: RepoOp): Promise<string[]> {
+  try {
+    const dir = op.op === 'take' || op.op === 'migrate' ? undefined : op.dir
+    const root = await repo_root($, dir)
+    if (root === undefined) return [`skipped: ${op.op} needs a git repository, and ${dir ?? 'the working directory'} is not in one`]
+    const own = bound_scope(await read($, tasks))
+    const words = await words_of($)
+    const before = await repo_files($, root)
+    const today = new Date(await $.clock.now().catch(() => Date.now())).toISOString().slice(0, 10)
+    const done = op.op === 'migrate' ? await run_migrate($, op, before, own, words) : run_repo_op(op, before, own, words, today)
+    const files = engine_files($)
+    for (const write of done.writes) await files.write(`${root}/${PROJECT_DIR}/${write.path}`, write.text)
+    for (const path of done.removes) await files.remove(`${root}/${PROJECT_DIR}/${path}`)
+    const { bind } = done
+    if (bind !== undefined) {
+      await write_tasks($, s => apply(s, [{ op: 'add', parent: '', title: bind.title, description: bind.goal, status: 'active', ref: scope_ref(bind.scope) }], HOST.defaultAuthor).state)
+    }
+    return done.lines
+  } catch (error) {
+    dbg($, 'repo', `${op.op}: ${reason_of(error)}`)
+    return [`${op.op} failed: ${reason_of(error)}`]
+  }
+}
+
+// What a call that reads the pane, or used a repository op, is shown of the repository's tree
+async function repo_shown($: EngineInterface, dir?: string): Promise<string[]> {
+  try {
+    const root = await repo_root($, dir)
+    const lines = root === undefined ? [] : repo_lines(await repo_files($, root), bound_scope(await read($, tasks)))
+    return lines.length === 0 ? [] : ['', ...lines]
+  } catch (error) {
+    dbg($, 'repo', `the tree was not read: ${reason_of(error)}`)
+    return []
+  }
+}
+
+// The first prompt of a session started from the repository's tree names its scope: binds the session to it, and
+// answers what the model reads beside the prompt
+async function start_in_scope($: EngineInterface, scope: string): Promise<string> {
+  const lines = await repo_op($, { op: 'take', task: scope_name(scope) })
+  const is_bound = bound_scope(await read($, tasks)) !== undefined
+  return ['# Repository scope', ...lines, ...(is_bound ? await repo_shown($) : ['This session has no scope: tell the person.'])].join('\n')
+}
+
 // ---------------------------------------------------------------- sibling sessions (op handoff)
 //
 // core/handoff.ts has the rules. The handed tasks and notes wait in the store under a token; the new
@@ -2214,11 +2324,15 @@ export const register: Register = on => {
     if (ended !== undefined && refusal === undefined) await settle_watch($, `bg:${ended.id}`, ended.result)
     // the first prompt of a sibling session brings the tasks and notes handed with it
     const token = CAPS.siblingSessions === true && e.command === undefined ? handoff_token_of(e.text) : undefined
+    const told: string[] = []
     if (token !== undefined) {
       const said = refusal === undefined ? await claim_handoff($, token) : `# Handoff ${token}\nThe tasks and notes handed with this prompt were not loaded: ${refusal} They stay kept; sending this prompt again loads them.`
-      return next({ ...e, context: [...(e.context ?? []), said] })
+      told.push(said)
     }
-    return next(e)
+    // and the first prompt of one started from the repository's tree names its scope
+    const scope = refusal === undefined && e.command === undefined ? marked_scope(e.text) : undefined
+    if (scope !== undefined && bound_scope(await read($, tasks)) === undefined) told.push(await start_in_scope($, scope))
+    return next(told.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...told] })
   })
   on('session.receive', async ($, e, next) => {
     const ended = notification_result(e.text)
@@ -2272,7 +2386,7 @@ export const register: Register = on => {
 
     // a handoff opens a session, which a pure apply cannot: it runs after the call's other ops
     const handoffs = CAPS.siblingSessions === true ? (ops.filter(o => o.op === 'handoff') as HandoffOp[]) : []
-    const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import' && (o.op !== 'handoff' || CAPS.siblingSessions !== true))
+    const rest = ops.filter(o => o.op !== 'file' && o.op !== 'import' && !is_repo_op(o) && (o.op !== 'handoff' || CAPS.siblingSessions !== true))
     await write_tasks($, s => {
       applied = apply(s, rest, HOST.defaultAuthor)
       return applied.state
@@ -2284,6 +2398,11 @@ export const register: Register = on => {
       if (op.op === 'file') lines.push(...(await offer_to_file($, with_ids_now(op, now))))
     }
     for (const op of handoffs) lines.push(...(await hand_off($, with_ids_now(op, now))))
+    // and the repository ops, which read and write its tree
+    for (const op of ops) if (is_repo_op(op)) lines.push(...(await repo_op($, op)))
+    // shown from the checkout the call wrote into, so what it just closed is not listed as open
+    const wrote_in = ops.filter(is_repo_op).map(o => (o.op === 'take' || o.op === 'migrate' ? undefined : o.dir)).findLast(d => d !== undefined && d !== '')
+    const repo = ops.length === 0 || ops.some(is_repo_op) ? await repo_shown($, wrote_in) : []
 
     const guide = guide_lines(ops, input.guide, await guides_seen($))
     const shown = shown_notes({ written, now }, input.read)
@@ -2294,6 +2413,7 @@ export const register: Register = on => {
       ...(guide.length > 0 ? ['', ...guide] : []),
       '',
       ...pane_text(afterState, shown, { foldDone: !includeDone }),
+      ...repo,
     ].join('\n')
 
     return { result: text, text } as never

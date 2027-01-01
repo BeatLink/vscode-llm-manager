@@ -19,6 +19,8 @@ export interface HostCapabilities {
   mcpControl?: boolean
   // opens sibling sessions in their own tabs and hands them tasks and notes (core/handoff.ts); absent before 0.57
   siblingSessions?: boolean
+  // keeps the repository's own tree under project/ and binds a session to a level of it (core/repo.ts); absent before 0.70
+  repositoryTree?: boolean
 }
 
 export interface HostProfile {
@@ -50,6 +52,7 @@ export const CLAUDE_CODE_HOST: HostProfile = {
     scheduledResume: true,
     mcpControl: true,
     siblingSessions: true,
+    repositoryTree: true,
   },
 }
 

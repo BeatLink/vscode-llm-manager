@@ -1,3 +1,5 @@
+import type { RepoOp } from './repo.ts'
+
 export type ItemStatus = 'active' | 'open' | 'waiting' | 'done' | 'dropped'
 // One tree holds every kind. A note has its body in description; it has no status of its own and always holds done, so
 // that nothing that looks for open work finds it.
@@ -17,7 +19,7 @@ export type Item = {
   // a decision's full prose for the person: context, what each option means,
   // trade-offs, a recommendation; absent when none was written
   explanation?: string
-  // what the plugin tracks it by: worktree:<name>, pr:<repo>#<n>
+  // what the plugin tracks it by: worktree:<name>, pr:<repo>#<n>; scope:<path> on what the session was started from (repo.ts)
   ref?: string
   // the thread on the item, oldest first; absent before any comment
   comments?: Comment[]
@@ -121,7 +123,7 @@ export type FileOp = { op: 'file'; ids?: string[]; repo?: string }
 // adds a GitHub issue as a task that follows it: its URL, owner/repo#12, or #12 in this repository
 export type ImportOp = { op: 'import'; issue: string; parent?: string }
 
-export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp | FileOp | ImportOp
+export type Op = AddOp | UpdateOp | NoteOp | RemoveOp | DeleteOp | HandoffOp | FileOp | ImportOp | RepoOp
 
 export type Saved = {
   tasks: Tasks

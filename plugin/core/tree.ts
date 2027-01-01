@@ -1,4 +1,5 @@
 import { by_id_of, lineage, normal_id, rename_line, renumber } from './ids.ts'
+import { SCOPE_REF, is_repo_op } from './repo.ts'
 import { decision_item, item_title, named_task, note_item, note_title, to_tree, top_task } from './saved.ts'
 import type { AddOp, CommentAuthor, Item, ItemStatus, Node, NoteOp, Op, Tasks, UpdateOp } from './types.ts'
 import { MAX_DEPTH } from './types.ts'
@@ -58,9 +59,10 @@ export function without_notes(items: Item[]): Item[] {
   return items.filter(i => i.kind !== 'note').map(i => (above(i.parent) === i.parent ? i : { ...i, parent: above(i.parent) }))
 }
 
-// A row the plugin keeps itself, such as a pull request's or a background command's; an imported issue is work
+// A row the plugin keeps itself, such as a pull request's or a background command's; an imported issue and the
+// scope a session was started from are work
 function is_kept_by_plugin(i: Item): boolean {
-  return i.ref !== undefined && !i.ref.startsWith('issue:')
+  return i.ref !== undefined && !i.ref.startsWith('issue:') && !i.ref.startsWith(SCOPE_REF)
 }
 
 // The active task that keeps this one from becoming active: one task is active at a time, its parents aside
@@ -267,6 +269,11 @@ export function apply(state: Tasks, ops: Op[], defaultAuthor: CommentAuthor = 'c
     if (op.op === 'handoff') {
       // the host opens the session (register.tsx); a host that cannot leaves it here
       lines.push('skipped: handoff opens a sibling session, which this host cannot')
+      continue
+    }
+    if (is_repo_op(op)) {
+      // these read and write the repository's tree, which a pure apply cannot: the host runs them (repo.ts)
+      lines.push(`skipped: ${op.op} runs in the host`)
       continue
     }
     if (op.op === 'file' || op.op === 'import') {

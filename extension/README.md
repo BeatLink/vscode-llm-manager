@@ -38,6 +38,8 @@ Then run `/reload-plugins`. If the plugin is missing, the view says so and offer
 - **Usage.** Your context and your session and weekly limits, coloured as they near the point where
   the plugin asks how to go on; lean mode, a pause until a time, and a resume when a limit resets.
 - **Session.** The session id, transcript file, scratchpad folder and peer name, each with Copy.
+- **Repository**, above the conversation. The tree a repository keeps as markdown under `project/`: tasks by
+  deliverable, open decisions, notes, changelog and ideas. A button on a row opens a new Claude Code tab for it.
 
 Everything is Markdown: tables, code, Mermaid diagrams, pictures, and file paths that open in the
 editor at their line.

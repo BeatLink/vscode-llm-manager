@@ -78,6 +78,8 @@ drawn with your editor's own look: the **LLM Manager** tab beside Claude Code's 
 conversation tab in front of you, and everything in it works as in the pane: answer decisions,
 comment, add tasks and notes, Sync tasks, Summarize, Proceed, Hand off, Finalize, Compact. While the view shows
 a conversation, that conversation's pane is hidden; `/pane` shows it again (and hides it).
+Above it, the **Repository** block shows the tree the repository keeps under `project/`, with a button to start a
+session for the project, a deliverable or a task.
 
 <img src="docs/images/vscode-view-close.png" alt="The LLM Manager view in VS Code's right-hand sidebar" width="330">
 
