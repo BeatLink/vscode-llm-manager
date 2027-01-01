@@ -766,7 +766,7 @@ function bar(percent: number, askAt = 80): HTMLElement {
 
 // Auto-compact sits with the context it frees
 function auto_compact(pane: PaneState, label = 'Auto-compact: '): HTMLElement {
-  const on = pane.autoCompact !== false
+  const on = pane.autoCompact === true
   return h(
     'span',
     { class: 'auto-compact' },
