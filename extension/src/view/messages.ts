@@ -26,8 +26,8 @@ export type ToView = {
   // clicks the view keeps showing over this pane: the queued ones and those the plugin has taken
   // but not yet answered with a newer pane
   holding?: number
-  // the workspace's own tree, the same whichever session is shown; none without a folder, and on other hosts
-  repo?: RepoBlock
+  // the trees of the workspace's repositories, whichever session is shown; none without a folder, and on other hosts
+  repos: RepoBlock[]
 }
 
 export type FromView =
@@ -38,7 +38,7 @@ export type FromView =
   | { type: 'copy'; text: string; what: string }
   // a click for the plugin: queued for the session the view shows
   | { type: 'act'; action: Action }
-  // opens a new session for a scope of the repository's tree
-  | { type: 'start'; scope: string }
-  // the person's answer to an open decision of the repository
-  | { type: 'resolve'; title: string; text: string }
+  // opens a new session for a scope of a repository's tree
+  | { type: 'start'; root: string; scope: string }
+  // the person's answer to an open decision of a repository
+  | { type: 'resolve'; root: string; title: string; text: string }

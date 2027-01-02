@@ -273,15 +273,16 @@ them after.
   work, and `ideas.md` future work.
 - **Scope.** A session belongs to one level: the project, a deliverable or a task. A top-level pane item with the ref
   `scope:<path>` (`scope:.` for the project) holds it. It is set by op `take`, or by `[scope <path>]` in a prompt of a
-  session that has none. It decides what the session is shown and which files it may write; anyone may propose.
+  session that has none. `[scope <path> in <folder>]` names the repository too; the ref then ends with the same
+  ` in <folder>`, and ops without a `dir` go there instead of to the working directory. The scope decides what the session is shown and which files it may write; anyone may propose.
 - **Ops.** `take` binds the session. `record` writes a file in scope, and with status done or dropped moves it to the
   changelog and removes it. `propose` adds an idea, an open decision or a note. `resolve` moves an answered decision to
   `notes/decisions.md`. `migrate`, in a project session, lists the open items of a folder's earlier sessions in
   `ideas.md`: the transcripts' folder under `~/.claude/projects` says which sessions, and their saved panes are only read.
 - **Word guard.** `~/.local/share/vscode-llm-manager/private-words.txt` holds one word or phrase a line (`#` starts a
   comment). A text that holds one of them is not written. The file is local and never committed.
-- **In the sidebar.** The VS Code extension reads the same files itself and draws them as the Repository block, with the
-  buttons that start a session for a scope ([the companion design](companion.md#the-repository-block)).
+- **In the sidebar.** The VS Code extension reads the same files itself and draws them as Repository blocks, with the
+  buttons that start a session for a scope ([the companion design](companion.md#the-repository-blocks)).
 
 ## Debug log
 

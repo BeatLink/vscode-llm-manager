@@ -22,7 +22,6 @@ Replaces the stored token. Issue #1.
 
 ## Fix the known limits of the Repository block (0.70.0)
 
-- With several workspace folders open, Start may open the tab in another folder than the block shows.
 - The block reads the main checkout, so task changes made in a worktree show only after landing.
 - A deleted imported idea comes back on a second import.
 - A scope mark binds on any prompt while the session has no scope.

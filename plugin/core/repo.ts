@@ -55,15 +55,19 @@ export function scope_file(scope: string): string {
 export const shown_path = (file: string) => `${PROJECT_DIR}/${file}`
 export const scope_name = (scope: string) => (scope === '' ? 'project' : scope)
 
-const MARK = /\[scope ([a-z0-9./-]+)\]/g
+const MARK = /\[scope ([a-z0-9./-]+)(?: in ([^\]\n]+))?\]/g
 
-// The scope a session's first prompt names, as the sidebar's Start button writes it
-export function scope_mark(scope: string): string {
-  return `[scope ${scope_name(scope)}]`
+// The scope a session's first prompt names, as the sidebar's Start button writes it. root: the repository's folder, for
+// a new tab cannot be opened in a chosen one
+export function scope_mark(scope: string, root?: string): string {
+  return `[scope ${scope_name(scope)}${root === undefined ? '' : ` in ${root}`}]`
 }
 // The last mark counts: a Start button puts it at the end, after a title that may hold one of its own
 export function marked_scope(text: string): string | undefined {
   return scope_of([...text.matchAll(MARK)].at(-1)?.[1])
+}
+export function marked_root(text: string): string | undefined {
+  return [...text.matchAll(MARK)].at(-1)?.[2]
 }
 
 // May a session started from `own` write the file of `target`?
@@ -230,11 +234,16 @@ export function bound_item(state: Tasks): Item | undefined {
 }
 
 export function bound_scope(state: Tasks): string | undefined {
-  const ref = bound_item(state)?.ref?.slice(SCOPE_REF.length)
+  const ref = bound_item(state)?.ref?.slice(SCOPE_REF.length).split(' in ')[0]
   return ref === undefined ? undefined : ref === '.' ? '' : ref
 }
 
-export const scope_ref = (scope: string) => `${SCOPE_REF}${scope === '' ? '.' : scope}`
+// The repository the session's first prompt named, kept in the same ref; undefined: the working directory's
+export function bound_root(state: Tasks): string | undefined {
+  return / in (.+)$/.exec(bound_item(state)?.ref ?? '')?.[1]
+}
+
+export const scope_ref = (scope: string, root?: string) => `${SCOPE_REF}${scope === '' ? '.' : scope}${root === undefined ? '' : ` in ${root}`}`
 
 // ---------------------------------------------------------------- what a session is shown
 

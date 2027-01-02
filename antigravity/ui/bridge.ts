@@ -20,6 +20,7 @@ function show(snap: Snapshot): void {
   current = snap.sessionId
   const view: ToView = {
     type: 'show',
+    repos: [],
     sessions: snap.sessions,
     current: snap.sessionId,
     via: picked ? 'picked' : 'active',

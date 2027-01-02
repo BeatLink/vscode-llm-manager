@@ -4,6 +4,15 @@ The Claude Code plugin, the VS Code extension and the Antigravity plugin share o
 release is on [GitHub](https://github.com/BeatLink/vscode-llm-manager/releases) with the extension's
 `.vsix`; from 0.50.1 the extension is also on [Open VSX](https://open-vsx.org/extension/beatlink/vscode-llm-manager).
 
+## 0.71.0
+
+- **Every repository of the workspace in the VS Code sidebar.** Each one with a `project/PROJECT.md` has its own
+  **Repository** block, also when the window is open on a folder that holds many clones. The shown conversation's starts
+  open and the others folded, with their running sessions and open decisions counted beside the name.
+- **A session started from a block works in that repository.** Its prompt names the repository's folder
+  (`[scope <path> in <folder>]`), and the tasks tool reads and writes the tree there, whichever folder the new tab
+  opened in.
+
 ## 0.70.0
 
 - **A task tree per repository.** A repository can keep its project, deliverables and tasks as markdown under
