@@ -165,7 +165,7 @@ import { dbg } from './debug.ts'
 import type { TokenUsage } from '../core/subagents.ts'
 import { drawn, home_now } from './media.ts'
 import { engine_files, pane_folder } from './pane-files.ts'
-import { PROJECT_DIR, bound_scope, is_repo_op, marked_scope, migrate as migrate_panes, migrated_entry, private_words, repo_lines, run_repo_op, scope_name, scope_ref } from '../core/repo.ts'
+import { PROJECT_DIR, bound_root, bound_scope, is_repo_op, marked_root, marked_scope, migrate as migrate_panes, migrated_entry, private_words, repo_lines, run_repo_op, scope_name, scope_ref } from '../core/repo.ts'
 import type { Entry, MigrateOp, RepoDone, RepoFiles, RepoOp } from '../core/repo.ts'
 import { bridge_actions, bridge_activity, bridge_bye, bridge_connect, bridge_extension_version, bridge_linked, bridge_open, bridge_post_state, bridge_taken, bridge_took } from './bridge.ts'
 import { ASK_AT, COMPACT_DEPTHS, MAX_DEPTHS, EXTENSION_ID, RETRY_MS, compare_versions, same_release, vsix_url } from '../core/protocol.ts'
@@ -393,6 +393,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
   const peer = id !== '' ? await peer_of($, id, await $.clock.now()).catch(() => ({ name: '', address: '' })) : { name: '', address: '' }
   const saved = await saved_now($)
   const scope = bound_scope(saved.tasks)
+  const repo = bound_root(saved.tasks)
   return {
     ...saved,
     // the view draws the notes from a list, whatever its version
@@ -402,6 +403,7 @@ async function pane_state($: EngineInterface): Promise<PaneState> {
     ...(id === '' ? {} : { session: { id, ...(await session_paths($)), peerName: peer.name, peerAddress: peer.address } }),
     host: { id: HOST.id, agent: HOST.agentName, capabilities: HOST.capabilities },
     ...(scope === undefined ? {} : { scope }),
+    ...(repo === undefined ? {} : { repo }),
     ...(CAPS.mcpControl === true ? { mcp: { ...(await read($, mcpSettings)), servers: sort_servers(await read($, mcpServers)) } } : {}),
     ...(CAPS.prPolling ? { checks: await read($, watchChecks), now: await $.clock.now().catch(() => Date.now()) } : {}),
   }
@@ -1954,16 +1956,18 @@ async function earlier_entries($: EngineInterface, folder: string): Promise<Entr
 
 async function run_migrate($: EngineInterface, op: MigrateOp, files: RepoFiles, own: string | undefined, words: string[]): Promise<RepoDone> {
   if (own !== '') return { lines: ['skipped: migrate is for a project session (op take, task: project)'], writes: [], removes: [] }
-  const folder = op.dir !== undefined && op.dir !== '' ? op.dir : await $.session.cwd()
+  const folder = op.dir || bound_root(await read($, tasks)) || (await $.session.cwd())
   return migrate_panes(files, await earlier_entries($, folder.replace(/(.)\/+$/, '$1')), words)
 }
 
-async function repo_op($: EngineInterface, op: RepoOp): Promise<string[]> {
+// marked: the repository a prompt's scope mark names, for the take it asks for
+async function repo_op($: EngineInterface, op: RepoOp, marked?: string): Promise<string[]> {
   try {
-    const dir = op.op === 'take' || op.op === 'migrate' ? undefined : op.dir
+    const state = await read($, tasks)
+    const dir = (op.op === 'take' ? marked : op.op === 'migrate' ? undefined : op.dir) || bound_root(state)
     const root = await repo_root($, dir)
     if (root === undefined) return [`skipped: ${op.op} needs a git repository, and ${dir ?? 'the working directory'} is not in one`]
-    const own = bound_scope(await read($, tasks))
+    const own = bound_scope(state)
     const words = await words_of($)
     const before = await repo_files($, root)
     const today = new Date(await $.clock.now().catch(() => Date.now())).toISOString().slice(0, 10)
@@ -1973,7 +1977,7 @@ async function repo_op($: EngineInterface, op: RepoOp): Promise<string[]> {
     for (const path of done.removes) await files.remove(`${root}/${PROJECT_DIR}/${path}`)
     const { bind } = done
     if (bind !== undefined) {
-      await write_tasks($, s => apply(s, [{ op: 'add', parent: '', title: bind.title, description: bind.goal, status: 'active', ref: scope_ref(bind.scope) }], HOST.defaultAuthor).state)
+      await write_tasks($, s => apply(s, [{ op: 'add', parent: '', title: bind.title, description: bind.goal, status: 'active', ref: scope_ref(bind.scope, marked) }], HOST.defaultAuthor).state)
     }
     return done.lines
   } catch (error) {
@@ -1985,9 +1989,12 @@ async function repo_op($: EngineInterface, op: RepoOp): Promise<string[]> {
 // What a call that reads the pane, or used a repository op, is shown of the repository's tree
 async function repo_shown($: EngineInterface, dir?: string): Promise<string[]> {
   try {
-    const root = await repo_root($, dir)
-    const lines = root === undefined ? [] : repo_lines(await repo_files($, root), bound_scope(await read($, tasks)))
-    return lines.length === 0 ? [] : ['', ...lines]
+    const state = await read($, tasks)
+    const own = bound_root(state)
+    const root = await repo_root($, dir || own)
+    const lines = root === undefined ? [] : repo_lines(await repo_files($, root), bound_scope(state))
+    const is_elsewhere = own !== undefined && (await repo_root($, own)) !== (await repo_root($))
+    return lines.length === 0 ? [] : ['', ...(is_elsewhere ? [`This session's repository is at ${own}, not in the working directory: its work happens there.`] : []), ...lines]
   } catch (error) {
     dbg($, 'repo', `the tree was not read: ${reason_of(error)}`)
     return []
@@ -1996,8 +2003,8 @@ async function repo_shown($: EngineInterface, dir?: string): Promise<string[]> {
 
 // The first prompt of a session started from the repository's tree names its scope: binds the session to it, and
 // answers what the model reads beside the prompt
-async function start_in_scope($: EngineInterface, scope: string): Promise<string> {
-  const lines = await repo_op($, { op: 'take', task: scope_name(scope) })
+async function start_in_scope($: EngineInterface, scope: string, root: string | undefined): Promise<string> {
+  const lines = root !== undefined && !/^(\/|[A-Za-z]:[\\/])/.test(root) ? [`skipped: ${root} is not a full path`] : await repo_op($, { op: 'take', task: scope_name(scope) }, root)
   const is_bound = bound_scope(await read($, tasks)) !== undefined
   return ['# Repository scope', ...lines, ...(is_bound ? await repo_shown($) : ['This session has no scope: tell the person.'])].join('\n')
 }
@@ -2331,7 +2338,7 @@ export const register: Register = on => {
     }
     // and the first prompt of one started from the repository's tree names its scope
     const scope = refusal === undefined && e.command === undefined ? marked_scope(e.text) : undefined
-    if (scope !== undefined && bound_scope(await read($, tasks)) === undefined) told.push(await start_in_scope($, scope))
+    if (scope !== undefined && bound_scope(await read($, tasks)) === undefined) told.push(await start_in_scope($, scope, marked_root(e.text)))
     return next(told.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...told] })
   })
   on('session.receive', async ($, e, next) => {

@@ -5,7 +5,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { PROJECT_DIR, private_words, run_repo_op } from '../../plugin/core/repo.ts'
+import { PROJECT_DIR, PROJECT_FILE, private_words, run_repo_op } from '../../plugin/core/repo.ts'
 import type { RepoFiles } from '../../plugin/core/repo.ts'
 
 // What a read gives, or undefined when there is no such file or folder. Any other fault is thrown: taken for an empty
@@ -17,6 +17,24 @@ function if_there<T>(read: () => T): T | undefined {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw e
   }
+}
+
+// The repositories with a tree: each workspace folder that has one, or those right below a folder that only holds clones
+export function repo_roots(folders: readonly string[]): string[] {
+  const has_tree = (folder: string) => fs.existsSync(path.join(folder, PROJECT_DIR, PROJECT_FILE))
+  const below = (folder: string) => {
+    try {
+      return fs.readdirSync(folder).filter(name => !name.startsWith('.')).sort().map(name => path.join(folder, name))
+    } catch {
+      return [] // a folder that cannot be read shows nothing
+    }
+  }
+  return [...new Set(folders.flatMap(f => (has_tree(f) ? [f] : fs.existsSync(path.join(f, '.git')) ? [] : below(f).filter(has_tree))))]
+}
+
+// The innermost of these repositories a folder lies in
+export function root_of(roots: readonly string[], folder: string): string | undefined {
+  return roots.filter(r => folder === r || folder.startsWith(`${r}${path.sep}`)).sort((a, b) => b.length - a.length)[0]
 }
 
 // Every markdown file under project/, one folder deep: notes/ and the deliverables

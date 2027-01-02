@@ -140,16 +140,19 @@ The view's header says which layer chose the conversation (tab, last active, or 
 the dropdown, so a wrong pick is one click from right. When the active tab isn't a conversation, the
 view keeps showing the last one.
 
-## The Repository block
+## The Repository blocks
 
-Above the conversation, the view shows the repository's own tree ([How it
+Above the conversation, the view shows each repository's own tree ([How it
 works](architecture.md#the-repository-tree)), the same whichever conversation is shown, and also with none connected.
 
-- **Its data comes from the files**, not from a session: `src/repo.ts` reads `project/` of the workspace folder, again
-  on each change there, and `src/view/repo.ts` turns it into rows with the functions of `plugin/core/repo.ts`. With
-  several folders it is the one the shown session works in, else the first with a `project/`, else the first.
+- **Its data comes from the files**, not from a session: `src/repo.ts` reads each `project/`, again on each change
+  there, and `src/view/repo.ts` turns it into rows with the functions of `plugin/core/repo.ts`.
+- **Which repositories:** each workspace folder with a `project/PROJECT.md`, or, for a folder that has neither that nor
+  a `.git`, the folders right below it that have one. The shown session's repository is there without a tree too when it
+  is a git repository, and the first workspace folder when there is nothing else. The shown session's block starts open, the others folded.
 - **Start project session, Plan and Start** open a new Claude Code tab as `/open` does. The prompt ends with
-  `[scope <path>]`, which binds the session when the person sends it.
+  `[scope <path> in <folder>]`, which binds the session to that repository when the person sends it: a new tab cannot be
+  opened in a chosen folder.
 - **● running** stands in for the button while a connected session's `pane.scope` is that row's; pressing it picks that
   conversation. A session that has not asked for actions for 90 s was killed without a `/bye`: its row offers the
   button again.

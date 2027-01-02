@@ -10,7 +10,7 @@ import * as vscode from 'vscode'
 import { compare_versions, same_release } from '../../plugin/core/protocol.ts'
 import { PROJECT_DIR } from '../../plugin/core/repo.ts'
 import type { RepoFiles } from '../../plugin/core/repo.ts'
-import { answer_decision, read_repo } from './repo.ts'
+import { answer_decision, read_repo, repo_roots, root_of } from './repo.ts'
 import { choose, session_for_label } from './select.ts'
 import type { Choice } from './select.ts'
 import { GONE_MS, unsent, unsettled } from './server.ts'
@@ -40,8 +40,11 @@ export class PaneView implements vscode.WebviewViewProvider {
   private lastTab: { session: string; at: number } | undefined
   private choice: Choice = { session: undefined, via: 'none' }
   private due = false
-  // the repository the block shows, its files read once until one changes
-  private repo: { root: string; files: RepoFiles } | undefined
+  // the repositories with a tree and the files of each, read once until one changes
+  private roots: string[] | undefined
+  private readonly files = new Map<string, RepoFiles>()
+  // the repositories the view shows
+  private listed: string[] = []
 
   private readonly extensionUri: vscode.Uri
   private readonly bridge: BridgeServer
@@ -87,21 +90,21 @@ export class PaneView implements vscode.WebviewViewProvider {
       this.picked = { session: m.session, tabKey: tab_key(vscode.window.tabGroups.activeTabGroup.activeTab) }
       this.refresh()
     }
-    if (m.type === 'start') void this.start(m.scope)
-    if (m.type === 'resolve') this.resolve(m.title, m.text)
+    if (m.type === 'start') void this.start(m.root, m.scope)
+    if (m.type === 'resolve') this.resolve(m.root, m.title, m.text)
   }
 
   // A new Claude Code tab with its prompt filled in, as op handoff opens one
-  private async start(scope: string): Promise<void> {
-    if (this.repo === undefined) return
-    const opened = await Promise.resolve(this.bridge.onOpen?.(start_prompt(this.repo.files, scope))).catch(() => false)
+  private async start(root: string, scope: string): Promise<void> {
+    if (!this.listed.includes(root)) return
+    const opened = await Promise.resolve(this.bridge.onOpen?.(start_prompt(this.files_of(root), scope, root))).catch(() => false)
     if (opened !== true) void vscode.window.showWarningMessage('A new Claude Code tab could not be opened.')
   }
 
-  private resolve(title: string, text: string): void {
-    if (this.repo === undefined) return
+  private resolve(root: string, title: string, text: string): void {
+    if (!this.listed.includes(root)) return
     try {
-      const refusal = answer_decision(this.repo.root, title, text)
+      const refusal = answer_decision(root, title, text)
       if (refusal !== undefined) void vscode.window.showWarningMessage(refusal)
     } catch (e) {
       void vscode.window.showErrorMessage(`The answer was not written: ${(e as Error).message}`)
@@ -109,33 +112,48 @@ export class PaneView implements vscode.WebviewViewProvider {
     this.reread()
   }
 
-  // The files under project/ changed
+  // The files under a project/ changed
   reread(): void {
-    this.repo = undefined
+    this.roots = undefined
+    this.files.clear()
     this.refresh()
   }
 
-  // The folder the shown session works in, else the first with a project/, else the first
-  private repo_block(current: Session | undefined): RepoBlock | undefined {
-    const folders = (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file')
-    const folder_of = (s: Session) => vscode.workspace.getWorkspaceFolder(vscode.Uri.file(s.cwd))
-    const folder = (current === undefined ? undefined : folder_of(current)) ?? folders.find(f => fs.existsSync(path.join(f.uri.fsPath, PROJECT_DIR))) ?? folders[0]
-    if (folder === undefined) return undefined
-
-    const root = folder.uri.fsPath
-    if (this.repo?.root !== root) {
-      this.repo = { root, files: {} }
+  private files_of(root: string): RepoFiles {
+    let files = this.files.get(root)
+    if (files === undefined) {
+      files = {}
       try {
-        this.repo.files = read_repo(root)
+        files = read_repo(root)
       } catch (e) {
-        void vscode.window.showWarningMessage(`The repository's tree could not be read: ${(e as Error).message}`)
+        void vscode.window.showWarningMessage(`The tree of ${root} could not be read: ${(e as Error).message}`)
       }
+      this.files.set(root, files)
     }
-    // a session outside every folder (a worktree beside the repository) counts for the one shown
+    return files
+  }
+
+  // One for each repository of the workspace with a tree. The shown session's is there without one too, else the first
+  // folder when there is nothing to show: a project session can then set its tree up
+  private repo_blocks(current: Session | undefined): RepoBlock[] {
+    const folders = (vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file')
+    const roots = (this.roots ??= repo_roots(folders.map(f => f.uri.fsPath)))
+    // a workspace folder without a tree is shown for its session only when it is a repository: not one that holds clones
+    const own = current === undefined ? undefined : vscode.workspace.getWorkspaceFolder(vscode.Uri.file(current.cwd))?.uri.fsPath
+    const shown = current === undefined ? undefined : (current.pane?.repo ?? root_of(roots, current.cwd) ?? (own !== undefined && fs.existsSync(path.join(own, '.git')) ? own : undefined))
+    this.listed = shown === undefined || roots.includes(shown) ? roots : [shown, ...roots]
+    if (this.listed.length === 0) this.listed = folders.slice(0, 1).map(f => f.uri.fsPath)
+
+    const open = this.listed.length === 1 ? this.listed[0] : shown
     // one that stopped asking was killed: its row offers Start again
-    const here = [...this.bridge.sessions.values()].filter(s => (folder_of(s) ?? folder).uri.fsPath === root && Date.now() - (s.asked ?? 0) < GONE_MS)
-    const running = new Map(here.flatMap(s => (s.pane?.scope === undefined ? [] : [[s.pane.scope, s.id] as const])))
-    return repo_block(folder.name, path.join(root, PROJECT_DIR), this.repo.files, running)
+    const bound = [...this.bridge.sessions.values()].filter(s => s.pane?.scope !== undefined && Date.now() - (s.asked ?? 0) < GONE_MS)
+    return this.listed.map(root => {
+      // a session outside every repository (a worktree beside one) counts for the open one
+      const here = bound.filter(s => (s.pane?.repo ?? root_of(this.listed, s.cwd) ?? open) === root)
+      const running = new Map(here.map(s => [s.pane?.scope ?? '', s.id]))
+      const name = folders.find(f => f.uri.fsPath === root)?.name ?? path.basename(root)
+      return repo_block(name, root, this.files_of(root), running, root === open)
+    })
   }
 
   // The person's own stylesheet (see user_css_file), sent whole; the page lays it over the built-in one.
@@ -200,7 +218,7 @@ export class PaneView implements vscode.WebviewViewProvider {
       files: this.view?.webview.asWebviewUri(vscode.Uri.file('/')).toString() ?? '',
       queued: current === undefined ? 0 : unsent(current),
       holding: current === undefined ? 0 : unsettled(current),
-      repo: this.repo_block(current),
+      repos: this.repo_blocks(current),
       mismatch:
         current === undefined || same_release(current.pluginVersion, this.version)
           ? undefined

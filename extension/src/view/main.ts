@@ -27,7 +27,7 @@ import type { CssToView, FromView, ToView } from './messages.ts'
 import type { FileRow, RepoBlock, ScopeRow } from './repo.ts'
 
 // what the page keeps while it is hidden: the kind filter, the conversation it was set for, and the folds of the
-// Repository block
+// Repository blocks
 type Kept = { session?: string; filter?: KindFilter; flipped?: string[] }
 // Antigravity's stand-in keeps nothing
 declare function acquireVsCodeApi(): { postMessage(m: FromView): void; getState?(): Kept | undefined; setState?(kept: Kept): void }
@@ -47,7 +47,7 @@ function set_kind_filter(filter: KindFilter): void {
   vscode.setState?.({ ...vscode.getState?.(), session: last?.current, filter })
   draw()
 }
-// what of the Repository block is not as it starts (open or closed), for every conversation alike
+// what of the Repository blocks is not as it starts (open or closed), for every conversation alike
 let flipped = vscode.getState?.()?.flipped ?? []
 function flip(key: string): void {
   flipped = set_in(flipped, key, !flipped.includes(key))
@@ -1074,19 +1074,19 @@ function repo_row({ key, title, hint, press, icon, tone = 'note', is_open, below
 }
 
 // What starts a session for a scope, or says that one runs: pressed, that one's pane shows
-function start_or_running(session: string | undefined, scope: string, label: string, hint: string): HTMLElement {
-  if (session === undefined) return button(label, () => vscode.postMessage({ type: 'start', scope }), 'secondary', hint)
+function start_or_running(session: string | undefined, root: string, scope: string, label: string, hint: string): HTMLElement {
+  if (session === undefined) return button(label, () => vscode.postMessage({ type: 'start', root, scope }), 'secondary', hint)
   return link_button('● running', () => vscode.postMessage({ type: 'pick', session }), 'A session works on this: show its pane', 'ghost running')
 }
 
-// An open decision of the repository: its question, and its text and the answer box under it
-function repo_decision({ title, body }: { title: string; body: string }, folder: string): HTMLElement {
-  const key = `decision ${title}`
+// An open decision of a repository: its question, and its text and the answer box under it
+function repo_decision({ title, body }: { title: string; body: string }, { root, folder }: RepoBlock): HTMLElement {
+  const key = `${root} decision ${title}`
   const open = flipped.includes(key)
   // the repository's box, whichever conversation is shown. The text stays until the decision is gone: the answer may be refused
   const answer = (text: string) => {
     drafts.set('repository', key, text)
-    vscode.postMessage({ type: 'resolve', title, text })
+    vscode.postMessage({ type: 'resolve', root, title, text })
     draw()
   }
   return h(
@@ -1113,16 +1113,20 @@ function repo_decision({ title, body }: { title: string; body: string }, folder:
   )
 }
 
-function repo_card(repo: RepoBlock | undefined): HTMLElement[] {
-  if (repo === undefined) return []
-  const { name, folder, tree, session } = repo
+// A repository of the workspace. Every key in it starts with its folder: another one can hold the same names
+function repo_card(repo: RepoBlock): HTMLElement {
+  const { name, root, folder, tree, session, running } = repo
+  const fold = `repo ${root}`
+  const is_open = repo.open !== flipped.includes(fold)
+  const waiting = tree?.decisions.length ?? 0
+  const counts = [running > 0 && `${running} running`, waiting > 0 && `${waiting} decision${waiting === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
   const open_file = (file: string) => () => vscode.postMessage({ type: 'open', target: `${folder}/${file}` })
-  const file_row = (icon: string, tone: string) => (row: FileRow) => repo_row({ key: row.file, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), icon, tone })
-  const scope_row = (row: ScopeRow, more: Partial<RepoRow>) => repo_row({ key: row.scope, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), tone: 'live', ...more })
+  const file_row = (icon: string, tone: string) => (row: FileRow) => repo_row({ key: `${root} ${row.file}`, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), icon, tone })
+  const scope_row = (row: ScopeRow, more: Partial<RepoRow>) => repo_row({ key: `${root} ${row.scope}`, title: row.title, hint: `${row.title}\nOpen project/${row.file}`, press: open_file(row.file), tone: 'live', ...more })
   const list = (rows: HTMLElement[]) => h('ul', { class: 'tree' }, rows)
 
   const section = (title: string, starts_open: boolean, count: string, rows: () => HTMLElement[], file?: string) => {
-    const key = `section ${title}`
+    const key = `${root} section ${title}`
     const end = [count !== '' && h('span', { class: 'more' }, count), file !== undefined && link_button('Open file', open_file(file), `Open project/${file}`)]
     return repo_row({ key, title, hint: 'Show or hide its items', press: () => flip(key), is_open: starts_open !== flipped.includes(key), below: () => list(rows()), end })
   }
@@ -1134,37 +1138,36 @@ function repo_card(repo: RepoBlock | undefined): HTMLElement[] {
         t.deliverables.map(d =>
           scope_row(d, {
             icon: mdiFormatListBulleted,
-            is_open: d.tasks.length === 0 ? undefined : !flipped.includes(d.scope),
+            is_open: d.tasks.length === 0 ? undefined : !flipped.includes(`${root} ${d.scope}`),
             below: () =>
               list(
                 d.tasks.map(task =>
-                  scope_row(task, { icon: task.session === undefined ? STATUS_ICON.open : STATUS_ICON.active, end: start_or_running(task.session, task.scope, 'Start', 'Open a new session that works on this task') }),
+                  scope_row(task, { icon: task.session === undefined ? STATUS_ICON.open : STATUS_ICON.active, end: start_or_running(task.session, root, task.scope, 'Start', 'Open a new session that works on this task') }),
                 ),
               ),
-            end: start_or_running(d.session, d.scope, 'Plan', 'Open a new session that plans this deliverable'),
+            end: start_or_running(d.session, root, d.scope, 'Plan', 'Open a new session that plans this deliverable'),
           }),
         ),
       ),
-      section('Decisions', true, `${t.decisions.length} open`, () => t.decisions.map(d => repo_decision(d, folder)), t.decisions.length > 0 ? DECISIONS_FILE : undefined),
+      section('Decisions', true, `${t.decisions.length} open`, () => t.decisions.map(d => repo_decision(d, repo)), t.decisions.length > 0 ? DECISIONS_FILE : undefined),
       section('Notes', false, String(t.notes.length), () => t.notes.map(file_row(mdiNoteTextOutline, 'note'))),
       section('Changelog', false, String(t.changelog.length), () => t.changelog.map(file_row(mdiCheckBold, 'closed')), t.changelog.length > 0 ? CHANGELOG_FILE : undefined),
       section('Ideas', false, String(t.ideas.length), () => t.ideas.map(file_row(mdiLightbulbOutline, 'note')), t.ideas.length > 0 ? IDEAS_FILE : undefined),
     )
 
-  return [
+  return h(
+    'section',
+    { class: 'card', 'data-card': `repository ${root}` },
     h(
-      'section',
-      { class: 'card', 'data-card': 'repository' },
-      h(
-        'header',
-        {},
-        h('h2', {}, 'Repository'),
-        tree === undefined ? h('span', { class: 'muted repo-name' }, name) : link_button(name, open_file(PROJECT_FILE), `Open project/${PROJECT_FILE}`, 'ghost repo-name'),
-        start_or_running(session, '', 'Start project session', "Open a new session that manages the repository's tree"),
-      ),
-      h('div', { class: 'body' }, tree === undefined ? h('p', { class: 'muted' }, 'No project/ folder yet: a project session sets it up.') : body(tree)),
+      'header',
+      {},
+      h('button', { class: 'fold', type: 'button', 'data-key': fold, 'aria-expanded': String(is_open), title: is_open ? 'Hide its tree' : 'Show its tree', onclick: () => flip(fold) }, mdi(is_open ? mdiChevronDown : mdiChevronRight)),
+      tree === undefined ? h('span', { class: 'muted repo-name' }, name) : link_button(name, open_file(PROJECT_FILE), `Open project/${PROJECT_FILE}`, 'ghost repo-name'),
+      counts !== '' && h('span', { class: 'more' }, counts),
+      start_or_running(session, root, '', 'Start project session', "Open a new session that manages the repository's tree"),
     ),
-  ]
+    is_open && h('div', { class: 'body' }, tree === undefined ? h('p', { class: 'muted' }, 'No project/ folder yet: a project session sets it up.') : body(tree)),
+  )
 }
 
 // What of the repository's tree the shown session works on
@@ -1334,7 +1337,7 @@ function draw(): void {
   const scroll = window.scrollY
   const anchor = view_anchor()
 
-  root.replaceChildren(...repo_card(m.repo), ...session_part(m))
+  root.replaceChildren(...m.repos.map(repo_card), ...session_part(m))
 
   if (focus_name !== undefined) {
     const again = focus_again(root, focus_name, focus_line?.dataset.line, focus_place)

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { entries_of, marked_scope, may_write, migrate, migrated_entry, parse_task, private_words, repo_lines, run_repo_op, scope_mark, scope_of, task_text } from '../core/repo.ts'
+import { entries_of, marked_root, marked_scope, may_write, migrate, migrated_entry, parse_task, private_words, repo_lines, run_repo_op, scope_mark, scope_of, task_text } from '../core/repo.ts'
 import type { RecordOp, RepoDone, RepoFiles } from '../core/repo.ts'
 import type { Tasks } from '../core/types.ts'
 
@@ -26,6 +26,9 @@ test('a scope is read from what a person or a prompt says, and never leads out o
   expect(['', 'sync/text-field'].map(s => marked_scope(`Go. ${scope_mark(s)}`))).toEqual(['', 'sync/text-field'])
   expect(marked_scope('no mark')).toBeUndefined()
   expect(marked_scope(`Work on "[scope other]". ${scope_mark('sync')}`)).toBe('sync')
+  const there = `Go. ${scope_mark('sync', '/work/My app')}`
+  expect([marked_scope(there), marked_root(there)]).toEqual(['sync', '/work/My app'])
+  expect(marked_root(`Work on "${scope_mark('other', '/work/other')}". ${scope_mark('sync')}`)).toBeUndefined()
 })
 
 test('a session may write its own scope and what lies in it', () => {
@@ -134,7 +137,7 @@ function repo_session(on: On): Record<string, string> {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('process.run', (_: unknown, e: { argv: string[] }) => {
     const said = e.argv.join(' ')
-    const stdout = said.includes('$HOME') ? '/home/u' : said.includes('rev-parse --show-toplevel') ? '/repo\n' : ''
+    const stdout = said.includes('$HOME') ? '/home/u' : said.includes('rev-parse --show-toplevel') ? `${e.argv[2]}\n` : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
   on('fs.exists', (_: unknown, e: { path: string }) => ({ value: disk[e.path] !== undefined || Object.keys(disk).some(p => p.startsWith(`${e.path}/`)) }))
@@ -197,4 +200,17 @@ test('a first prompt with a scope mark binds the session, and a missing scope is
   expect(started).toContain("This session's scope: task sync/text-field")
   expect(started).toContain('Done when two devices agree.')
   expect(await submit('Again. [scope sync]')).toBe('')
+})
+
+test('a first prompt that names a repository binds the session to that one, and later ops write there', async ($, on) => {
+  const disk = repo_session(on)
+  disk['/work/My app/project/PROJECT.md'] = '# My app\n'
+  const submit = async (text: string) => ((await $.prompt.submit({ text } as never)) as unknown as { context?: string[] }).context?.join('\n') ?? ''
+  expect(await submit('Start. [scope project in My app]')).toContain('This session has no scope')
+  const started = await submit('Start. [scope project in /work/My app]')
+  expect(started).toContain('--- project/PROJECT.md\n# My app')
+  expect(started).toContain("This session's repository is at /work/My app")
+  await $.tool.run({ tool: 'mcp__vscode-llm-manager__tasks', ops: [{ op: 'propose', title: 'Found' }] } as never)
+  expect(disk['/work/My app/project/ideas.md']).toContain('## Found')
+  expect(disk['/repo/project/ideas.md']).not.toContain('## Found')
 })
